@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../AeroZone.Application/AeroZone.Application.csproj" />
+    <ProjectReference Include="../AeroZone.Domain/AeroZone.Domain.csproj" />
+  </ItemGroup>
+</Project>
