@@ -1,13 +1,14 @@
-# AeroZone — 30-day implementation roadmap
+# AeroZone — 30-day implementation roadmap v2.2.1
 
-Proposed target, not a promise: original SDS estimated 51–59 person-days for 2–4 people, +/-30%. 30 days with Codex is an aggressive RC/demo goal; a solo developer may need more. Days are work packages, not calendar dates. Do not move forward with a failing gate. Baseline changes require approval in docs/DECISIONS.md.
+Proposed target, not a promise: original SDS estimated 51–59 person-days for 2–4 people, +/-30%. 30 days with Codex is an aggressive RC/demo goal; a solo developer may need more. Days are work packages, not calendar dates. Do not move forward with a failing gate. Baseline changes require approval in docs/DECISIONS.md. AZ-002 complete per Codex report: commit 1913568 main, Release 0 warnings/errors, 33 tests pass; Owner approval of v2.2 and amendments D-17a/D-17b for v2.2.1 is recorded on 2026-11-30 in DECISIONS.md. AZ-003 not started.
 
 | Day / Issue | Work package | Requirements / acceptance gate |
 |---|---|---|
-| 01 AZ-001 | Create private GitHub repo, clone, commit docs, open Codex local, review decisions and environment | Docs present, approved scope recorded, git clean; no features |
+| 01 AZ-001 **Completed 2026-11-30** | Create private GitHub repo, clone, commit docs, open Codex local, review decisions and environment | Docs present, approved scope recorded, git clean; no features |
 | 02 AZ-002 | Solution 4 layers + 3 test projects, SDK/package pinning, DI, Result, IClock, ICurrentUser | Build, architecture tests; C-01/02 |
-| 03 AZ-003 | Entities, enums, Fluent mapping, design-time context | DC-01..11 + schema checks, review relationships |
-| 04 AZ-004 | Initial migration, SQL local, seed/verify CLI foundation | SQL migration clean, seed twice no duplicates, 3x6/11 accounts; FR-SYS-04 |
+| 02.5 AZ-002.5 **Completed 2026-11-30** | Finalize 19 decisions and reconcile SRS/SDS/schema; docs-only update | Owner adoption, doc diff review, 7 docs synced; no code changes; prerequisite for AZ-003 (not an extra numbered day) |
+| 03 AZ-003 | Entities, enums, EF Core 8.0.30 if compatible, Fluent mapping, design-time context | DB §7 and DC-01..11; metadata/architecture tests including D-17a/D-17b, in-memory MVC smoke, locked restore/build/test; no migration, DB or runtime key persistence |
+| 04 AZ-004 | Initial migration, SQL Docker localhost:14330, seed/verify CLI foundation | SQL migration clean, seed twice no duplicates, 3x6/11 accounts; FR-SYS-04 |
 | 05 AZ-005 | CI, Docker Compose, health, dev setup, test DB | clean clone restore/build/test; FR-SYS-05; tag v0.1.0 |
 | 06 AZ-006 | Login/logout, BCrypt, cookies, role landing | FR-AUTH-01/02/05/12 pass |
 | 07 AZ-007 | Register, password change, lockout, security stamp, RBAC | FR-AUTH-03/04/06/08, IDOR/CSRF tests |
@@ -31,12 +32,12 @@ Proposed target, not a promise: original SDS estimated 51–59 person-days for 2
 | 25 AZ-025 | Reconciliation UI, polling, partial/excess/late | FR-BNK-11..16, scope, fake end-to-end; v0.5.0 |
 | 26 AZ-026 | Reports/KPI/top customers | FR-RPT-01..07/09, independent SQL reconciliation |
 | 27 AZ-027 | Chart.js, CSV, points portal, responsive polish | FR-RPT-08, FR-POR-07, CSV injection tests |
-| 28 AZ-028 | UAT, Playwright, security/load/regression | UAT-01..30, NFR measurements, bug list |
+| 28 AZ-028 | UAT, Playwright, security/load/regression | UAT-01..30 assessed (UAT-21 conditional real API), NFR measurements, bug list |
 | 29 AZ-029 | Staging HTTPS, backup/restore, provider test if available | NFR-REL/PAY; no public .NET 8 commercial deployment |
 | 30 AZ-030 | Fix regressions, final verify, runbook, release | RC tag v1.0.0-rc.1; v1.0 only if DoD and approved deployment target |
 
 ## Daily operating procedure
-Issue -> relevant FR/BR/UC -> small branch -> Codex plan/implement -> tests -> review diff -> PR CI -> merge -> update progress. Do not mark work complete from code generation alone. Track actual dates, PR link, test evidence, blockers in GitHub Issues; roadmap stays the plan.
+Issue -> FR/BR/UC -> worktree/small branch -> Codex plan/implement -> tests -> review diff -> owner approval -> commit -> fast-forward main -> push -> verify clean/sync -> update progress. PR optional for solo; no force push. Do not mark work complete from code generation alone. Track actual dates, commit SHA/PR link if any, test evidence, blockers in GitHub Issues; roadmap stays the plan.
 
 ## Release gates
-M0 clean clone; M1 4 roles + CRUD; M2 real SQL anti-overlap; M3 financial correctness; M4 fake payment full path (real provider separate gate); M5 all Must requirements, UAT, security scan, actual restore, actual bank test, documented setup. Missing real provider or unsupported runtime means demo/RC only. S/C optional features can defer by explicit decision; do not silently cut Must. Keep RTM updated from actual code/test names.
+M0 clean clone; M1 4 roles + CRUD; M2 real SQL anti-overlap; M3 financial correctness; M4 fake payment full path (real provider separate gate); M5 all Must requirements, UAT, security scan, actual restore, actual bank test for real gate, fake demo evidence, documented setup. Missing real provider or unsupported runtime means demo/RC only. S/C optional features can defer by explicit decision; do not silently cut Must. Keep RTM updated from actual code/test names.

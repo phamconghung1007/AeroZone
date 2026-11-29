@@ -1,15 +1,17 @@
 # SRS — Đặc tả yêu cầu hệ thống Quản lý Sân Cầu Lông (Web ASP.NET Core)
 
-*Software Requirements Specification · v2.1 · Môn PRN212 · Kế hoạch triển khai hệ thống web*
+*Software Requirements Specification · v2.2.1 · Môn PRN212 · Kế hoạch triển khai hệ thống web*
 
 | Phiên bản | Nội dung | Trạng thái |
 |---|---|---|
 | 1.0 | Khung yêu cầu, NFR, RBAC, kịch bản UAT | Đã duyệt nội bộ |
-| 2.0 | Hợp nhất thanh toán chuyển khoản tự động (VietQR + webhook), BR-17, BR-24; viết lại thành đặc tả thuần web | Chờ duyệt |
+| 2.0 | Hợp nhất thanh toán chuyển khoản tự động (VietQR + webhook), BR-17, BR-24; viết lại thành đặc tả thuần web | Bản trước, được thay thế bởi v2.2 |
 
-| 2.1 | Đồng bộ nghiệp vụ, dữ liệu, bảo mật và roadmap greenfield | Đề xuất |
+| 2.1 | Đồng bộ nghiệp vụ, dữ liệu, bảo mật và roadmap greenfield | Bản trước |
+| 2.2 | Chốt 19 quyết định và hợp đồng schema sau review Day 01 | APPROVED · 30/11/2026 |
+| 2.2.1 | Tu chính D-17a/D-17b về lưu khóa và bằng chứng tài khoản | APPROVED · 30/11/2026 |
 
-> Baseline v2.1 đề xuất, 29/11/2026. Dự án greenfield theo giả định; chưa có mã nguồn/test cũ để xác minh. Các quyết định thay đổi nghiệp vụ trong DECISIONS.md cần chủ dự án duyệt trước khi triển khai. .NET 8 giữ vì PRN212, chỉ dùng demo/học tập; đã hết hỗ trợ 10/11/2026, production phải chuyển sang runtime được hỗ trợ.
+> Baseline v2.2.1 gồm D-17a/D-17b được chủ dự án phê duyệt ngày 30/11/2026. Nguồn xác nhận ghi tại DECISIONS.md. Mốc code AZ-002: 1913568 (33 test đạt theo báo cáo Codex); chưa triển khai AZ-003. .NET 8 chỉ cho PRN212/demo cô lập, production bị chặn cho đến khi dùng runtime còn hỗ trợ.
 
 ## 1. Giới thiệu
 
@@ -115,7 +117,7 @@ Chuỗi sân cầu lông 3 chi nhánh cần một hệ thống thống nhất đ
 | Mã | Ràng buộc |
 |---|---|
 | C-01 | Nền tảng bắt buộc: .NET 8 LTS, ASP.NET Core, EF Core 8, SQL Server (yêu cầu môn học PRN212). |
-| C-02 | Giữ nguyên toàn bộ quy tắc nghiệp vụ BR-01…BR-24 và các công thức giá/cọc/điểm; test nghiệp vụ tương ứng phải xanh trước khi xây giao diện module; tái sử dụng 213 test nếu tìm thấy và xác minh được. |
+| C-02 | Giữ BR-01…BR-24 và kiểm theo RTM; repo greenfield không có bộ test legacy được xác minh. Test nghiệp vụ module phải xanh trước UI module. |
 | C-03 | Mật khẩu băm BCrypt; tuyệt đối không lưu mật khẩu thô. |
 | C-04 | Giao diện tiếng Việt; tiền tệ VND, định dạng `1.234.000 ₫`; ngày `dd/MM/yyyy`, giờ 24h. |
 | C-05 | Chỉ bắt buộc một nhà cung cấp thông báo chuyển khoản (có môi trường thử; phí vận hành do chủ sân quyết định – D-01); không dùng SMS trả phí trong v1.0. |
@@ -128,16 +130,16 @@ Chuỗi sân cầu lông 3 chi nhánh cần một hệ thống thống nhất đ
 | A-02 | Giờ mở/đóng cửa cố định 06:00–24:00, chưa cấu hình riêng theo chi nhánh hay ngày lễ. |
 | A-03 | Thanh toán tại quầy do nhân viên xác nhận (tiền mặt/chuyển khoản); chuyển khoản của khách đặt online được tự động xác nhận (M12). Không tích hợp cổng thanh toán thẻ/ví; không tự hoàn tiền. |
 | A-04 | SĐT khi đăng ký trùng hồ sơ khách vãng lai chưa liên kết tài khoản: **không tự liên kết**, hướng dẫn liên hệ quầy. |
-| A-05 | Đơn sinh từ lịch cố định có trạng thái ban đầu `Pending`, thu cọc từng đơn như quy trình chung. |
+| A-05 | Lịch cố định sinh Pending nếu cọc >0, Confirmed nếu cọc 0; thu cọc từng đơn, không đổi từng đơn Fixed. |
 | A-06 | Walk-in không yêu cầu cọc (`DepositAmount = 0`), thanh toán khi kết thúc; gắn hồ sơ khách chọn/tạo nhanh hoặc hồ sơ "Khách lẻ" (vì `Booking.CustomerId` không null). |
-| A-07 | Mã đơn `BK{yyyyMMdd}-{seq}` dùng **ngày chơi** (`StartTime`); số thứ tự tăng theo ngày đó. |
+| A-07 | BookingCode BK{yyyyMMdd}-{seq:D3} theo ngày chơi lúc tạo, bất biến khi đổi lịch; sequence atomic, D3 độ rộng tối thiểu. |
 | A-08 | Hạng thẻ chỉ tăng, không tự giảm. |
-| A-09 | Check-in cho phép từ 30 phút trước giờ bắt đầu đến hết giờ kết thúc. |
+| A-09 | Check-in từ Start−30 phút, now < End và now <= Start+snapshot NoShowGraceMinutes. |
 | A-10 | Doanh thu báo cáo theo tiền thực thu (Deposit + Final − Refund theo `PaymentTime`). |
-| A-11 | Đổi lịch = chuyển **cùng đơn** sang khung mới, chỉ khi còn ≥ 24 giờ trước giờ cũ, định giá lại (UC-21). |
-| A-12 | Làm tròn `FinalAmount` theo `PricingCalculator` (VND, không có phần lẻ). |
+| A-11 | Đổi cùng đơn Single, cùng branch/duration, trước ngưỡng FreeCancelHours snapshot, theo UC-21 và R1. |
+| A-12 | Round Original và Final nguyên VND AwayFromZero; block giữ 0.5 VND, cọc ceil/cap theo R2. |
 | A-13 | v1.0 chạy 1 instance máy chủ web; thiết kế không cản trở scale-out về sau. |
-| A-14 | Mỗi chi nhánh có thể có tài khoản nhận tiền riêng (D-02). |
+| A-14 | Mỗi chi nhánh một tài khoản nhận riêng, snapshot trên booking; R3–R4. |
 
 ### 2.8. Ngoài phạm vi (v1.0)
 - Thanh toán bằng thẻ/ví điện tử qua cổng (VNPay, MoMo, ZaloPay) và tự động hoàn tiền.
@@ -223,8 +225,8 @@ Mỗi yêu cầu có tiêu chí nghiệm thu (AC) kiểm chứng được. Mọi
 |---|---|---|---|
 | FR-BC-01 | Admin thêm/sửa chi nhánh: tên (duy nhất), địa chỉ, hotline, trạng thái. | M | Trùng tên → lỗi; hotline sai định dạng → lỗi. |
 | FR-BC-02 | Không xóa cứng chi nhánh đã có sân/nhân sự/đơn; chỉ tạm dừng (`IsActive = false`). | M | Không có nút "Xóa"; tạm dừng được. |
-| FR-BC-03 | Không cho tạm dừng chi nhánh còn đơn tương lai chưa hủy/hoàn tất; liệt kê đơn cản trở. | S | Thử tạm dừng khi còn đơn → bị chặn kèm danh sách. |
-| FR-BC-04 | Thêm/sửa sân: tên duy nhất trong chi nhánh, loại sân (Tiêu chuẩn / VIP-Thi đấu), trạng thái. Admin toàn hệ thống; Manager chỉ chi nhánh mình. | M | Manager sửa `branchId` trong form → 403. |
+| FR-BC-03 | Chặn tạm dừng branch/court còn Pending/Confirmed/CheckedIn chưa xử lý hoặc lịch cố định active; audit lifecycle. | S | Bị chặn kèm đơn/lịch cản trở. |
+| FR-BC-04 | Thêm/sửa sân theo branch scope, loại Standard/VIP, không chuyển branch của sân đã tạo. | M | Branch trái quyền 403; unique tên theo branch. |
 | FR-BC-05 | Sân tạm ngưng không xuất hiện ở lịch đặt mới và tìm kiếm; đơn cũ giữ nguyên. | M | Sân ngưng không có cột trên lưới lịch hôm nay. |
 | FR-BC-06 | Danh sách có tìm kiếm, lọc, sắp xếp, phân trang phía server (20 dòng/trang). | M | 1.000 bản ghi tải < 1 giây. |
 
@@ -244,11 +246,11 @@ Mỗi yêu cầu có tiêu chí nghiệm thu (AC) kiểm chứng được. Mọi
 | FR-PRC-01 | Admin quản lý `PriceRule`: loại ngày (Weekday/Weekend), phút bắt đầu, phút kết thúc, đơn giá/giờ. | M | `StartMinute < EndMinute`; CRUD đầy đủ. |
 | FR-PRC-02 | Kiểm tra BR-10: cùng loại ngày không chồng lấn, phủ kín 360→1440. Huy hiệu xanh/đỏ cập nhật tức thời khi chỉnh. | M | Thiếu 17:00–18:00 → huy hiệu đỏ, liệt kê khoảng hở. |
 | FR-PRC-03 | Lưu theo "bộ" cho từng loại ngày trong một giao dịch; bộ không hợp lệ không được lưu. | M | Lưu thất bại giữa chừng → bảng giá cũ giữ nguyên. |
-| FR-PRC-04 | Đổi giá chỉ áp dụng cho đơn tạo sau đó; đơn cũ giữ nguyên số tiền đã chốt. | M | Đổi giá rồi mở đơn cũ: `FinalAmount` không đổi. |
+| FR-PRC-04 | Giá mới chỉ áp dụng đơn tạo/đổi lịch sau đó; snapshot cũ không đổi ngoài lần đổi lịch có audit. | M | Đổi giá không đổi đơn cũ. |
 | FR-PRC-05 | Trang công khai `/prices` hiển thị bảng giá hiện hành. | S | Guest xem được. |
 | FR-TIER-01 | Admin quản lý hạng thẻ: tên duy nhất, `MinPoints`, `DiscountPercent` (0–100), mô tả. Phải có hạng `MinPoints = 0`; `MinPoints` duy nhất; hạng cao hơn không có chiết khấu thấp hơn. | M | Xóa/sửa làm mất hạng gốc → bị chặn. |
-| FR-TIER-02 | Đổi ngưỡng/chiết khấu không hạ hạng hồi tố; chỉ đánh giá lại khi khách được cộng/trừ điểm (D-06). | S | Nâng ngưỡng Vàng lên 2.000 → khách đang Vàng 1.600 điểm giữ Vàng đến khi có biến động điểm. |
-| FR-SET-01 | Admin xem/sửa 11 tham số `SystemSetting` (tỷ lệ cọc, thời lượng tối thiểu/tối đa, hạn chuyển cọc, ngưỡng hủy miễn phí, ân hạn chuyển khoản…) có kiểm tra kiểu và miền giá trị. | M | Nhập chữ vào ô số → lỗi; tối thiểu > tối đa → lỗi. |
+| FR-TIER-02 | Đổi ngưỡng/chiết khấu không hạ hạng; đánh giá nâng hạng khi biến động điểm. | S | Khách đang Vàng vẫn giữ Vàng. |
+| FR-SET-01 | 11 settings theo miền DATABASE_DESIGN; MinDurationMinutes chỉ đọc 60; policy snapshot theo R1. | M | Giá trị ngoài miền bị từ chối. |
 | FR-SET-02 | Cache tham số 60 giây và xóa cache ngay khi lưu. | S | Sửa tỷ lệ cọc → đơn tạo ngay sau đó dùng giá trị mới. |
 
 ### 4.5. M5 – Lịch sân ma trận
@@ -277,7 +279,7 @@ Mỗi yêu cầu có tiêu chí nghiệm thu (AC) kiểm chứng được. Mọi
 | FR-BKG-06 | Nhận sân nhanh (walk-in): chọn sân trống + thời lượng; giờ bắt đầu = giờ hiện tại làm tròn xuống 30 phút; trạng thái `CheckedIn`; `BookingType = WalkIn` (A-06). | M | 17:18 → bắt đầu 17:00. |
 | FR-BKG-07 | Tạo nhanh khách: họ tên + SĐT duy nhất. | M | SĐT trùng → gợi ý chọn hồ sơ đã có. |
 | FR-BKG-08 | Danh sách đơn: lọc ngày/trạng thái/sân/mã/SĐT, sắp xếp, phân trang, phạm vi theo chi nhánh. | M | Staff chỉ thấy đơn chi nhánh mình. |
-| FR-BKG-09 | Chi tiết đơn: chia nhỏ giá theo block, lịch sử thanh toán, lịch sử đổi trạng thái (từ audit). | S | Tổng các block = `OriginalAmount`. |
+| FR-BKG-09 | Chi tiết giá block, lịch sử thanh toán/trạng thái. | S | Round tổng block khớp OriginalAmount; hiển thị chênh làm tròn. |
 | FR-FIX-01 | Đăng ký lịch cố định: sân, khách, thứ, giờ, ngày bắt đầu → sinh đơn cho 4 tuần kế tiếp (BR-18). | M | Sinh đúng 4 đơn khi không xung đột. |
 | FR-FIX-02 | Mỗi tuần kiểm BR-01..05 độc lập; tuần xung đột bị bỏ qua, màn hình kết quả nêu rõ tuần tạo được/bị bỏ và lý do. | M | Trùng 1 tuần → tạo 3, bỏ 1, báo lý do. |
 | FR-FIX-03 | Hủy lịch cố định (BR-19): hủy đơn tương lai chưa check-in, giữ nguyên đơn quá khứ; hoàn cọc từng đơn theo BR-14. | M | Đơn `Completed` không bị đổi. |
@@ -289,15 +291,15 @@ Mỗi yêu cầu có tiêu chí nghiệm thu (AC) kiểm chứng được. Mọi
 |---|---|---|---|
 | FR-LIF-01 | Chỉ cho phép các chuyển trạng thái trong bảng 6.2; chuyển khác bị từ chối kèm mã `BKG_INVALID_STATE`. | M | Test ma trận 6×6. |
 | FR-LIF-02 | Ghi nhận tiền cọc → `Pending` → `Confirmed` (BR-12). | M | Cọc thiếu → vẫn `Pending`. |
-| FR-LIF-03 | Check-in: `Confirmed` → `CheckedIn` trong khoảng [Start − 30′, End] (A-09). | S | Ngoài khoảng → lỗi. |
-| FR-LIF-04 | Thu nốt: khi tổng đã thu ≥ `FinalAmount` → `Completed`, đồng thời cộng điểm và xét nâng hạng trong cùng giao dịch (BR-13/15/16). | M | Lỗi giữa chừng → không đổi gì (atomic). |
-| FR-LIF-05 | Hủy theo BR-14; tạo RefundRequest, ghi Payment(Refund) sau khi thực trả. | M | Hủy trước 24 giờ → yêu cầu hoàn đúng số tiền đã thu; doanh thu chỉ giảm lúc thực trả. |
-| FR-LIF-06 | NoShow tự động hoặc thủ công (BR-23). | S | Cọc không hoàn. |
+| FR-LIF-03 | Check-in Confirmed theo cửa sổ R1. | S | Ngoài cửa sổ hoặc End đã tới → lỗi. |
+| FR-LIF-04 | Hoàn tất `CheckedIn` khi `PaidAmount` trừ nghĩa vụ hoàn đang mở ≥ `FinalAmount`, ghi điểm nếu đủ điều kiện và xét nâng hạng trong cùng giao dịch (BR-13/15/16). | M | Lỗi giữa chừng → không đổi gì (atomic). |
+| FR-LIF-05 | Hủy theo R1/R2, tạo RefundRequest; Manager/Admin xác nhận thực trả mới ghi Payment Refund. | M | Doanh thu chỉ giảm khi thực trả. |
+| FR-LIF-06 | NoShow theo R1, giữ tối đa cọc, hoàn phần thu trước vượt cọc. | S | Không cộng điểm; yêu cầu hoàn đúng. |
 | FR-LIF-07 | Đổi lịch (UC-21, A-11). | S | Xem UC-21. |
-| FR-PAY-01 | Ghi nhận thanh toán tại quầy: phương thức (Tiền mặt/Chuyển khoản), loại (Deposit/Final/Refund), số tiền > 0, không vượt số còn thiếu. | M | Thu vượt → lỗi `PAY_EXCEEDS`. |
-| FR-PAY-02 | Chống gửi trùng: nút bị vô hiệu sau khi bấm; request mang `IdempotencyKey`, gửi lại cùng khóa trả kết quả cũ. | M | Bấm đúp / F5 sau POST không sinh hai `Payment`. |
-| FR-PAY-03 | Chuyển khoản thủ công tại quầy: nhân viên ghi nhận, nhập mã tham chiếu ngân hàng (tùy chọn). Luồng tự động cho khách online xem 4.12. | S | Mã tham chiếu hiển thị trên chi tiết/hóa đơn. |
-| FR-PAY-04 | `Payment` chỉ thêm, không sửa/xóa. Sửa sai bằng bút toán điều chỉnh do Manager trở lên, bắt buộc có lý do và được ghi audit. | M | Không có endpoint sửa/xóa `Payment`. |
+| FR-PAY-01 | Thu tại quầy Cash/BankTransfer amount>0 không vượt Final-PaidAmount; hoàn qua RefundRequest, R2/R4. | M | Thu vượt PAY_EXCEEDS; không tạo Payment 0. |
+| FR-PAY-02 | Khóa idempotency scoped actor/operation/key, hash payload chuẩn hóa, kiểm quyền trước replay. | M | Cùng key khác payload → 409; không thu hai lần. |
+| FR-PAY-03 | Thu chuyển khoản tay theo R4: đơn có PayRef không ghi lại tiền chưa đối soát qua inbox; đơn không PayRef chỉ ghi tay khi có chứng từ đã xác minh, lưu BIN và số tài khoản nhận thực tế theo D-17b. | S | Thiếu tham chiếu chính xác thì giữ inbox chưa giải quyết; không thu trùng. |
+| FR-PAY-04 | Payment append-only; chỉnh sai có chứng từ thực thu/thực hoàn, Manager/Admin đúng scope, lý do/audit. | M | Không có sửa/xóa Payment. |
 | FR-INV-01 | Hóa đơn HTML in được, khổ A5 và biên lai 80 mm: chi nhánh, mã đơn, sân, khung giờ, chi tiết giá, chiết khấu, cọc, đã thu, còn lại, thu ngân, thời điểm in. | M | In thử đúng khổ trên Chrome/Edge. |
 | FR-INV-02 | Xem trước trên trang rồi mới in bằng hộp thoại in của trình duyệt. | M | Thanh điều hướng/nút không xuất hiện trên bản in. |
 | FR-INV-03 | Tải hóa đơn PDF. | C | – |
@@ -308,24 +310,24 @@ Mỗi yêu cầu có tiêu chí nghiệm thu (AC) kiểm chứng được. Mọi
 |---|---|---|---|
 | FR-POR-01 | Tìm sân trống: chọn chi nhánh, ngày, giờ bắt đầu, thời lượng → danh sách sân thỏa đồng thời BR-01..05 (kể cả Gap Rule), kèm giá, chiết khấu, tiền cọc. | M | Sân sẽ vi phạm Gap Rule không xuất hiện. |
 | FR-POR-02 | Khi không còn sân phù hợp, gợi ý tối đa 3 khung giờ gần nhất còn trống. | C | – |
-| FR-POR-03 | Đặt online: tạo đơn `Pending`, kênh `Online`; khách chọn "Chuyển khoản ngân hàng (tự động xác nhận)" hoặc "Thanh toán cọc tại quầy"; hiển thị hạn chót (`DepositDeadlineAt`) và đồng hồ đếm ngược. | M | Đơn hiện đúng hạn chót 2 giờ. |
+| FR-POR-03 | Online Pending hoặc Confirmed nếu cọc 0; deadline D/H theo R1, chọn cọc quầy hoặc chuyển khoản nếu có config. | M | Hạn cọc không vượt Start; cọc 0 không cần QR. |
 | FR-POR-04 | Lịch sử đơn, lọc theo trạng thái, xem chi tiết. Chỉ thấy đơn của mình; đổi ID sang đơn người khác → 404. | M | Test chống IDOR cho mọi route có `{id}`. |
-| FR-POR-05 | Tự hủy đơn theo BR-14; hộp xác nhận nêu rõ số tiền được hoàn hoặc mất. | M | Dưới 24 giờ → cảnh báo mất cọc trước khi xác nhận. |
+| FR-POR-05 | Tự hủy trước Start, preview hoàn/giữ theo snapshot policy R2. | M | Hiển thị số tiền thật được giữ/hoàn. |
 | FR-POR-06 | Đổi lịch sang ngày/giờ khác (UC-21). | S | – |
 | FR-POR-07 | Trang điểm thưởng: huy hiệu hạng, % chiết khấu, thanh tiến trình lên hạng, bảng biến động điểm có phân trang. | M | Số liệu khớp `PointTransactions`. |
 | FR-POR-08 | Hồ sơ cá nhân: sửa họ tên, email; đổi SĐT phải qua BR-20. | S | – |
 | FR-POR-09 | Nhắc cọc: banner trong ứng dụng; email nếu có SMTP. | C | – |
-| FR-POR-10 | Mỗi khách tối đa 3 đơn `Pending` cùng lúc (tham số cấu hình). | S | Đơn thứ 4 bị từ chối kèm hướng dẫn. |
+| FR-POR-10 | Giới hạn Online Pending theo MaxPendingPerCustomer, kể cả song song. | S | Đơn vượt giới hạn bị từ chối. |
 
 ### 4.9. M9 – Hội viên & Khách hàng
 | ID | Yêu cầu | Ưu tiên | Tiêu chí nghiệm thu |
 |---|---|---|---|
-| FR-LOY-01 | Khi đơn `Completed` cộng `⌊Số tiền thực trả / 10.000⌋` điểm (BR-15); mỗi đơn chỉ cộng một lần (idempotent). | M | Hoàn tất lặp không cộng điểm lần hai. |
+| FR-LOY-01 | Completed ghi Award nếu target >0, một lần; các điều chỉnh theo R2. | M | Lặp không cộng điểm; đơn 0/khách lẻ không Award. |
 | FR-LOY-02 | Nâng hạng tức thì cùng giao dịch (BR-16); không tự hạ hạng (A-08). | M | 480 → 520 điểm lên Bạc. |
-| FR-LOY-03 | Đơn `Cancelled`/`NoShow` không được cộng điểm; đơn đã cộng điểm bị điều chỉnh giảm/hoàn trả thì ghi `PointTransaction` điểm âm tương ứng (BR-17). | M | Hủy/NoShow không phát sinh điểm; điều chỉnh giảm → có bản ghi điểm âm, `TotalPoints` không âm. |
+| FR-LOY-03 | Không cộng điểm Cancelled/NoShow; Completed adjustment delta mục tiêu theo R2. | M | Delta âm/dương đúng ledger, không hạ hạng. |
 | FR-LOY-04 | Admin điều chỉnh điểm thủ công (± có lý do, ghi `PointTransaction` và audit). | C | – |
-| FR-CUS-01 | Staff/Manager/Admin tạo, sửa, tìm kiếm khách hàng (theo SĐT/tên, gợi ý khi gõ). | M | Gõ 3 ký tự SĐT → ≤ 10 gợi ý. |
-| FR-CUS-02 | Xóa mềm hồ sơ (BR-21); không có xóa cứng. | M | Khách đã xóa mềm không chọn được khi đặt mới, lịch sử vẫn xem được. |
+| FR-CUS-01 | Tạo/sửa/tìm khách theo R3; exact phone lookup tối thiểu để đặt liên chi nhánh. | M | Không lộ lịch sử/PII ngoài phạm vi. |
+| FR-CUS-02 | Admin soft-delete theo R3, không xóa cứng. | M | Khách inactive không đặt mới, lịch sử còn. |
 
 ### 4.10. M10 – Báo cáo & Thống kê
 | ID | Yêu cầu | Ưu tiên | Tiêu chí nghiệm thu |
@@ -336,17 +338,17 @@ Mỗi yêu cầu có tiêu chí nghiệm thu (AC) kiểm chứng được. Mọi
 | FR-RPT-04 | Biểu đồ so sánh doanh thu và công suất 3 chi nhánh (chỉ Admin). | M | Manager không thấy biểu đồ này. |
 | FR-RPT-05 | Biểu đồ tỷ lệ lấp đầy các sân tốt nhất (top 10). | M | – |
 | FR-RPT-06 | Top khách hàng theo số lượt đặt và theo doanh thu (loại hồ sơ "Khách lẻ"). | M | – |
-| FR-RPT-07 | Manager luôn bị khóa chi nhánh của mình ở server, không tin tham số từ client. | M | Đổi `branchId` trên URL → bỏ qua/403. |
+| FR-RPT-07 | Manager chỉ branch mình; Staff không có reports. | M | BranchId trái quyền trả 403. |
 | FR-RPT-08 | Xuất CSV (bắt buộc) và Excel (tùy chọn) cho từng báo cáo. | M | CSV mở đúng tiếng Việt trong Excel (UTF-8 BOM); chống CSV injection. |
 | FR-RPT-09 | Số liệu khớp 100% với truy vấn SQL độc lập. | M | Test đối soát pass. |
 
 ### 4.11. M11 – Hệ thống
 | ID | Yêu cầu | Ưu tiên | Tiêu chí nghiệm thu |
 |---|---|---|---|
-| FR-SYS-01 | Audit log: tạo/sửa/hủy đơn, thanh toán, đổi quyền/khóa tài khoản, đổi cấu hình giá/hạng/tham số/tài khoản nhận, đăng nhập thất bại, thao tác đối soát. Lưu ≥ 12 tháng; Admin xem, lọc theo người/hành động/thời gian. | M | Mỗi hành động trên có đúng một bản ghi với người, IP, giá trị cũ/mới. |
-| FR-SYS-02 | Tác vụ nền tự hủy đơn Online `Pending` quá hạn cọc (BR-22). | M | Đơn quá hạn chuyển `Cancelled` trong ≤ 2 phút. |
+| FR-SYS-01 | Audit các hành động nhạy cảm và thất bại theo R5, retention >=12 tháng, lịch sử lifecycle sân/chi nhánh giữ lâu dài. | M | Thành công atomic, thất bại không giả thành công. |
+| FR-SYS-02 | Worker hủy Online Pending tại H và Counter/System Pending tại Start theo R1. | M | Hủy trong <=2 phút. |
 | FR-SYS-03 | Tác vụ nền đánh dấu `NoShow` (BR-23). | S | – |
-| FR-SYS-04 | Lệnh dòng lệnh: `--seed-only` (migrate + nạp dữ liệu theo môi trường) và `--verify` (in báo cáo đạt/không đạt từng tiêu chí, mã thoát ≠ 0 khi thất bại). | M | Chạy trên máy mới → đạt toàn bộ tiêu chí. |
+| FR-SYS-04 | CLI seed/verify theo môi trường và R5; production migration riêng. | M | Exit khác 0 nếu verify thất bại. |
 | FR-SYS-05 | Endpoint sức khỏe `/health/live` và `/health/ready` (kiểm tra DB). | M | Ngắt DB → `ready` trả 503. |
 | FR-SYS-06 | Trang lỗi 403/404/500 thân thiện, kèm mã tương quan để tra log; không lộ stack trace ở Production. | M | Production không hiển thị chi tiết ngoại lệ. |
 
@@ -368,20 +370,20 @@ Cần **một nhà cung cấp dịch vụ thông báo chuyển khoản** (tài k
 |---|---|---|---|
 | FR-BNK-01 | Khi đặt online khách chọn **"Chuyển khoản ngân hàng (tự động xác nhận)"** hoặc **"Thanh toán cọc tại quầy"**. Lựa chọn đầu chỉ hiện khi chi nhánh đã cấu hình tài khoản nhận (FR-BNK-14). | M | Chi nhánh chưa cấu hình → chỉ còn lựa chọn tại quầy. |
 | FR-BNK-02 | Mỗi đơn chọn chuyển khoản có **mã `PayRef`** duy nhất: `AZ` + 8 ký tự không dấu, loại ký tự dễ nhầm (I, L, O, U), không chứa thông tin cá nhân. | M | Hai đơn không bao giờ trùng PayRef. |
-| FR-BNK-03 | Trang thanh toán hiển thị **mã VietQR động** (đúng số tiền cọc, nội dung = PayRef), ngân hàng/số tài khoản/tên chủ tài khoản, nút sao chép, hạn chót + đồng hồ đếm ngược, lưu ý "giữ nguyên số tiền và nội dung". | M | Quét bằng app ngân hàng thật thấy đúng số tiền và nội dung. |
-| FR-BNK-04 | Endpoint webhook: chỉ HTTPS, **xác thực** (khóa API hoặc chữ ký tùy nhà cung cấp), bỏ qua giao dịch tiền ra, chỉ nhận đúng số tài khoản đã cấu hình. | M | Không khóa/sai khóa → 401, không ghi gì. |
-| FR-BNK-05 | **Khớp đơn tự động**: trích PayRef trong nội dung (không phân biệt hoa thường, bỏ khoảng trắng/dấu gạch); đơn `Pending` hợp lệ → `Payment(Deposit, BankTransfer)` với `ReferenceCode` = mã tham chiếu ngân hàng; đủ cọc → `Confirmed`. | M | Đơn `Confirmed` ≤ 10 giây (p95) sau khi webhook tới. |
+| FR-BNK-03 | QR động đúng số còn thiếu, snapshot account, PayRef, deadline; chỉ owner còn hạn. | M | Quét fake vectors; app ngân hàng thật ở real gate. |
+| FR-BNK-04 | HTTPS, auth trước inbox; lưu mọi thông báo hợp lệ; tiền ra hoặc tài khoản xác định ngoài AeroZone thành Ignored, định danh còn mơ hồ giữ chưa giải quyết (D-17b). | M | Sai auth 401 không ghi BankTransactions. |
+| FR-BNK-05 | PayRef duy nhất, định danh BIN/số tài khoản đã xác minh khớp snapshot và D/H hợp lệ theo R4/D-17b; ghi tối đa Final-PaidAmount. | M | Không tự ghi có nếu định danh mơ hồ; Confirm p95 <=10s cho giao dịch đủ điều kiện. |
 | FR-BNK-06 | **Idempotent**: mỗi giao dịch của nhà cung cấp chỉ xử lý một lần dù webhook gửi lại hay đối soát chạy trùng. | M | Gửi 20 lần cùng một giao dịch → đúng một `Payment`. |
 | FR-BNK-07 | **Chuyển thiếu**: ghi nhận phần đã nhận, đơn vẫn `Pending`, trang khách hiển thị "đã nhận X, còn thiếu Y" và hướng dẫn chuyển bổ sung. | M | Hai lần chuyển cộng dồn đủ cọc → `Confirmed`. |
 | FR-BNK-08 | **Chuyển thừa**: ghi nhận tối đa đến `FinalAmount`; phần vượt đánh dấu "Thừa" vào hàng đợi đối soát để hoàn tay. | M | Tổng `Payment` không vượt `FinalAmount`. |
-| FR-BNK-09 | **Chuyển khi đơn không còn `Pending`**: đơn `Cancelled`/`NoShow`/`Completed` → không hồi sinh đơn, vào hàng đợi "Cần hoàn tiền"; đơn `Confirmed`/`CheckedIn` → "Cần xem lại" (chống thu hai lần). | M | Không có `Payment` mới ở các trường hợp này. |
-| FR-BNK-10 | **Không khớp PayRef** (khách sửa nội dung): trạng thái `Unmatched`; Manager/Admin **gán thủ công** vào đơn (bắt buộc lý do, ghi audit) hoặc bỏ qua. | M | Gán tay tạo đúng một `Payment`, đơn cập nhật như tự động. |
-| FR-BNK-11 | Màn hình đối soát `/manage/bank-transactions`: lọc theo trạng thái/ngày/chi nhánh; Manager chỉ thấy giao dịch của tài khoản chi nhánh mình; hành động Gán đơn, Bỏ qua, Đánh dấu đã hoàn tiền. | M | Manager không thấy giao dịch chi nhánh khác. |
+| FR-BNK-09 | Đơn Confirmed/CheckedIn NeedsReview, terminal hoặc quá H LateOrInvalid; không tự ghi Payment. | M | Không hồi sinh, không thu trùng. |
+| FR-BNK-10 | Unmatched gán tay Manager/Admin đúng branch/account, chỉ Pending đủ D/H, lý do; không bỏ qua tiền thật chưa xử lý. | M | Không ghi trùng, không hồi sinh. |
+| FR-BNK-11 | Đối soát lọc scope/status/date, gán tay, match khoản thu tay theo D-17b hoặc yêu cầu/hoàn tiền theo R2/R4. | M | Manager không thấy branch khác hoặc branch null. |
 | FR-BNK-12 | Trang thanh toán của khách **tự cập nhật trạng thái ≤ 5 giây**; xong hiển thị "Đã nhận cọc – đơn đã xác nhận". Lưới lễ tân cập nhật realtime. | M | Chuyển tiền xong, không cần F5 vẫn đổi trạng thái. |
-| FR-BNK-13 | **Đối soát định kỳ** (mặc định 5 phút) nếu nhà cung cấp có API liệt kê giao dịch, bù webhook bị lỡ; chạy trùng không tạo thanh toán trùng. | S | Tắt webhook thử nghiệm → giao dịch vẫn được nhận sau tối đa 5 phút. |
-| FR-BNK-14 | Tài khoản nhận (ngân hàng, số tài khoản, tên chủ tài khoản) **cấu hình theo chi nhánh**, chỉ Admin sửa, ghi audit; chi nhánh được nhận diện qua số tài khoản trong thông báo. | M | Sửa tài khoản có bản ghi audit. |
-| FR-BNK-15 | Hoàn cọc bằng chuyển khoản **thực hiện thủ công**: nhân viên chuyển tiền ngoài hệ thống rồi ghi `Payment(Refund, BankTransfer)` kèm mã tham chiếu (BR-14). | M | Hoàn cọc có mã tham chiếu trong chi tiết đơn. |
-| FR-BNK-16 | Nhân viên vẫn ghi nhận chuyển khoản thủ công tại quầy (FR-PAY-01). Nếu sau đó thông báo ngân hàng tới cho đơn đã đủ cọc → "Cần xem lại", không thu hai lần. | M | Không phát sinh `Payment` thứ hai. |
+| FR-BNK-13 | Đối soát định kỳ <=5 phút nếu provider có API; fake test nếu bật. | S | Không ghi trùng; UAT-21 real conditional. |
+| FR-BNK-14 | Admin cấu hình định danh riêng bằng BIN + số tài khoản chuẩn hóa; chặn đổi khi còn đơn/giao dịch mở hoặc tái sử dụng liên chi nhánh; audit và snapshot theo R3/D-17b. | M | Không thay config gây mất đối soát. |
+| FR-BNK-15 | Manager/Admin duyệt rồi xác nhận hoàn thủ công với tham chiếu theo R2; chỉ sinh Payment Refund cho khoản đã vào ledger. | M | Không giảm doanh thu với khoản ngoài ledger. |
+| FR-BNK-16 | Thu tay đơn không PayRef và đối soát ManualPaymentId theo R4/D-17b; đơn có PayRef đi qua inbox. | M | Thiếu hoặc sai bằng chứng thì giữ chưa giải quyết. Khi khớp không ghi Payment, PaidAmount hay điểm lần hai. |
 | FR-BNK-17 | Cảnh báo: huy hiệu trên menu (và email nếu có SMTP) khi có giao dịch `Unmatched`/`Excess`/"Cần hoàn tiền" quá 30 phút chưa xử lý. | S | – |
 | FR-BNK-18 | Thanh toán **nốt** (`Final`) bằng chuyển khoản tự động trên cổng khách hàng. | C | Ngoài v1.0. |
 
@@ -404,7 +406,7 @@ Các use case dưới đây có rủi ro nghiệp vụ cao nhất. Use case CRUD
 |---|---|
 | Actor | Staff (chính), Manager, Admin |
 | Tiền điều kiện | Đã đăng nhập; chi nhánh và sân đang hoạt động |
-| Luồng chính | 1) Nhấp ô trống trên lưới, khung đặt sân mở, điền sẵn sân/ngày/giờ. 2) Chọn giờ kết thúc. 3) Tìm/tạo nhanh khách. 4) Giá xem trước cập nhật (giá gốc, chiết khấu hạng, cọc). 5) Bấm "Tạo đơn". 6) Server kiểm BR-01..05 trong giao dịch Serializable. 7) Tạo đơn `Pending`, sinh mã `BK…`, tính các số tiền. 8) Ghi audit, phát realtime. 9) Khung chuyển sang chi tiết đơn với nút "Thu cọc". |
+| Luồng chính | 1) Nhấp ô trống trên lưới, khung đặt sân mở, điền sẵn sân/ngày/giờ. 2) Chọn giờ kết thúc. 3) Tìm/tạo nhanh khách. 4) Giá xem trước cập nhật (giá gốc, chiết khấu hạng, cọc). 5) Bấm "Tạo đơn". 6) Server kiểm BR-01..05 trong giao dịch Serializable. 7) Tính giá và cọc, sinh mã `BK…`, tạo đơn `Pending` nếu cọc > 0 hoặc `Confirmed` nếu cọc bằng 0. 8) Ghi audit, phát realtime. 9) Khung chuyển sang chi tiết đơn, hiển thị nút "Thu cọc" khi đơn còn đủ điều kiện. |
 | Luồng thay thế | 3a) Khách mới: tạo nhanh. 7a) Khách đưa tiền cọc ngay: chuyển sang UC-16. |
 | Ngoại lệ | `BKG_OVERLAP`, `BKG_GAP_30`, ngoài giờ/lệch mốc, thời lượng ngoài [60, 240], giờ quá khứ, `PRC_NOT_COVERED`, `BKG_CONCURRENCY`; hiển thị tiếng Việt, giữ dữ liệu đã nhập. |
 | Hậu điều kiện | Đơn tồn tại đúng một bản; ô sân bị chiếm ngay với mọi người dùng. |
@@ -420,7 +422,7 @@ Các use case dưới đây có rủi ro nghiệp vụ cao nhất. Use case CRUD
 ### UC-14 – Đăng ký lịch cố định 4 tuần
 | Mục | Nội dung |
 |---|---|
-| Luồng chính | 1) Chọn khách, sân, thứ, giờ, ngày bắt đầu. 2) Sinh 4 ngày ứng viên. 3) Mỗi ngày kiểm BR-01..05 độc lập. 4) Tạo `FixedSchedule` + đơn cho tuần hợp lệ (`Pending`, `Fixed`). 5) Hiển thị kết quả từng tuần. |
+| Luồng chính | 1) Chọn khách, sân, thứ, giờ, ngày bắt đầu. 2) Sinh 4 ngày ứng viên. 3) Mỗi ngày kiểm BR-01..05 độc lập. 4) Tạo `FixedSchedule` + đơn cho tuần hợp lệ (`Fixed`, `Pending` nếu cọc > 0 hoặc `Confirmed` nếu cọc bằng 0). 5) Hiển thị kết quả từng tuần. |
 | Luồng thay thế | Cả 4 tuần xung đột → không tạo, báo `FIX_ALL_CONFLICT`. |
 | Ngoại lệ | Đã có lịch cố định cùng sân/thứ/giờ còn hiệu lực → từ chối. |
 | Hậu điều kiện | Toàn bộ trong một giao dịch; chạy lại không sinh trùng. |
@@ -428,41 +430,41 @@ Các use case dưới đây có rủi ro nghiệp vụ cao nhất. Use case CRUD
 ### UC-16 – Ghi nhận tiền cọc / duyệt đơn (tại quầy)
 | Mục | Nội dung |
 |---|---|
-| Tiền điều kiện | Đơn `Pending` |
-| Luồng chính | 1) Mở đơn. 2) Chọn phương thức, nhập số tiền (mặc định = `DepositAmount`), mã tham chiếu CK (tùy chọn). 3) Xác nhận → `Payment(Deposit)`. 4) Tổng đã thu ≥ `DepositAmount` → `Confirmed`. 5) Audit, realtime. |
-| Ngoại lệ | Đơn không còn `Pending` (`BKG_INVALID_STATE`); số tiền ≤ 0 hoặc vượt `FinalAmount` (`PAY_EXCEEDS`); gửi trùng (trả kết quả cũ nhờ `IdempotencyKey`). |
-| Quy tắc | BR-11, BR-12 |
+| Tiền điều kiện | Pending, đúng chi nhánh, còn hạn theo R1 |
+| Luồng chính | Nhập số tiền >0, phương thức, tham chiếu nếu có; kiểm quyền, idempotency, số còn thiếu trong transaction. Payment Deposit; đủ cọc -> Confirmed; audit và invalidate sau commit. |
+| Ngoại lệ | Sai trạng thái/hạn/scope, vượt Final, key khác payload -> từ chối. |
+| Quy tắc | BR-11/12; R1/R2 |
 
 ### UC-18 – Thu tiền nốt và hoàn tất
 | Mục | Nội dung |
 |---|---|
-| Tiền điều kiện | Đơn `CheckedIn` |
-| Luồng chính | 1) Xem số còn thiếu = `FinalAmount − đã thu`. 2) Nhập thanh toán `Final`. 3) Đủ → `Completed`. 4) Cùng giao dịch: cộng điểm `⌊PaidAmount / 10.000⌋`, ghi `PointTransaction`, xét nâng hạng. 5) Gợi ý in hóa đơn. |
-| Ngoại lệ | Thiếu tiền: giữ `CheckedIn`; lỗi bất kỳ: rollback toàn bộ. |
-| Quy tắc | BR-13, 15, 16 |
+| Tiền điều kiện | CheckedIn, đúng quyền chi nhánh |
+| Luồng chính | Thu số còn thiếu >0 nếu cần; net đủ -> Completed, ghi CompletedAt, Award nếu target>0, nâng hạng cùng transaction; không Payment 0. In hóa đơn. |
+| Ngoại lệ | Thiếu tiền giữ CheckedIn; lỗi rollback toàn bộ; retry không thu/cộng điểm lặp. |
+| Quy tắc | BR-13/15/16; R2 |
 
 ### UC-20 – Hủy đơn và hoàn cọc
 | Mục | Nội dung |
 |---|---|
-| Actor | Staff/Manager/Admin (đơn trong phạm vi chi nhánh); Customer (chỉ đơn của mình) |
-| Tiền điều kiện | Đơn `Pending` hoặc `Confirmed`; chưa check-in |
-| Luồng chính | 1) Chọn "Hủy". 2) Tính `giờ còn lại = StartTime − bây giờ`. 3) Hiển thị kết quả dự kiến: ≥ 24 giờ → hoàn 100% cọc đã thu; < 24 giờ → mất cọc. 4) Xác nhận (lý do bắt buộc với nhân viên). 5) Đơn → `Cancelled`, ghi `CancelledAt`, `CancelReason`. 6) Nếu hoàn: tạo RefundRequest; nhân viên thực trả ngoài hệ thống rồi xác nhận để ghi Payment(Refund), không tự chuyển tiền. 7) Giải phóng ô sân (realtime). |
-| Ngoại lệ | Đơn `CheckedIn/Completed/NoShow` → `BKG_INVALID_STATE`; Customer hủy đơn người khác → 404. |
-| Quy tắc | BR-14, BR-17, BR-19 |
+| Actor | Staff/Manager/Admin theo chi nhánh; Customer own booking |
+| Tiền điều kiện | Pending/Confirmed, chưa Start |
+| Luồng chính | Preview giữ/hoàn theo R2, xác nhận (nhân viên có lý do); kiểm lại dưới khóa; Cancelled + RefundRequest nếu cần; audit, giải phóng sân. Manager/Admin duyệt, thực trả ngoài hệ thống, xác nhận bằng tham chiếu để ghi ledger. |
+| Ngoại lệ | Terminal/CheckedIn hoặc quá Start -> từ chối; Customer ID người khác 404. |
+| Quy tắc | BR-14/17/19; R1/R2 |
 
 ### UC-21 – Đổi lịch chơi (A-11)
 | Mục | Nội dung |
 |---|---|
-| Tiền điều kiện | Đơn `Pending`/`Confirmed`, còn ≥ 24 giờ so với giờ chơi cũ |
-| Luồng chính | 1) Chọn khung mới (cùng thời lượng, cùng chi nhánh). 2) Kiểm BR-01..05 cho khung mới (loại chính đơn này khỏi phép kiểm trùng). 3) Định giá lại; cọc mới `D'`. 4) `D' ≤ đã cọc`: chuyển/giữ `Confirmed`, phần dư tính trước vào thanh toán cuối. `D' > đã cọc`: về/giữ `Pending` với hạn cọc mới, yêu cầu bù cọc. 5) Audit, cập nhật lưới. |
-| Ngoại lệ | Khung mới vi phạm BR-01..05; quá 24 giờ. |
+| Tiền điều kiện | Single Pending/Confirmed, đủ snapshot FreeCancelHours trước giờ cũ, không có hoàn mở |
+| Luồng chính | Chọn khung mới cùng chi nhánh/thời lượng; kiểm quyền, lead, overlap/gap, Pending limit; định giá lại theo R1/R2, giữ mã đơn, PayRef, policy snapshot; cập nhật trạng thái, D/H nếu Online còn thiếu, snapshot giá và yêu cầu hoàn phần dư; audit, invalidate ngày cũ/mới. |
+| Ngoại lệ | Fixed/WalkIn, sai scope, quá hạn, xung đột, hoàn mở -> từ chối. |
 
 ### UC-24 – Đặt sân trực tuyến
 | Mục | Nội dung |
 |---|---|
 | Actor | Customer |
-| Luồng chính | 1) Chọn chi nhánh, ngày, giờ, thời lượng (UC-23). 2) Chọn sân trống, xem giá/cọc. 3) Xác nhận đặt và chọn phương thức cọc. 4) Hệ thống tạo đơn `Pending`, `Channel = Online` trong giao dịch Serializable. 5a) Chọn chuyển khoản → UC-32. 5b) Chọn thanh toán tại quầy → trang xác nhận với mã đơn, số cọc, hạn chót. |
-| Ngoại lệ | Sân vừa bị đặt (quay lại danh sách, làm mới); đã đủ 3 đơn `Pending`; hồ sơ bị khóa. |
+| Luồng chính | 1) Chọn chi nhánh, ngày, giờ, thời lượng (UC-23). 2) Chọn sân trống, xem giá/cọc. 3) Xác nhận đặt và chọn phương thức cọc. 4) Hệ thống tạo đơn Pending hoặc Confirmed nếu cọc 0, `Channel = Online` trong giao dịch Serializable. 5a) Chọn chuyển khoản → UC-32. 5b) Chọn thanh toán tại quầy → trang xác nhận với mã đơn, số cọc, hạn chót. |
+| Ngoại lệ | Sân vừa bị đặt (quay lại danh sách, làm mới); đã đạt giới hạn Online Pending; hồ sơ bị khóa. |
 | Hậu điều kiện | Nếu quá hạn cọc: UC-29 tự hủy. |
 
 ### UC-08 – Cấu hình bảng giá
@@ -484,15 +486,15 @@ Các use case dưới đây có rủi ro nghiệp vụ cao nhất. Use case CRUD
 ### UC-33 – Xử lý thông báo chuyển khoản (Hệ thống)
 | Mục | Nội dung |
 |---|---|
-| Kích hoạt | Nhà cung cấp gửi `POST` tới endpoint webhook |
-| Luồng chính | 1) Xác thực yêu cầu. 2) **Lưu giao dịch trước**, chống trùng theo (nhà cung cấp, mã giao dịch). 3) Bỏ qua tiền ra/sai tài khoản. 4) Trích PayRef, khóa đơn, áp bảng quyết định BR-24. 5) Ghi `Payment`, cập nhật đơn, audit. 6) Phát tín hiệu realtime. 7) Trả `2xx`. |
-| Ngoại lệ | Lỗi tạm thời (DB, khóa) → `5xx` để nhà cung cấp gửi lại; sai xác thực → `401`; định dạng sai → `400`. Trường hợp nghiệp vụ không khớp **không** trả lỗi mà lưu để đối soát. |
+| Kích hoạt | Provider POST HTTPS |
+| Luồng chính | Auth, parse, durable inbox unique; phản hồi thành công theo contract sau commit inbox. Fast path/worker xử lý Received theo R4, ghi Payment/status/audit atomic, notify sau commit. |
+| Ngoại lệ | Sai auth 401, parse 400, quá lớn 413, inbox lỗi 5xx; duplicate không ghi lại; nghiệp vụ lỗi đưa đối soát. |
 
 ### UC-34 – Đối soát giao dịch ngân hàng (Manager/Admin)
-Mở `/manage/bank-transactions` → chọn giao dịch `Unmatched`/`Excess`/"Cần xem lại"/"Cần hoàn tiền" → **Gán vào đơn** (tìm theo mã đơn/SĐT, bắt buộc lý do; áp lại BR-24), **Bỏ qua** (lý do) hoặc **Đánh dấu đã hoàn tiền** (nhập mã tham chiếu chuyển hoàn). Mọi thao tác ghi audit.
+Theo R3/R4: gán tay Unmatched đúng scope/account/hạn, đối soát NeedsReview bằng chứng từ, tạo/duyệt/xác nhận RefundRequest ngoài ledger cho tiền thừa/muộn. Không đóng hàng đợi khi còn tiền thật chưa xử lý; mọi thao tác audit.
 
 ### UC-35 – Cấu hình tài khoản nhận tiền (Admin)
-Nhập ngân hàng, số tài khoản, tên chủ tài khoản cho từng chi nhánh; hệ thống kiểm tra định dạng và khuyến nghị chuyển thử khoản nhỏ để xác minh luồng trước khi bật.
+Admin cấu hình theo R3/R4/D-17b, kiểm cặp BIN và số tài khoản chuẩn hóa riêng, chặn đổi khi còn đơn/giao dịch mở, audit. Fake demo trước; chuyển nhỏ thật chỉ tại real gate được duyệt.
 
 ## 6. Quy tắc nghiệp vụ
 
@@ -500,54 +502,44 @@ Nhập ngân hàng, số tài khoản, tên chủ tài khoản cho từng chi nh
 | Mã | Quy tắc | Công thức/Điều kiện | Mã lỗi |
 |---|---|---|---|
 | BR-01 | Giờ hoạt động 06:00–24:00; giờ bắt đầu/kết thúc ở phút `:00` hoặc `:30`, giây = 0 | `06:00 ≤ Start`, `End ≤ 24:00`, `phút ∈ {0,30}` | `BKG_OUTSIDE_HOURS`, `BKG_INVALID_MINUTE` |
-| BR-02 | Thời lượng đặt | `60 ≤ (End−Start) ≤ 240` phút (đọc từ cấu hình) | `BKG_DURATION_MIN/MAX` |
+| BR-02 | Thời lượng đặt | 60 <= duration <= MaxDurationMinutes (default 240), bội 30 | BKG_DURATION_MIN/MAX |
 | BR-03 | Chống trùng lịch trên cùng sân (bỏ qua đơn `Cancelled`) | `Start < e.End ∧ e.Start < End` | `BKG_OVERLAP` |
 | BR-04 | Gap Rule: không để khoảng trống **đúng 30 phút** giữa các đơn, hoặc giữa đơn với 06:00/24:00 | Xem 6.3 | `BKG_GAP_30` |
 | BR-05 | Không đặt lùi quá khứ; walk-in làm tròn xuống mốc 30′ | Đặt trước: `Start ≥ bây giờ`. Walk-in: `Start = ⌊bây giờ / 30′⌋ × 30′` | `BKG_PAST` |
 | BR-06 | Giao dịch đặt sân cô lập Serializable, không để hai người cùng chiếm một ô; đổi trạng thái đơn dùng khóa lạc quan | Xem SDS mục 9 | `BKG_CONCURRENCY` |
-| BR-07 | Tính giá từng block 30′ khi đặt vắt qua nhiều khung giá | `Σ block (PricePerHour / 2)` | `PRC_NOT_COVERED` |
+| BR-07 | Giá block 30 phút | Original=Round(sum PricePerHour/2,0,AwayFromZero) | PRC_NOT_COVERED |
 | BR-08 | Loại ngày | T2–T6 = Weekday; T7–CN = Weekend (theo ngày của `Start`) | – |
-| BR-09 | Chiết khấu hạng hội viên trên tổng tiền giờ, trước khi tính cọc | `Final = Original × (1 − %/100)` | – |
+| BR-09 | Chiết khấu | Final=Round(Original*(1-discount/100),0,AwayFromZero) | – |
 | BR-10 | Bảng giá cùng loại ngày không chồng lấn và phủ kín 360→1440 | Sắp theo `StartMinute`: `r[0].Start=360`, `r[i].Start = r[i−1].End`, `r[last].End=1440` | `PRC_NOT_COVERED`, `PRC_OVERLAP` |
-| BR-11 | Tiền cọc 30% làm tròn lên bội số 1.000 ₫ | `Deposit = min(Final, ⌈Final × 30% / 1000⌉ × 1000)` | – |
-| BR-12 | Thanh toán tiền mặt/chuyển khoản; nộp đủ cọc → `Confirmed` | `ΣDeposit ≥ DepositAmount` | `PAY_EXCEEDS`, `PAY_INVALID_STATE` |
-| BR-13 | Thu nốt đủ → `Completed` | `ΣDeposit + ΣFinal ≥ FinalAmount` | – |
-| BR-14 | Hủy ≥ 24 giờ: yêu cầu hoàn toàn bộ tiền đã thu; < 24 giờ: giữ tối đa tiền cọc yêu cầu, hoàn phần trả trước vượt cọc | `Start − bây giờ ≥ FreeCancelHours` | `BKG_INVALID_STATE` |
-| BR-15 | Tích điểm khi `Completed` | `⌊PaidAmount / 10.000⌋` | – |
+| BR-11 | Cọc theo tỷ lệ snapshot (default 30%) | Deposit=min(Final,ceil(Final*p/100/1000)*1000) | – |
+| BR-12 | Thu tiền mặt/chuyển khoản, cọc đủ hoặc 0 xác nhận | PaidAmount trừ hoàn mở >= DepositAmount | PAY_EXCEEDS, PAY_INVALID_STATE |
+| BR-13 | Hoàn tất CheckedIn khi đủ net | PaidAmount trừ hoàn mở >= FinalAmount; không Payment 0 | – |
+| BR-14 | Hủy tự nguyện trước ngưỡng snapshot hoàn toàn bộ; muộn giữ tối đa cọc | R2, chỉ RefundRequest trước thực trả | BKG_INVALID_STATE |
+| BR-15 | Điểm khi Completed | floor(min(PaidAmount,FinalAmount)/10000), khách lẻ 0 | – |
 | BR-16 | Tự nâng hạng trong cùng giao dịch | Hạng cao nhất có `MinPoints ≤ TotalPoints` (không hạ – A-08) | – |
-| BR-17 | Không cộng điểm khi Hủy/NoShow; ghi điểm âm khi điều chỉnh | Đơn `Cancelled`/`NoShow` không cộng điểm. Đơn đã cộng điểm mà bị điều chỉnh giảm/hoàn trả → tự ghi `PointTransaction` điểm âm tương ứng (`TotalPoints` không âm) | – |
+| BR-17 | Điều chỉnh điểm ròng | delta=target-sum ledger booking; chỉ ghi delta khác 0, TotalPoints>=0 | – |
 | BR-18 | Lịch cố định sinh 4 tuần, mỗi tuần kiểm BR-01..05 | – | `FIX_ALL_CONFLICT` |
 | BR-19 | Hủy lịch cố định: hủy đơn tương lai chưa chơi, giữ đơn quá khứ | – | – |
-| BR-20 | Số điện thoại khách duy nhất | `UNIQUE(PhoneNumber)` (kể cả hồ sơ xóa mềm) | `CUS_PHONE_DUP` |
+| BR-20 | Phone duy nhất kể cả soft-delete | filtered unique PhoneNumber khác NULL; NULL chỉ khách lẻ | CUS_PHONE_DUP |
 | BR-21 | Xóa mềm khách hàng | `IsActive = false`, cấm `DELETE` | – |
-| BR-22 | Tự hủy đơn **Online** `Pending` quá hạn cọc | `now >= HoldExpiresAt` → `Cancelled` ("Quá hạn cọc"). Đơn đã nhận một phần tiền được đưa vào hàng đợi xử lý và giải phóng sân khi hết hạn hiệu lực; tạo yêu cầu hoàn phần đã thu theo chính sách quá hạn | – |
-| BR-23 | Tự đánh dấu vắng mặt | Đơn `Confirmed` chưa check-in, `now > Start + NoShowGraceMinutes` (mặc định 30) → `NoShow`, không hoàn cọc | – |
+| BR-22 | Hạn cọc Online Pending | now>=H hủy, hoàn toàn bộ; Counter/System Pending hủy tại Start theo R1 | – |
+| BR-23 | NoShow Confirmed chưa check-in | now>Start+snapshot grace hoặc now>=End; giữ tối đa cọc, hoàn dư | – |
 | BR-24 | Ghi nhận chuyển khoản tự động cho đơn online theo PayRef; số tiền và đơn **chỉ lấy từ thông báo đã xác thực** của nhà cung cấp | Bảng quyết định 6.4 | – |
 
 ### 6.2. Máy trạng thái của đơn
-```
-            cọc đủ (UC-16/32)             check-in (UC-17)              thu đủ (UC-18)
- Pending ─────────────────▶ Confirmed ─────────────────▶ CheckedIn ───────────────▶ Completed
-    │                           │  │
-    │ hủy / quá hạn cọc         │  └── BR-23 ─▶ NoShow
-    └──────────▶ Cancelled ◀────┘ hủy (UC-20)
-
- Walk-in: tạo mới → CheckedIn (bỏ qua Pending/Confirmed)
-```
-| Từ | Sang | Kích hoạt | Ai | Điều kiện | Tác động kèm theo |
-|---|---|---|---|---|---|
-| (mới) | Pending | Tạo đơn trước | Staff/Manager/Admin/Customer | BR-01..06 | Sinh mã, tính giá |
-| (mới) | CheckedIn | Walk-in | Staff/Manager/Admin | BR-01..05 | `BookingType = WalkIn` |
-| Pending | Confirmed | Cọc đủ (tay hoặc webhook) | Staff/Manager/Admin/Hệ thống | `ΣDeposit ≥ DepositAmount` | `Payment(Deposit)` |
-| Pending | Cancelled | Hủy / quá hạn cọc | Staff/Manager/Admin/Customer/Hệ thống | – | RefundRequest theo BR-14 nếu đã thu một phần |
-| Confirmed | Pending | Đổi lịch | Chủ đơn hoặc Operations có quyền | Cọc mới vượt tiền đã thu | Cập nhật hạn cọc |
-| Confirmed | CheckedIn | Check-in | Staff/Manager/Admin | [Start−30′, End] | – |
-| Confirmed | Cancelled | Hủy | Staff/Manager/Admin/Customer | BR-14 | RefundRequest theo BR-14 |
-| Confirmed | NoShow | Quá giờ chưa đến | Hệ thống / Staff | BR-23 | Mất cọc |
-| CheckedIn | Completed | Thu đủ | Staff/Manager/Admin | `ΣPaid ≥ FinalAmount` | Cộng điểm, nâng hạng |
-| Trạng thái khác | – | – | – | **Cấm** | `BKG_INVALID_STATE` |
-
-Trạng thái cuối: `Completed`, `Cancelled`, `NoShow`.
+| Từ | Sang | Điều kiện |
+|---|---|---|
+| Mới | Pending | Single/Fixed, cọc >0 |
+| Mới | Confirmed | Single/Fixed, cọc 0 |
+| Mới | CheckedIn | WalkIn hợp lệ |
+| Pending | Confirmed | Net đủ cọc, còn hạn |
+| Pending | Cancelled | Hủy tự nguyện trước Start hoặc worker hết hạn |
+| Confirmed | Pending | Đổi lịch Single thiếu cọc |
+| Confirmed | CheckedIn | Cửa sổ check-in R1 |
+| Confirmed | Cancelled | Hủy trước Start |
+| Confirmed | NoShow | Quá grace hoặc End |
+| CheckedIn | Completed | Net đủ Final |
+Mọi chuyển khác bị cấm; terminal không hồi sinh. Đổi lịch có thể giữ nguyên trạng thái; các điều kiện/actor/side effects tại DECISIONS R1–R2. Không ghi Payment 0.
 
 ### 6.3. Ví dụ tính toán chuẩn (dùng làm test nghiệm thu)
 **Ví dụ giá** (đơn giá minh họa: ngày thường 06:00–17:00 là 80.000 ₫/giờ; 17:00–21:00 là 120.000 ₫/giờ). Khách hạng Vàng (10%) đặt thứ Tư 16:30–18:30:
@@ -578,15 +570,18 @@ Trạng thái cuối: `Completed`, `Cancelled`, `NoShow`.
 **Ví dụ điểm/hạng**: khách 480 điểm, thực trả 250.000 ₫ → 25 điểm → 505 → đủ ngưỡng 500 → lên Bạc trong cùng giao dịch.
 
 ### 6.4. BR-24 – Bảng quyết định ghi nhận chuyển khoản tự động
-| Tình huống | Điều kiện | Kết quả |
-|---|---|---|
-| Đủ hoặc vượt cọc | Đơn `Pending`; tổng đã thu + số nhận ≥ `DepositAmount` | `Payment(Deposit)` = `min(số nhận, FinalAmount − đã thu)`; đơn `Confirmed`; phần vượt → giao dịch `Excess` |
-| Thiếu cọc | Đơn `Pending`; tổng < `DepositAmount` | `Payment(Deposit)` một phần; đơn vẫn `Pending`; giao dịch `Partial` |
-| Đơn đã có cọc | `Confirmed`/`CheckedIn` | Không tạo `Payment`; `NeedsReview` |
-| Đơn không còn hiệu lực | `Cancelled`/`NoShow`/`Completed` | Không tạo `Payment`; `LateOrInvalid` (cần hoàn tiền) |
-| Không có PayRef, hoặc PayRef thuộc chi nhánh khác | – | `Unmatched` |
-| Tiền ra, sai tài khoản nhận | – | `Ignored` |
-| Trùng mã giao dịch | – | `Duplicate`, phản hồi `2xx` |
+| Tình huống | Kết quả |
+|---|---|
+| Pending đúng account/PayRef/D/H, đủ cọc | Matched, Confirmed; credit=min(amount,Final-PaidAmount) |
+| Pending hợp lệ, thiếu cọc | Partial, giữ Pending |
+| Pending hợp lệ, dư vượt Final | Excess, chỉ credit đến Final, hoàn phần ngoài ledger |
+| Confirmed/CheckedIn | NeedsReview, không thu tự động |
+| Terminal hoặc hết hạn | LateOrInvalid, không hồi sinh, hoàn ngoài ledger |
+| Sai/multiple PayRef hoặc khác branch/account snapshot | Unmatched |
+| Tiền ra hoặc xác định tài khoản ngoài AeroZone | Ignored, vẫn lưu inbox |
+| Chưa xác minh được BIN hoặc định danh tài khoản còn mơ hồ | Giữ chưa giải quyết, không tự credit hoặc đối soát khoản thu tay (D-17b) |
+| Duplicate cùng payload | Trả thành công provider, không đổi trạng thái/ledger |
+Chi tiết R4, including gán tay, trạng thái Received và Resolved.
 
 ## 7. Yêu cầu dữ liệu
 
@@ -595,30 +590,21 @@ Trạng thái cuối: `Completed`, `Cancelled`, `NoShow`.
 |---|---|
 | DC-01 | `Users.Username` duy nhất (không phân biệt hoa thường). `BranchId` bắt buộc với Manager/Staff, `NULL` với Admin/Customer (CHECK). |
 | DC-02 | `Courts`: `UNIQUE(BranchId, Name)`. |
-| DC-03 | `Customers.PhoneNumber` duy nhất; `Customers.UserId` duy nhất khi khác NULL. |
-| DC-04 | `PriceRules`: `CHECK (StartMinute >= 0 AND EndMinute <= 1440 AND StartMinute < EndMinute)`. |
+| DC-03 | PhoneNumber unique khi không NULL; NULL chỉ walk-in singleton; UserId unique khi không NULL. |
+| DC-04 | PriceRules: 360<=StartMinute<EndMinute<=1440, bội 30, giá >=0; coverage bằng service. |
 | DC-05 | `Bookings.BookingCode` duy nhất; `EndTime > StartTime`; `FinalAmount ≥ 0`, `0 ≤ DepositAmount ≤ FinalAmount`, `PaidAmount ≥ 0`; `PayRef` duy nhất khi khác NULL. |
 | DC-06 | `Status`, `BookingType`, `Channel`, `PaymentMethod`, `PaymentType`, `DayType`, `Role` chỉ nhận giá trị thuộc tập định nghĩa. |
-| DC-07 | `Payments`: chỉ thêm; `Amount > 0`; `Refund` không vượt số tiền đã thu chưa hoàn; hoàn tiền chưa ghi nhận vào booking không tạo Payment. |
-| DC-08 | `PointTransactions`: tối đa một bản ghi **cộng** điểm cho mỗi `BookingId` (chỉ mục duy nhất có điều kiện `Points > 0`); bản ghi điểm âm (BR-17) không bị ràng buộc này. |
-| DC-09 | Không xóa cứng `Customers`, `Branches`, `Bookings`, `Payments`, `BankTransactions` (thu hồi quyền `DELETE` của tài khoản ứng dụng). |
+| DC-07 | `Payments`: chỉ thêm; `Amount > 0`; `Refund` không vượt số tiền đã thu chưa hoàn; hoàn tiền chưa ghi nhận vào booking không tạo Payment. Snapshot BIN/số tài khoản bắt buộc cho BankTransfer và cả hai NULL cho Cash (D-17b). |
+| DC-08 | Một Award mỗi BookingId (filtered unique Kind=Award); adjustment có khóa riêng, delta âm/dương; Points!=0. |
+| DC-09 | Không hard-delete nghiệp vụ; app account không DDL/DELETE bảng nghiệp vụ; Payments/PointTransactions/AuditLogs append-only (retention được quản lý riêng). |
 | DC-10 | Mọi khóa ngoại dùng `ON DELETE NO ACTION`. |
-| DC-11 | `BankTransactions`: `UNIQUE(Provider, ProviderTxnId)`; mọi thông báo hợp lệ được lưu **trước** khi xử lý. |
+| DC-11 | Unique Provider+ProviderTxnId; inbox durable trước xử lý; duplicate không ghi đè. BIN có thể NULL; đối soát tay và tự động dùng hai quan hệ riêng theo D-17b. |
 
-### 7.2. Thực thể và cột bổ sung theo yêu cầu vận hành web
-| Đối tượng | Cột/nội dung | Lý do |
-|---|---|---|
-| `Bookings` | `Channel` (Counter/Online/System), `CreatedAt`, `CreatedByUserId`, `UpdatedAt`, `CancelledAt`, `CancelReason`, `PayRef`, `RowVersion` | Hạn cọc (BR-22), khóa lạc quan, truy vết, khớp chuyển khoản |
-| `Users` | `FailedLoginCount`, `LockoutEnd`, `LastLoginAt`, `MustChangePassword`, `SecurityStamp`, `CreatedAt` | Khóa tạm, đổi mật khẩu bắt buộc, vô hiệu phiên |
-| `Payments` | `CreatedByUserId`, `IdempotencyKey`, `ReferenceCode`, `BankTransactionId` | Chống ghi trùng, đối soát chuyển khoản |
-| `Branches` | `BankName`, `BankBin`, `BankAccountNumber`, `BankAccountName` | Tài khoản nhận tiền theo chi nhánh |
-| `BankTransactions` | Nhà cung cấp, mã giao dịch, số tiền, nội dung, trạng thái đối soát, đơn/khoản thu liên quan | Lưu mọi thông báo ngân hàng, hàng đợi đối soát |
-| `AuditLogs` | Người, hành động, đối tượng, giá trị cũ/mới, IP, `CorrelationId`, thời điểm | FR-SYS-01 |
-| `DataProtectionKeys` | Khóa mã hóa cookie/token | Giữ phiên khi khởi động lại |
-| `SystemSettings` | `NoShowGraceMinutes`, `MaxPendingPerCustomer`, `LoginMaxAttempts`, `LoginLockoutMinutes`, `BankTransferGraceMinutes` | BR-23, FR-POR-10, FR-AUTH-03, BR-22 |
+### 7.2. Thực thể và dữ liệu vận hành web
+17 bảng, cột, nullability, PK/FK, index, CHECK, enum và settings được định nghĩa duy nhất tại [DATABASE_DESIGN.md](DATABASE_DESIGN.md). Các nhóm chính: booking policy/account/price revision; payment ledger và refund obligation; bank inbox + manual reconciliation; point ledger; audit lifecycle/receipt idempotency; user security stamp; DataProtection keys. Request key/hash lưu audit receipt, không là cột Payments.IdempotencyKey. Không thêm bảng slot riêng.
 
 ### 7.3. Lưu trữ, sao lưu, bảo vệ dữ liệu
-- **Quy mô**: tối đa ≈ 18 sân × 18 giờ/ngày; dưới 150.000 đơn/năm. SQL Server Express đủ dùng; khuyến nghị bản Standard khi chạy thật 3 chi nhánh.
+- **Quy mô seed**: ≈ 18 sân × 18 giờ/ngày; dưới 150.000 đơn/năm. SQL Server Express đủ dùng; khuyến nghị bản Standard khi chạy thật 3 chi nhánh.
 - **Lưu giữ**: giao dịch tài chính, giao dịch ngân hàng và audit log ≥ 12 tháng (đối chiếu quy định kế toán hiện hành).
 - **Dữ liệu cá nhân** (họ tên, SĐT, email): thu thập mức cần thiết; ẩn danh hóa thay vì xóa cứng để không phá chứng từ.
 - **Sao lưu**: full hằng ngày, log giao dịch mỗi 15 phút; kiểm thử khôi phục mỗi quý.
@@ -725,9 +711,9 @@ Trạng thái cuối: `Completed`, `Cancelled`, `NoShow`.
 | NFR-COM-01 | Hoạt động đúng trên các trình duyệt ở mục 2.5; không phụ thuộc plugin. |
 | NFR-LOC-01 | Toàn bộ văn bản giao diện nằm trong file resource (`.resx`); mặc định `vi-VN`. |
 | NFR-LOC-02 | Mọi thời gian theo múi giờ Asia/Ho_Chi_Minh qua một dịch vụ đồng hồ duy nhất (A-01); không gọi `DateTime.Now` rải rác. |
-| NFR-MNT-01 | Bộ test nghiệp vụ theo RTM xanh (213 test cũ nếu có); thêm test tích hợp, bảo mật, đồng thời. |
+| NFR-MNT-01 | Bộ test nghiệp vụ theo RTM xanh (test thực tế theo RTM); thêm test tích hợp, bảo mật, đồng thời. |
 | NFR-MNT-02 | Độ phủ dòng tầng Application ≥ 85%; mỗi BR có ít nhất một test dương và một test âm. |
-| NFR-MNT-03 | Kiến trúc phân tầng kiểm bằng test tự động: Domain/Application không tham chiếu ASP.NET Core hay EF Core. |
+| NFR-MNT-03 | Kiến trúc phân tầng kiểm bằng test tự động: Domain/Application không tham chiếu ASP.NET Core hay EF Core. Infrastructure chỉ có ngoại lệ lưu khóa EF Data Protection hẹp theo D-17a; controller không dùng DbContext. |
 | NFR-MNT-04 | CI chạy build + test + quét lỗ hổng cho mỗi pull request; không merge khi đỏ. |
 | NFR-MNT-05 | Có tài liệu vận hành: cài đặt, cấu hình, cấu hình nhà cung cấp thanh toán, sao lưu/khôi phục, xử lý sự cố. |
 | NFR-MNT-06 | Log có cấu trúc (JSON) kèm `CorrelationId`, `UserId`, `BranchId`. |
@@ -748,12 +734,12 @@ Trạng thái cuối: `Completed`, `Cancelled`, `NoShow`.
 | 9 | Lịch cố định | ✔ | ✔ | ✔ | ✖ | Theo chi nhánh |
 | 10 | Duyệt cọc, check-in, hoàn tất | ✔ | ✔ | ✔ | ✖ | Theo chi nhánh |
 | 11 | Thu tiền, in hóa đơn | ✔ | ✔ | ✔ | ✖ | Theo chi nhánh |
-| 12 | Hủy đơn / hoàn cọc | ✔ | ✔ | ✔ | ✔ (đơn của mình) | Customer: chỉ đơn của mình |
+| 12 | Hủy / yêu cầu hoàn | ✔ | ✔ | ✔ | ✔ (đơn của mình) | Duyệt/xác nhận hoàn chỉ Manager/Admin theo R3 |
 | 13 | Cổng khách hàng (đặt online, chuyển khoản, điểm) | ✖ | ✖ | ✖ | ✔ | Dữ liệu của chính mình |
 | 14 | Báo cáo | ✔ | ✔ | ✖ | ✖ | Manager: chi nhánh mình |
 | 15 | Cấu hình tham số hệ thống | ✔ | ✖ | ✖ | ✖ | Toàn hệ thống |
 | 16 | Nhật ký hoạt động | ✔ | ✖ | ✖ | ✖ | Toàn hệ thống |
-| 17 | Quản lý hồ sơ khách hàng | ✔ | ✔ | ✔ | Chỉ hồ sơ mình | Theo chi nhánh phát sinh đơn |
+| 17 | Quản lý hồ sơ khách hàng | ✔ | ✔ | ✔ | Chỉ hồ sơ mình | Theo R3; soft-delete chỉ Admin |
 | 18 | Đối soát giao dịch ngân hàng | ✔ | ✔ | ✖ | ✖ | Manager: chi nhánh mình |
 | 19 | Cấu hình tài khoản nhận tiền | ✔ | ✖ | ✖ | ✖ | Toàn hệ thống |
 
@@ -785,10 +771,10 @@ Quy tắc chung: Manager không tạo/sửa/khóa Admin hoặc Manager khác; kh
 | UAT-01 | `staff1_1` đặt sân Cầu Giấy 16:30–18:30 thứ Tư cho `customer1` | Giá và cọc khớp ví dụ 6.3 (theo bảng giá seed); ô sân hiện ngay trên máy lễ tân thứ hai |
 | UAT-02 | Hai lễ tân cùng đặt ô 10:00–11:00 sân 1 trong cùng giây | Đúng một thành công; người còn lại thấy thông báo xung đột, lưới được làm mới |
 | UAT-03 | Đặt 09:30–10:30 khi sân có đơn 08:00–09:00 và 11:00–12:00 | Bị từ chối `BKG_GAP_30` |
-| UAT-04 | `customer3` đặt online, chọn thanh toán tại quầy, không cọc | Sau 2 giờ đơn tự `Cancelled` ("Quá hạn cọc"), ô sân được giải phóng |
+| UAT-04 | customer3 đặt online tại quầy, không cọc | Tại H=min(now+2h,Start) hủy trong <=120s, giải phóng sân. |
 | UAT-05 | Hủy đơn đã cọc trước 24 giờ / sau 24 giờ | Lần đầu tạo yêu cầu hoàn 100%; Refund chỉ sau thực trả; lần sau giữ tối đa cọc |
 | UAT-06 | Hoàn tất đơn khiến khách vượt 500 điểm | Điểm cộng đúng, hạng lên Bạc ngay, hiển thị ở cổng khách |
-| UAT-07 | `manager1` mở `/ops/schedule?branchId=2` và `/reports?branchId=2` | 403 hoặc dữ liệu vẫn chỉ của chi nhánh 1 |
+| UAT-07 | manager1 mở schedule và reports branchId=2 | Cả hai 403, không lộ dữ liệu. |
 | UAT-08 | `customer1` mở `/portal/bookings/{id}` của `customer2` | 404 |
 | UAT-09 | Đăng ký lịch cố định có 1 tuần trùng | Tạo 3 đơn, báo rõ tuần bị bỏ và lý do |
 | UAT-10 | Admin sửa bảng giá để hở 17:00–18:00 | Huy hiệu đỏ, không lưu được; bảng giá cũ còn nguyên |
@@ -799,30 +785,19 @@ Quy tắc chung: Manager không tạo/sửa/khóa Admin hoặc Manager khác; kh
 | UAT-15 | Khách đặt online, chuyển đúng số tiền và nội dung | Đơn `Confirmed` ≤ 10 giây, trang khách tự cập nhật, lưới lễ tân đổi màu |
 | UAT-16 | Chuyển thiếu rồi chuyển bù | Lần 1 `Pending` + "còn thiếu"; lần 2 `Confirmed` |
 | UAT-17 | Chuyển thừa | `Payment` không vượt `FinalAmount`; phần thừa vào hàng đợi hoàn tiền |
-| UAT-18 | Chuyển sai nội dung | `Unmatched`; Manager gán tay → đơn `Confirmed` |
+| UAT-18 | Chuyển sai nội dung | `Unmatched`; Manager chỉ gán vào Pending đúng branch, định danh tài khoản và hạn; đủ cọc thì `Confirmed` |
 | UAT-19 | Chuyển sau khi đơn bị tự hủy | Không hồi sinh đơn; vào hàng đợi "Cần hoàn tiền" |
 | UAT-20 | Nhà cung cấp gửi lại cùng giao dịch 20 lần; gọi webhook không/sai khóa | Đúng một `Payment`; yêu cầu sai khóa nhận 401 |
-| UAT-21 | Tắt webhook, chuyển khoản, chờ đối soát định kỳ | Đơn được xác nhận trong ≤ 5 phút |
-| UAT-22 | Hủy đơn Hoàn tất/NoShow; điều chỉnh giảm đơn đã cộng điểm | Không cộng điểm khi Hủy/NoShow; điều chỉnh giảm → có bản ghi điểm âm |
+| UAT-21 | Tắt webhook, đối soát định kỳ | Fake test khi bật tính năng; real conditional API support, <=5 phút khi hỗ trợ; không báo đạt real nếu chưa chạy. |
+| UAT-22 | Hủy Completed/NoShow; chỉnh ledger Completed | Hủy bị từ chối, NoShow không điểm, delta điểm đúng. |
 
 ### 12.2. Định nghĩa hoàn thành (DoD)
-v1.0 đạt khi: (1) toàn bộ yêu cầu mức M được triển khai và có test; (2) 30 kịch bản UAT (22 gốc + 8 bổ sung) đạt; (3) toàn bộ test nghiệp vụ hiện có và test mới xanh trong CI; (4) kiểm thử đồng thời NFR-REL-03 đạt trên SQL Server thật; (5) không còn lỗ hổng mức Cao/Nghiêm trọng theo quét tự động và rà soát OWASP Top 10; (6) đã chạy thử luồng chuyển khoản bằng giao dịch thật số tiền nhỏ; (7) có tài liệu vận hành và chạy được `--seed-only`, `--verify` trên máy sạch.
+v1.0 đạt khi: (1) toàn bộ yêu cầu mức M được triển khai và có test; (2) 30 kịch bản UAT được đánh giá theo gate demo/real R5; UAT-21 conditional; (3) toàn bộ test nghiệp vụ hiện có và test mới xanh trong CI; (4) kiểm thử đồng thời NFR-REL-03 đạt trên SQL Server thật; (5) không còn lỗ hổng mức Cao/Nghiêm trọng theo quét tự động và rà soát OWASP Top 10; (6) đối với real release, đã chạy thử giao dịch thật số tiền nhỏ và runtime được hỗ trợ; (7) có tài liệu vận hành và chạy được `--seed-only`, `--verify` trên máy sạch.
 
 ## 13. Điểm cần chốt và rủi ro
 
-### 13.1. Điểm cần chốt (D)
-| Mã | Nội dung | Mặc định đề xuất |
-|---|---|---|
-| D-01 | Nhà cung cấp thông báo chuyển khoản (SePay, Casso, payOS…), phí và điều kiện liên kết tài khoản | Thiết kế theo interface để đổi được; chốt trước Sprint 4 |
-| D-02 | Tài khoản nhận tiền riêng từng chi nhánh hay dùng chung | Riêng từng chi nhánh (dùng chung vẫn được: PayRef xác định đơn) |
-| D-03 | Chính sách xử lý tiền thừa/tiền về muộn (hoàn bao lâu, ai duyệt) | Manager hoàn thủ công trong ngày làm việc kế tiếp, ghi mã tham chiếu |
-| D-04 | Định nghĩa "doanh thu" trong báo cáo | Tiền thực thu (A-10) |
-| D-05 | Quy tắc đổi lịch chơi | Theo UC-21 / A-11 |
-| D-06 | Khi điểm bị trừ (BR-17), hạng thẻ có tự hạ không | Không hạ (A-08) |
-| D-07 | BR-22 có áp dụng cho đơn đặt tại quầy không | Chỉ đơn Online |
-| D-08 | Danh sách đủ 11 tham số `SystemSettings` | Theo seeder; thêm các khóa ở mục 7.2 |
-| D-09 | Nhân viên có được ghi đè chính sách hoàn cọc ngoại lệ không | Chỉ Manager trở lên, bắt buộc lý do, ghi audit |
-| D-10 | Số tài khoản seed và dữ liệu mẫu cuối cùng | 11 tài khoản + hồ sơ "Khách lẻ" |
+### 13.1. Decision register
+D-01…D-19 và các quy tắc chi tiết R1–R5 nằm tại [DECISIONS.md](DECISIONS.md), là phần bổ sung bắt buộc của SRS v2.2.1. Không có bảng quyết định song song.
 
 ### 13.2. Rủi ro
 | Mã | Rủi ro | Khả năng | Tác động | Biện pháp |
@@ -864,25 +839,10 @@ v1.0 đạt khi: (1) toàn bộ yêu cầu mức M được triển khai và có
 | `RATE_LIMITED` | Bạn thao tác quá nhanh, vui lòng thử lại sau ít phút. | NFR-SEC-07 |
 | `BNK_UNMATCHED` | (Nội bộ) Giao dịch chưa khớp đơn nào, chờ đối soát. | BR-24 |
 | `VAL_REQUIRED`, `VAL_FORMAT` | Trường {field} là bắt buộc / không đúng định dạng. | Chung |
+| `IDEMPOTENCY_CONFLICT` | Khóa thao tác đã dùng cho nội dung khác; tạo yêu cầu mới sau khi kiểm tra. | FR-PAY-02 / DB §5 |
 
-## Phụ lục B. Quy tắc làm rõ v2.1 (đề xuất cần duyệt)
-
-Các quy định dưới đây cụ thể hóa BR/FR hiện có; nếu nội dung cũ khác, phụ lục này là nội dung đề xuất thay thế, không được tự động coi là đã duyệt.
-
-| ID | Quy định và nghiệm thu |
-|---|---|
-| AZ-R01 / BR-03/04 | Customer được đặt tại mọi chi nhánh hoạt động, chỉ cho chính mình; lịch mới/đổi lịch kiểm overlap + gap. Hủy được phép dù tạo gap 30 phút. |
-| AZ-R02 / BR-11/12/13 | Final làm tròn VND AwayFromZero; cọc = min(Final, ceil(Final*p/100/1000)*1000). Cọc 0 xác nhận không sinh Payment; CheckedIn đã đủ tiền hoàn tất không sinh Payment 0. |
-| AZ-R03 / BR-22 | Online đặt trước tối thiểu 30 phút; DepositDeadlineAt=min(now+2h, StartTime); HoldExpiresAt=min(StartTime, DepositDeadlineAt+10p nếu có PayRef). Quá hạn hiệu lực giải phóng sân cả khi cọc một phần, tạo yêu cầu hoàn toàn bộ số đã thu; webhook đến sau hạn không hồi sinh đơn. Ân hạn chỉ nhận giao dịch có TransactionTime <= DepositDeadlineAt. |
-| AZ-R04 / BR-14 | Hủy tự nguyện trước >=24h hoàn tất cả đã thu; dưới 24h chỉ giữ tối đa DepositAmount, hoàn phần dư. Yêu cầu hoàn không phải giao dịch thực trả. Manager/Admin xác nhận thực trả có tham chiếu, chống trùng. |
-| AZ-R05 / UC-21 | Đổi lịch cùng chi nhánh, thời lượng, trước >=24h; tính lại giá/snapshot và hạn cọc. Nếu đã thu vượt Final mới, tạo yêu cầu hoàn chênh lệch; không ghi Refund trước khi thực trả. Không tự gia hạn lịch cố định. |
-| AZ-R06 / BR-17 | Điểm mục tiêu = floor(tiền đủ điều kiện thực trả/10000); trừ chênh lệch so với điểm ròng đã cấp cho đơn khi điều chỉnh giảm, không trừ theo từng khoản làm tròn riêng. Không hạ hạng. Khách lẻ không tích điểm. |
-| AZ-R07 / BR-24 | AZ + 8 ký tự ngẫu nhiên không mơ hồ, unique, không PII; từ chối nội dung nhiều mã khác nhau. Mỗi tài khoản nhận chỉ thuộc một chi nhánh; giao dịch chưa hạch toán không tạo Refund Payment khi hoàn. |
-| AZ-R08 / BR-06 | Mọi đường thay đổi lịch, trạng thái và tiền kiểm tra quyền/trạng thái trong transaction; cùng khách tối đa 3 Pending online kể cả đặt song song. |
-| AZ-R09 / FR-SCH/INV | Snapshot giá theo block lưu cùng đơn; hóa đơn cũ không tính lại từ bảng giá hiện hành. |
-| AZ-R10 / FR-SET | 10 khóa gốc, thêm MinOnlineLeadMinutes=30; MinDurationMinutes cố định 60 trong v1.0 để phù hợp Gap Rule, MaxDurationMinutes là bội số 30 và <=1080. |
-| AZ-R11 / BR-23 | NoShow khi now > Start+grace, check-in chỉ khi chưa quá mốc này và chưa hết giờ; worker và check-in khóa cùng đơn. |
-| AZ-R12 / FR-AUTH | Seed mẫu 123456 chỉ ở Development hoặc staging cô lập có bảo vệ; không công khai staging chứa thông tin thật. |
+## Phụ lục B. Quy tắc chi tiết v2.2.1
+Áp dụng [DECISIONS.md](DECISIONS.md) R1–R5 và D-17a/D-17b. AZ-R01…AZ-R12 của v2.1 được thay bằng các nhóm R1 (thời gian/trạng thái), R2 (tiền/điểm), R3 (quyền), R4 (ngân hàng), R5 (vận hành); mã FR/BR/UC/UAT giữ nguyên. Các quy tắc chi tiết là một phần của SRS; các ví dụ không được dùng thay công thức.
 
 ### UAT bổ sung
 | ID | Kịch bản | Kỳ vọng |
@@ -891,7 +851,7 @@ Các quy định dưới đây cụ thể hóa BR/FR hiện có; nếu nội dun
 | UAT-24 | Hủy đơn đã trả đủ trước/sau 24h | Yêu cầu hoàn đúng, doanh thu chưa giảm cho đến thực trả |
 | UAT-25 | Cọc 0 hoặc đã trả đủ | Xác nhận/hoàn tất không sinh Payment 0 |
 | UAT-26 | Cọc thiếu quá hạn và webhook cạnh tranh worker | Không hồi sinh, không sai tiền, tạo hàng đợi hoàn |
-| UAT-27 | Hai lần hoàn nhỏ làm vượt ngưỡng 10.000 | Điểm ròng đúng công thức |
+| UAT-27 | Hai hoàn nhỏ vượt ngưỡng 10.000, sau đó chỉnh tăng có chứng từ | Điểm ròng đúng delta, không trùng Award. |
 | UAT-28 | Đổi lịch tăng/giảm giá; đổi bảng giá | Trạng thái/hạn cọc đúng, snapshot lịch sử không đổi ngoài lần đổi lịch được audit |
 | UAT-29 | Đặt song song nhiều sân cùng khách; gửi lại tạo lịch cố định | Không vượt giới hạn, không sinh lịch trùng |
 | UAT-30 | Webhook lặp, hoàn tiền thừa chưa hạch toán | Một khoản thu; không trừ doanh thu sai |

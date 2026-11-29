@@ -1,8 +1,8 @@
 # SDS — Đặc tả thiết kế hệ thống Quản lý Sân Cầu Lông (Web ASP.NET Core 8)
 
-*Software Design Specification · v2.1 · Đi kèm tài liệu SRS · Môn PRN212 · Kế hoạch triển khai hệ thống web*
+*Software Design Specification · v2.2.1 · Đi kèm tài liệu SRS · Môn PRN212 · Kế hoạch triển khai hệ thống web*
 
-> Baseline v2.1 đề xuất, 29/11/2026. Dự án greenfield theo giả định; chưa có mã nguồn/test cũ để xác minh. Các quyết định thay đổi nghiệp vụ trong DECISIONS.md cần chủ dự án duyệt trước khi triển khai. .NET 8 giữ vì PRN212, chỉ dùng demo/học tập; đã hết hỗ trợ 10/11/2026, production phải chuyển sang runtime được hỗ trợ.
+> Baseline v2.2.1 gồm D-17a/D-17b được chủ dự án phê duyệt ngày 30/11/2026. Nguồn xác nhận ghi tại DECISIONS.md. AZ-002 tại commit 1913568 (33 test đạt theo báo cáo Codex); chưa có AZ-003. DECISIONS R1–R5 là phần quy tắc bắt buộc, DATABASE_DESIGN là hợp đồng vật lý. .NET 8 chỉ dùng PRN212/demo cô lập, production bị chặn cho đến khi dùng runtime còn hỗ trợ.
 
 ## 1. Giới thiệu
 
@@ -13,7 +13,7 @@ Tài liệu mô tả **cách** hiện thực các yêu cầu trong SRS: kiến t
 
 ### 1.2. Nguyên tắc thiết kế (xếp theo ưu tiên)
 1. **Đúng đắn trước tiên** – không đặt trùng sân, không sai tiền, không để dữ liệu nửa vời (NFR-REL-03/04).
-2. **Tái sử dụng nghiệp vụ đã kiểm chứng** – tầng Service và bộ test nghiệp vụ (213 test cũ nếu có) được giữ làm lưới an toàn (C-02).
+2. **Tái sử dụng nghiệp vụ đã kiểm chứng** – tầng Service và bộ test nghiệp vụ (test theo RTM) được giữ làm lưới an toàn (C-02).
 3. **An toàn mặc định** – từ chối theo mặc định; quyền kiểm ở server và ở service (NFR-SEC-01).
 4. **Đơn giản đủ dùng** – MVC + JavaScript thuần cho đúng chỗ cần tương tác, không dùng SPA nặng cho nhóm nhỏ.
 5. **Kiểm thử được** – mọi phụ thuộc ngoại cảnh (thời gian, người dùng hiện tại, DB, nhà cung cấp thanh toán) đi qua interface.
@@ -30,7 +30,7 @@ Tài liệu mô tả **cách** hiện thực các yêu cầu trong SRS: kiến t
 | ADR-06 | **Bootstrap 5.3 + Bootstrap Icons + Chart.js 4 + ES modules thuần, tự host** | Tailwind; MudBlazor; React | Nhẹ, học nhanh, không cần bundler, CSP chặt | Giao diện tối giản |
 | ADR-07 | **Hóa đơn = trang HTML + CSS `@media print`** (PDF tùy chọn qua QuestPDF) | PDF bắt buộc | In trực tiếp từ trình duyệt, không cần driver | Khung in phụ thuộc trình duyệt → cần hướng dẫn cấu hình máy in |
 | ADR-08 | **`BackgroundService`** cho tác vụ nền | Hangfire; Quartz | Ít phụ thuộc, nghiệp vụ đơn giản (quét mỗi phút) | Không có dashboard; phải tự đảm bảo idempotent |
-| ADR-09 | **Serializable + chỉ mục khóa phạm vi + retry** cho đặt sân | `sp_getapplock` theo (sân, ngày); ràng buộc EXCLUDE (SQL Server không có) | Đúng BR-06; ràng buộc chống chồng lấn không biểu diễn được bằng `UNIQUE` | Cần index đúng và xử lý deadlock (mục 9); `sp_getapplock` là phương án dự phòng nếu đo tải thấy nhiều deadlock |
+| ADR-09 | Serializable + khóa transaction sp_getapplock, index + retry | Chỉ khóa phạm vi; process lock | Thống nhất khóa mọi đường ghi, chống trùng và race tài chính | Đo contention trên SQL thật; DATABASE_DESIGN §5 |
 | ADR-10 | **`TimeProvider` (.NET 8) qua `IClock`** | `DateTime.Now` | Kiểm thử được, một múi giờ duy nhất (A-01) | Cấm `DateTime.Now/UtcNow` bằng analyzer |
 | ADR-11 | **`Result<T>`** cho lỗi nghiệp vụ; ngoại lệ chỉ cho lỗi bất thường và vi phạm quyền | Ngoại lệ mọi nơi | Thống nhất, dễ ánh xạ sang `ModelState`/`ProblemDetails` | Cần quy ước mã lỗi (Phụ lục A SRS) |
 | ADR-12 | **FluentValidation** cho DTO vào | DataAnnotations | Quy tắc phức tạp, dùng chung cho form và API | Thêm 1 gói NuGet |
@@ -85,7 +85,7 @@ AeroZone.sln
 │      ├─ Infrastructure/ (HttpContextCurrentUser, SecurityHeadersMiddleware, CliRunner)
 │      └─ wwwroot/ (css, js/schedule-grid.js, price-editor.js, booking-form.js, payment-poll.js, lib/)
 └─ tests/
-   ├─ AeroZone.UnitTests/         (test nghiệp vụ (213 test cũ nếu có) + test mới)
+   ├─ AeroZone.UnitTests/         (test nghiệp vụ (test theo RTM) + test mới)
    ├─ AeroZone.IntegrationTests/  (WebApplicationFactory + Testcontainers SQL Server)
    └─ AeroZone.E2E/               (Playwright)
 ```
@@ -95,10 +95,10 @@ AeroZone.sln
 |---|:-:|:-:|:-:|:-:|:-:|
 | **Domain** | – | ✖ | ✖ | ✖ | ✖ |
 | **Application** | ✔ | – | ✖ | ✖ | ✖ |
-| **Infrastructure** | ✔ | ✔ | – | ✖ | EF Core ✔, ASP.NET ✖ |
+| **Infrastructure** | ✔ | ✔ | – | ✖ | EF Core ✔, chỉ ngoại lệ lưu khóa EF Data Protection theo D-17a |
 | **Web** | ✔ | ✔ | ✔ (chỉ để đăng ký DI) | – | ✔ |
 
-`ArchitectureTests` (NetArchTest) bắt buộc: Domain/Application không tham chiếu `Microsoft.EntityFrameworkCore`, `Microsoft.AspNetCore.*`; controller không dùng `AppDbContext` trực tiếp; không đâu gọi `DateTime.Now/UtcNow`; không `Html.Raw` với dữ liệu người dùng (quét mã).
+`ArchitectureTests` (NetArchTest) chỉ cho phép package EF Data Protection chính thức và phụ thuộc cần thiết để lưu khóa tại Infrastructure. Vẫn chặn MVC, HttpContext, authentication handlers, authorization middleware và các triển khai Web khác. Các kiểm tra bắt buộc: Domain/Application không tham chiếu `Microsoft.EntityFrameworkCore`, `Microsoft.AspNetCore.*`; controller không dùng `AppDbContext` trực tiếp; không đâu gọi `DateTime.Now/UtcNow`; không `Html.Raw` với dữ liệu người dùng (quét mã).
 
 ### 3.4. Thứ tự middleware
 1. `UseForwardedHeaders` (khai báo `KnownProxies`) · 2. `UseExceptionHandler("/error/500")` (Production) · 3. `UseHsts` · 4. `UseHttpsRedirection` · 5. Tiêu đề bảo mật (CSP…) · 6. `UseStaticFiles` · 7. `UseSerilogRequestLogging` + `CorrelationId` · 8. `UseRouting` · 9. `UseAuthentication` · 10. `UseRateLimiter` · 11. `UseAuthorization` · 12. `MapControllerRoute`, `MapHub`, `MapHealthChecks`.
@@ -131,7 +131,7 @@ builder.Services.AddAuthorization(AuthorizationSetup.Configure);
 builder.Services.AddControllersWithViews(o => o.Filters.Add(new AutoValidateAntiforgeryTokenAttribute()));
 builder.Services.AddSignalR();
 builder.Services.AddRateLimiter(RateLimitSetup.Configure);
-builder.Services.AddDataProtection().PersistKeysToDbContext<AppDbContext>();
+// Milestone sau AZ-003: cấu hình lưu khóa DB và mã hóa khóa at rest theo D-17a.
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("db", tags: new[] { "ready" });
 builder.Services.AddHostedService<BookingMaintenanceWorker>();
 
@@ -141,7 +141,8 @@ if (await CliRunner.TryRunAsync(args, app.Services)) return;          // --seed-
 app.UseForwardedHeaders();
 app.UseExceptionHandler("/error/500");
 app.UseHsts();
-app.UseHttpsRedirection();
+// HTTPS redirect only browser routes; reject HTTP webhook at proxy/app.
+app.UseWhen(ctx => !ctx.Request.Path.StartsWithSegments("/webhooks/bank"), b => b.UseHttpsRedirection()); // reject HTTP webhook explicitly at ingress and handler
 app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseStaticFiles();
 app.UseSerilogRequestLogging();
@@ -152,8 +153,8 @@ app.UseAuthorization();
 
 app.MapControllerRoute("default", "{controller=Home}/{action=Index}/{id?}");
 app.MapHub<ScheduleHub>("/hubs/schedule");
-app.MapHealthChecks("/health/live", new() { Predicate = _ => false });
-app.MapHealthChecks("/health/ready", new() { Predicate = r => r.Tags.Contains("ready") });
+app.MapHealthChecks("/health/live", new() { Predicate = _ => false }).AllowAnonymous();
+app.MapHealthChecks("/health/ready", new() { Predicate = r => r.Tags.Contains("ready") }).AllowAnonymous();
 app.Run();
 ```
 
@@ -169,432 +170,38 @@ app.Run();
 | Lỗi nghiệp vụ | Trả `Result<T>` có mã lỗi chuẩn; vi phạm quyền ném `ForbiddenException`. |
 | Bí mật | Không commit; dùng biến môi trường/User Secrets. |
 
-### 4.2. Sprint 0 – greenfield foundation
-Tạo solution, DI, IClock, ICurrentUser, Result, schema Code First, migrations, seed, CI và architecture tests. Nếu phát hiện code/test cũ, kiểm kê và chuyển từng phần; không giả định có 213 test. Test nghiệp vụ của từng module phải xanh trước UI module đó. Xem ROADMAP.md.
+### 4.2. Foundation
+AZ-002 đã tạo 4 project sản phẩm + 3 test, SDK 8.0.424, local dotnet-ef 8.0.30, Result<T>, IClock, ICurrentUser, DI và smoke/architecture tests theo báo cáo commit 1913568. Không viết lại nền tảng. AZ-003 chỉ entity/mapping, AZ-004 migration/seed, AZ-005 CI/Testcontainers. Domain/Application không EF/ASP.NET. Kiểm tra code thực tế trước khi dùng chữ ký ví dụ.
 
 ## 5. Thiết kế dữ liệu
-
 ### 5.1. Danh mục bảng
-| Bảng | Cột chính | Ràng buộc / chỉ mục |
-|---|---|---|
-| `Branches` | Id, Name, Address, Phone, IsActive, CreatedAt, `BankName`, `BankBin`, `BankAccountNumber`, `BankAccountName` | `UQ(Name)`; 4 cột `Bank*` đều NULL = chưa bật chuyển khoản tự động |
-| `Courts` | Id, BranchId, Name, CourtType, IsActive | `UQ(BranchId, Name)` |
-| `Users` | Id, BranchId?, Username, PasswordHash, FullName, Role, IsActive, FailedLoginCount, LockoutEnd?, LastLoginAt?, MustChangePassword, SecurityStamp, CreatedAt | `UQ(Username)` (không phân biệt hoa thường); CHECK vai trò–chi nhánh |
-| `Customers` | Id, UserId?, MembershipTierId, FullName, PhoneNumber, Email, TotalPoints, IsActive | `UQ(PhoneNumber)`; `UQ(UserId) WHERE UserId IS NOT NULL` |
-| `MembershipTiers` | Id, Name, MinPoints, DiscountPercent, Description | `UQ(Name)`, `UQ(MinPoints)`; CHECK 0–100 |
-| `PriceRules` | Id, DayType, StartMinute, EndMinute, PricePerHour, IsActive | CHECK (DC-04); `IX(DayType, StartMinute)` |
-| `Bookings` | Id, BookingCode, CourtId, CustomerId, FixedScheduleId?, StartTime, EndTime, OriginalAmount, DiscountPercent, FinalAmount, DepositAmount, PaidAmount, Status, BookingType, Channel, `PayRef?`, CreatedAt, CreatedByUserId?, UpdatedAt?, CancelledAt?, CancelReason?, RowVersion | `UQ(BookingCode)`; **`IX_Bookings_Court_Start (CourtId, StartTime) INCLUDE (EndTime, Status)`**; `IX(CustomerId, StartTime DESC)`; `IX(Status, CreatedAt) WHERE Status='Pending'`; `UQ(FixedScheduleId, StartTime) WHERE FixedScheduleId IS NOT NULL`; `UQ(PayRef) WHERE PayRef IS NOT NULL` |
-| `FixedSchedules` | Id, CourtId, CustomerId, DayOfWeek, StartTime, EndTime, StartDate, EndDate, IsActive | `IX(CourtId, DayOfWeek) WHERE IsActive = 1` |
-| `Payments` | Id, BookingId, Amount, PaymentMethod, PaymentType, PaymentTime, Notes, CreatedByUserId, IdempotencyKey?, ReferenceCode?, BankTransactionId? | `IX(BookingId)`; `UQ(IdempotencyKey) WHERE IdempotencyKey IS NOT NULL` |
-| `BankTransactions` | Id (bigint), Provider, ProviderTxnId, ReferenceCode, AccountNumber, Amount, Content, TransactionTime, ReceivedAt, ProcessedAt, Status, BranchId?, BookingId?, PaymentId?, ResolvedByUserId?, ResolutionNote, RawJson | `UQ(Provider, ProviderTxnId)`; `IX(Status, ReceivedAt)`; `IX(BookingId)` |
-| `PointTransactions` | Id, CustomerId, BookingId?, Points, Reason, CreatedAt | `IX(CustomerId, CreatedAt DESC)`; `UQ(BookingId) WHERE BookingId IS NOT NULL AND Points > 0` |
-| `SystemSettings` | Key, Value, Description | PK(Key) |
-| `AuditLogs` | Id (bigint), UserId?, Username, Action, EntityType, EntityId, OldValues?, NewValues?, IpAddress, CorrelationId, CreatedAt | `IX(CreatedAt DESC)`, `IX(EntityType, EntityId)`, `IX(UserId, CreatedAt)` |
-| `DataProtectionKeys` | Id, FriendlyName, Xml | Do EF Core DataProtection tạo |
-
-### 5.2. Giá trị liệt kê (lưu chuỗi – ADR-13)
-| Enum | Giá trị |
-|---|---|
-| `Role` | Admin, Manager, Staff, Customer |
-| `BookingStatus` | Pending, Confirmed, CheckedIn, Completed, Cancelled, NoShow |
-| `BookingType` | Single, Fixed, WalkIn |
-| `BookingChannel` | Counter, Online, System |
-| `DayType` | Weekday, Weekend |
-| `PaymentMethod` | Cash, BankTransfer |
-| `PaymentType` | Deposit, Final, Refund |
-| `BankTxnStatus` | Received, Matched, Partial, Excess, NeedsReview, LateOrInvalid, Unmatched, Ignored, Resolved |
-
-### 5.3. Cấu hình Fluent API tiêu biểu
-```csharp
-public sealed class BookingConfiguration : IEntityTypeConfiguration<Booking>
-{
-    public void Configure(EntityTypeBuilder<Booking> b)
-    {
-        b.ToTable("Bookings", t =>
-        {
-            t.HasCheckConstraint("CK_Bookings_Time", "[EndTime] > [StartTime]");
-            t.HasCheckConstraint("CK_Bookings_Amounts",
-                "[FinalAmount] >= 0 AND [DepositAmount] >= 0 AND [DepositAmount] <= [FinalAmount] AND [PaidAmount] >= 0");
-        });
-
-        b.Property(x => x.BookingCode).HasMaxLength(20).IsRequired();
-        b.HasIndex(x => x.BookingCode).IsUnique();
-        b.Property(x => x.PayRef).HasMaxLength(10);
-        b.HasIndex(x => x.PayRef).IsUnique().HasFilter("[PayRef] IS NOT NULL");
-
-        b.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
-        b.Property(x => x.BookingType).HasConversion<string>().HasMaxLength(20);
-        b.Property(x => x.Channel).HasConversion<string>().HasMaxLength(20);
-
-        foreach (var p in new[] { nameof(Booking.OriginalAmount), nameof(Booking.FinalAmount),
-                                  nameof(Booking.DepositAmount), nameof(Booking.PaidAmount) })
-            b.Property(p).HasColumnType("decimal(18,0)");        // VND không có phần lẻ (A-12)
-
-        b.Property(x => x.RowVersion).IsRowVersion();
-
-        // Chỉ mục phục vụ khóa phạm vi khi kiểm tra trùng lịch (mục 9.2)
-        b.HasIndex(x => new { x.CourtId, x.StartTime })
-         .HasDatabaseName("IX_Bookings_Court_Start")
-         .IncludeProperties(x => new { x.EndTime, x.Status });
-
-        b.HasOne(x => x.Court).WithMany().HasForeignKey(x => x.CourtId).OnDelete(DeleteBehavior.NoAction);
-        b.HasOne(x => x.Customer).WithMany(c => c.Bookings).HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.NoAction);
-    }
-}
-```
-
-### 5.4. Migration cho các cột/bảng vận hành web (T-SQL minh họa)
-```sql
-ALTER TABLE dbo.Bookings ADD
-    CreatedAt        datetime2(0)  NOT NULL CONSTRAINT DF_Bookings_CreatedAt DEFAULT (SYSDATETIME()),
-    CreatedByUserId  int           NULL,
-    UpdatedAt        datetime2(0)  NULL,
-    CancelledAt      datetime2(0)  NULL,
-    CancelReason     nvarchar(200) NULL,
-    Channel          nvarchar(20)  NOT NULL CONSTRAINT DF_Bookings_Channel DEFAULT ('Counter'),
-    PayRef           varchar(10)   NULL,
-    RowVersion       rowversion    NOT NULL;
-
-ALTER TABLE dbo.Users ADD
-    FailedLoginCount   int          NOT NULL CONSTRAINT DF_Users_Failed DEFAULT (0),
-    LockoutEnd         datetime2(0) NULL,
-    LastLoginAt        datetime2(0) NULL,
-    MustChangePassword bit          NOT NULL CONSTRAINT DF_Users_MustChange DEFAULT (0),
-    SecurityStamp      nvarchar(64) NOT NULL CONSTRAINT DF_Users_Stamp DEFAULT (CONVERT(nvarchar(64), NEWID())),
-    CreatedAt          datetime2(0) NOT NULL CONSTRAINT DF_Users_Created DEFAULT (SYSDATETIME());
-
-ALTER TABLE dbo.Payments ADD CreatedByUserId int NULL, IdempotencyKey nvarchar(64) NULL,
-                             ReferenceCode nvarchar(100) NULL, BankTransactionId bigint NULL;
-
-ALTER TABLE dbo.Branches ADD BankName nvarchar(50) NULL, BankBin varchar(6) NULL,
-                             BankAccountNumber varchar(30) NULL, BankAccountName nvarchar(100) NULL;
-
-CREATE UNIQUE INDEX UQ_Payments_Idem   ON dbo.Payments(IdempotencyKey) WHERE IdempotencyKey IS NOT NULL;
-CREATE UNIQUE INDEX UQ_Points_Booking  ON dbo.PointTransactions(BookingId) WHERE BookingId IS NOT NULL AND Points > 0;
-CREATE UNIQUE INDEX UQ_Bookings_PayRef ON dbo.Bookings(PayRef) WHERE PayRef IS NOT NULL;
-CREATE INDEX IX_Bookings_Pending       ON dbo.Bookings(CreatedAt) WHERE Status = 'Pending';
-```
-Mọi cột mới đều có mặc định hoặc cho phép NULL nên áp dụng được lên DB đang có dữ liệu. Bảng `BankTransactions`, `AuditLogs` xem mục 18.3 và 8.8.
-
-### 5.5. Tham số hệ thống (`SystemSettings`)
-| Khóa | Mặc định | Dùng cho |
-|---|---|---|
-| `DepositPercent` | 30 | BR-11 |
-| `MinDurationMinutes` / `MaxDurationMinutes` | 60 / 240 | BR-02 |
-| `DepositDeadlineHours` | 2 | BR-22, FR-POR-03 |
-| `FreeCancelHours` | 24 | BR-14 |
-| `NoShowGraceMinutes` | 30 | BR-23 |
-| `MaxPendingPerCustomer` | 3 | FR-POR-10 |
-| `LoginMaxAttempts` / `LoginLockoutMinutes` | 5 / 15 | FR-AUTH-03 |
-| `BankTransferGraceMinutes` | 10 | BR-22 (đơn có PayRef) |
-| `MinOnlineLeadMinutes` | 30 | AZ-R03 |
-
-Danh sách đủ 11 tham số của hệ thống do seeder quyết định (D-08). Truy cập qua `ISettingsProvider` (cache `IMemoryCache` 60 giây, xóa khi Admin lưu – FR-SET-02), trả về record `BookingSettings` bất biến để các bộ luật thuần không phụ thuộc DB.
-
-### 5.6. Chiến lược dữ liệu mẫu
-| Môi trường | Nạp gì | Mật khẩu |
-|---|---|---|
-| Development / Staging | Toàn bộ dữ liệu mẫu (3 chi nhánh, 18 sân, tài khoản mẫu, bảng giá, hạng thẻ, giao dịch mẫu) | `123456` (chỉ để thử nghiệm) |
-| Production | **Chỉ** hạng thẻ, bảng giá khởi tạo, tham số hệ thống và **một** tài khoản Admin; mật khẩu lấy từ biến môi trường `SEED_ADMIN_PASSWORD`, bật bắt buộc đổi | Không bao giờ dùng mật khẩu mặc định (NFR-SEC-10) |
-
-Seeder kiểm tra `IHostEnvironment`; chạy `--seed-only` ở Production mà thiếu `SEED_ADMIN_PASSWORD` thì **dừng và báo lỗi**. Có hồ sơ "Khách lẻ" (SĐT quy ước nội bộ, ví dụ `0000000000`) cho walk-in không nhập tên (A-06); hồ sơ này bị loại khỏi báo cáo "Top khách hàng".
+[DATABASE_DESIGN.md](DATABASE_DESIGN.md) §1–4 là hợp đồng vật lý duy nhất: Branches, Courts, Users, MembershipTiers, Customers, PriceRules, FixedSchedules, Bookings, BookingPriceDetails, Payments, BankTransactions, RefundRequests, PointTransactions, SystemSettings, AuditLogs, DataProtectionKeys, BookingCodeSequences. Không dùng DDL/mapping v2.0/v2.1.
+### 5.2. Enum
+Dùng danh mục DATABASE_DESIGN §3, string conversion + CHECK. Không dùng ordinal enum cho persistence/API.
+### 5.3. Fluent API
+Mỗi entity một IEntityTypeConfiguration; ToTable, keys, lengths, required/optional, precision, datetime2(0), rowversion, enum conversion, FK NoAction, indexes/filter/include/check theo schema. AppDbContext duy nhất trong Infrastructure triển khai IDataProtectionKeyContext từ Microsoft.AspNetCore.DataProtection.EntityFrameworkCore 8.0.30. Map tường minh entity DataProtectionKey chính thức vào DataProtectionKeys, gồm Id int IDENTITY, FriendlyName nvarchar(200) NULL và Xml nvarchar(max) NULL. Không tạo entity Domain trùng hoặc context thứ hai. AZ-003 chỉ kiểm mapping/interface; in-memory MVC smoke giữ chạy độc lập DB. Factory/context ngắn hạn; design-time factory không mở kết nối. Application chỉ interface/DTO/Result. AZ-003 mapping tests metadata, không tạo migration hay chạy SQL. Xác minh constraint thật ở AZ-004/05.
+### 5.4. Migration
+InitialCreate ở AZ-004, tạo từ EF model v2.2.1; review generated SQL và idempotent script trước apply DB dev/test. Không dùng DDL ALTER DB legacy, EnsureCreated hoặc reset DB không được duyệt. Không default timestamp OS.
+### 5.5. SystemSettings
+11 keys/miền tại DATABASE_DESIGN §6. Cache 60s cho read/preview, invalidate khi đổi; mutation đọc lại dữ liệu và snapshot trong transaction. MinDurationMinutes read-only 60.
+### 5.6. Seed
+Theo DATABASE_DESIGN §6 và Overview §8. Dev/staging cô lập dùng 11 accounts + walk-in và opening ledger, 6 giá seed; production bị chặn trên .NET 8, không seed demo. Không seed giao dịch thật. Seed idempotent, không ghi đè dữ liệu đã thay đổi.
 
 ## 6. Thiết kế tầng Application và dịch vụ nghiệp vụ
-
 ### 6.1. Thành phần dùng chung
-**Quy ước cho mọi service**: (1) tham số cuối là `CancellationToken`; (2) bước đầu luôn kiểm quyền qua `ICurrentUser`; (3) mỗi phương thức public là **một đơn vị công việc**; (4) trả `Result<T>` cho lỗi nghiệp vụ, ném `ForbiddenException` khi vi phạm quyền; (5) không dùng `DateTime.Now`, luôn gọi `IClock`.
-
-```csharp
-public sealed record Error(string Code, string Message, string? Field = null);
-
-public sealed class Result<T>
-{
-    public bool IsSuccess { get; }
-    public T? Data { get; }
-    public Error? Error { get; }
-    private Result(bool ok, T? data, Error? error) { IsSuccess = ok; Data = data; Error = error; }
-    public static Result<T> Ok(T data) => new(true, data, null);
-    public static Result<T> Fail(Error error) => new(false, default, error);
-}
-
-public interface ICurrentUser
-{
-    bool IsAuthenticated { get; }
-    int Id { get; }
-    string Username { get; }
-    Role Role { get; }
-    int? BranchId { get; }       // null với Admin/Customer
-    int? CustomerId { get; }     // chỉ Customer
-}
-
-public interface IClock { DateTime Now { get; } }       // giờ Việt Nam (A-01); bọc TimeProvider
-```
-
-**Hợp đồng service (đề xuất)**
-```csharp
-public interface IBookingService
-{
-    Task<Result<BookingDto>> CreateAsync(CreateBookingRequest r, CancellationToken ct);
-    Task<Result<BookingDto>> CreateWalkInAsync(WalkInRequest r, CancellationToken ct);
-    Task<Result<IReadOnlyList<AvailableCourtDto>>> FindAvailableAsync(AvailabilityQuery q, CancellationToken ct);
-    Task<Result<BookingDto>> RescheduleAsync(int id, RescheduleRequest r, CancellationToken ct);
-    Task<Result<BookingDto>> CancelAsync(int id, CancelRequest r, CancellationToken ct);
-    Task<Result<BookingDto>> CheckInAsync(int id, CancellationToken ct);
-    Task<Result<BookingDto>> GetAsync(int id, CancellationToken ct);
-    Task<PagedResult<BookingRow>> SearchAsync(BookingSearch q, CancellationToken ct);
-    Task<Result<PaymentStatusDto>> GetPaymentStatusAsync(int id, CancellationToken ct);       // cho trang thanh toán của khách
-}
-public interface IPricingService { Task<Result<PriceQuote>> PreviewAsync(PricePreviewRequest r, CancellationToken ct); }
-public interface IPaymentService
-{
-    Task<Result<PaymentDto>> RecordAsync(RecordPaymentRequest r, CancellationToken ct);       // có IdempotencyKey
-    Task<Result<PaymentDto>> AdjustAsync(AdjustPaymentRequest r, CancellationToken ct);       // Manager trở lên
-}
-public interface IScheduleService { Task<Result<ScheduleDayDto>> GetDayAsync(int branchId, DateOnly day, CancellationToken ct); }
-public interface IFixedScheduleService
-{
-    Task<Result<FixedScheduleResultDto>> CreateAsync(CreateFixedRequest r, CancellationToken ct);
-    Task<Result<int>> CancelAsync(int fixedScheduleId, CancellationToken ct);
-}
-```
-Các service còn lại: `IBranchCourtService`, `IUserService`, `ICustomerService`, `IReportService`, `IInvoiceService`, `IAuthService`, `IBankReconciliationService` (mục 18).
-
-### 6.2. `BookingService` – đặt sân
-**Bộ luật thuần** (không phụ thuộc DB):
-```csharp
-public static class BookingRules
-{
-    public const int OpenMinute = 360, CloseMinute = 1440, SlotMinutes = 30;
-
-    public static Error? ValidateTime(DateTime start, DateTime end, BookingSettings s, DateTime now, bool walkIn)
-    {
-        if (start.Second != 0 || end.Second != 0 || start.Millisecond != 0 || end.Millisecond != 0
-            || start.Minute % SlotMinutes != 0 || end.Minute % SlotMinutes != 0)
-            return new(ErrorCodes.InvalidMinute, "Giờ bắt đầu và kết thúc phải ở phút :00 hoặc :30.");
-
-        var startMin = (int)start.TimeOfDay.TotalMinutes;
-        var endMin = (int)(end - start.Date).TotalMinutes;      // 24:00 = 1440
-        if (end <= start || startMin < OpenMinute || endMin > CloseMinute)
-            return new(ErrorCodes.OutsideHours, "Chỉ nhận đặt sân trong khung 06:00 – 24:00.");
-
-        var duration = endMin - startMin;
-        if (duration < s.MinDurationMinutes) return new(ErrorCodes.DurationMin, $"Thời lượng tối thiểu là {s.MinDurationMinutes} phút.");
-        if (duration > s.MaxDurationMinutes) return new(ErrorCodes.DurationMax, $"Thời lượng tối đa là {s.MaxDurationMinutes} phút.");
-        if (!walkIn && start < now) return new(ErrorCodes.Past, "Không thể đặt sân vào thời điểm đã qua.");
-        return null;
-    }
-}
-
-public static class GapRule
-{
-    // active: các đơn KHÔNG bị hủy của cùng sân, cùng ngày
-    public static bool Violates(DateTime start, DateTime end, IReadOnlyCollection<(DateTime Start, DateTime End)> active)
-    {
-        var open  = start.Date.AddMinutes(BookingRules.OpenMinute);
-        var close = start.Date.AddMinutes(BookingRules.CloseMinute);
-        var prevEnd   = active.Where(b => b.End <= start).Select(b => b.End).DefaultIfEmpty(open).Max();
-        var nextStart = active.Where(b => b.Start >= end).Select(b => b.Start).DefaultIfEmpty(close).Min();
-        var thirty = TimeSpan.FromMinutes(30);
-        return (start - prevEnd) == thirty || (nextStart - end) == thirty;
-    }
-}
-```
-
-**Thuật toán `CreateAsync`**
-1. **Kiểm quyền**: Customer → `customerId = ICurrentUser.CustomerId` (bỏ qua giá trị client gửi). Staff/Manager → chi nhánh của sân phải trùng `BranchId` của người dùng. Admin → tùy ý. Sân/chi nhánh không hoạt động → từ chối.
-2. **Kiểm tra thuần** `BookingRules.ValidateTime` (BR-01, 02, 05).
-3. **Đọc ngoài giao dịch** (nhanh, không khóa): cài đặt (cache), bảng giá (cache), khách và hạng thẻ → `PricingCalculator.Quote` (BR-07/08/09/11).
-4. **Mở giao dịch Serializable** trong `ExecutionStrategy` (mục 9.3): đọc các đơn đang hoạt động của sân **trong đúng ngày đó** theo khóa chỉ mục `(CourtId, StartTime)` → BR-03, BR-04. Kiểm giới hạn đơn `Pending` của khách (FR-POR-10).
-5. Sinh `BookingCode` (mục 9.5); nếu chọn chuyển khoản, sinh `PayRef` (mục 18.4); gán `Status = Pending`, `Channel`, `CreatedAt`, `CreatedByUserId`; `SaveChanges`; ghi audit **trong cùng giao dịch**; commit.
-6. **Sau commit**: `IBookingNotifier.ChangedAsync` (SignalR – mục 10.2). Lỗi gửi thông báo không làm hỏng đơn (chỉ log).
-
-```csharp
-public async Task<Result<BookingDto>> CreateAsync(CreateBookingRequest r, CancellationToken ct)
-{
-    await using var db = await _factory.CreateDbContextAsync(ct);
-    var court = await db.Courts.Include(c => c.Branch).FirstOrDefaultAsync(c => c.Id == r.CourtId, ct);
-    if (court is null || !court.IsActive || !court.Branch.IsActive) return Fail(ErrorCodes.NotFound, "Sân không khả dụng.");
-    if (_user.Role != Role.Customer) _user.EnsureBranchAccess(court.BranchId);
-
-    var customerId = _user.Role == Role.Customer ? _user.CustomerId!.Value : r.CustomerId;
-    var s = await _settings.GetAsync(ct);
-    var now = _clock.Now;
-    if (BookingRules.ValidateTime(r.Start, r.End, s, now, walkIn: false) is { } timeError) return Result<BookingDto>.Fail(timeError);
-
-    var customer = await db.Customers.Include(c => c.MembershipTier).FirstOrDefaultAsync(c => c.Id == customerId && c.IsActive, ct);
-    if (customer is null) return Fail(ErrorCodes.NotFound, "Không tìm thấy khách hàng.");
-
-    var quote = PricingCalculator.Quote(r.Start, r.End, await _pricing.GetActiveRulesAsync(ct),
-                                        customer.MembershipTier.DiscountPercent, s.DepositPercent);
-    if (!quote.IsSuccess) return Result<BookingDto>.Fail(quote.Error!);
-
-    return await _tx.RunSerializableAsync(db, async () =>             // mục 9.3: retry khi deadlock
-    {
-        var day = r.Start.Date;
-        var active = await db.Bookings
-            .Where(b => b.CourtId == r.CourtId && b.StartTime >= day && b.StartTime < day.AddDays(1)
-                        && b.Status != BookingStatus.Cancelled)
-            .Select(b => new { b.StartTime, b.EndTime }).ToListAsync(ct);
-        var slots = active.Select(b => (b.StartTime, b.EndTime)).ToList();
-
-        if (slots.Any(b => r.Start < b.EndTime && b.StartTime < r.End)) return Fail(ErrorCodes.Overlap, "Sân đã có người đặt trong khung giờ này.");
-        if (GapRule.Violates(r.Start, r.End, slots)) return Fail(ErrorCodes.Gap30, "Lịch đặt này để lại khoảng trống 30 phút không thể sử dụng.");
-
-        var booking = Booking.CreatePending(court, customer, r, quote.Data!, now, _user, ChannelFor(_user.Role));
-        booking.BookingCode = await _codes.NextAsync(db, r.Start.Date, ct);
-        if (r.PayByBankTransfer && court.Branch.HasBankAccount) booking.PayRef = PayRef.Generate();
-        db.Bookings.Add(booking);
-        await _audit.WriteAsync(db, "Booking.Create", booking, ct);
-        await db.SaveChangesAsync(ct);
-        return Result<BookingDto>.Ok(booking.ToDto());
-    }, ct);
-}
-```
-*Điểm bắt buộc*: truy vấn `active` phải lọc theo `CourtId` **và** khoảng `StartTime` để SQL Server khóa đúng phạm vi chỉ mục (mục 9.2); không được `ToList()` cả bảng rồi lọc trong bộ nhớ.
-
-**Nhận sân nhanh** (`CreateWalkInAsync`): `start = ⌊now / 30′⌋ × 30′`, `end = start + thời lượng`, `walkIn = true` (bỏ kiểm quá khứ nhưng vẫn kiểm giờ mở cửa, thời lượng), cùng bước 4–6; tạo thẳng `CheckedIn`, `BookingType = WalkIn`, `DepositAmount = 0` (A-06). Nếu vi phạm Gap Rule, trả thêm gợi ý `suggestedEnd` (±30 phút).
-
-**Tìm sân trống** (`FindAvailableAsync`, dùng cho cổng khách và walk-in): với từng sân hoạt động của chi nhánh, tải đơn trong ngày bằng **một** truy vấn gộp `CourtId IN (...)`, rồi áp `ValidateTime` + kiểm trùng + `GapRule` trong bộ nhớ cho khung được hỏi. Không khóa Serializable (chỉ đọc); bước đặt luôn kiểm lại (FR-BKG-04).
-
-### 6.3. `PricingService` và `PricingCalculator`
-```csharp
-public static class PricingCalculator
-{
-    public static Result<PriceQuote> Quote(DateTime start, DateTime end, IReadOnlyList<PriceRule> rules,
-                                           decimal discountPercent, decimal depositPercent)
-    {
-        var dayType = start.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday ? DayType.Weekend : DayType.Weekday;   // BR-08
-        var set = rules.Where(r => r.IsActive && r.DayType == dayType).ToList();
-
-        var blocks = new List<PriceBlock>();
-        for (var t = start; t < end; t = t.AddMinutes(30))                                                             // BR-07
-        {
-            var minute = (int)t.TimeOfDay.TotalMinutes;
-            var rule = set.FirstOrDefault(r => r.StartMinute <= minute && minute < r.EndMinute);
-            if (rule is null) return Result<PriceQuote>.Fail(new(ErrorCodes.PriceNotCovered, "Bảng giá chưa phủ kín khung giờ này."));
-            blocks.Add(new PriceBlock(t, t.AddMinutes(30), rule.PricePerHour, rule.PricePerHour / 2m));
-        }
-
-        var original = blocks.Sum(b => b.Amount);
-        var final    = ApplyDiscount(original, discountPercent);                       // BR-09, làm tròn theo A-12
-        var deposit  = Math.Min(final, Math.Ceiling(final * depositPercent / 100m / 1000m) * 1000m);   // BR-11
-        return Result<PriceQuote>.Ok(new PriceQuote(blocks, original, discountPercent, original - final, final, deposit));
-    }
-}
-```
-**Kiểm tra bảng giá (BR-10)** – dùng chung cho server và (bản sao thuật toán bằng JS) cho huy hiệu xanh/đỏ:
-```csharp
-public static IReadOnlyList<string> CheckCoverage(IEnumerable<(int Start, int End)> set)
-{
-    var errors = new List<string>();
-    var cursor = 360;
-    foreach (var r in set.OrderBy(x => x.Start))
-    {
-        if (r.Start < 360 || r.End > 1440) errors.Add("Khung giá nằm ngoài 06:00–24:00.");
-        if (r.Start < cursor) errors.Add($"Chồng lấn tại {Fmt(r.Start)}.");
-        else if (r.Start > cursor) errors.Add($"Thiếu khung {Fmt(cursor)}–{Fmt(r.Start)}.");
-        cursor = Math.Max(cursor, r.End);
-    }
-    if (cursor < 1440) errors.Add($"Thiếu khung {Fmt(cursor)}–24:00.");
-    return errors;
-}
-```
-`ReplacePriceSetAsync(dayType, rules)`: kiểm `CheckCoverage` rỗng → một giao dịch xóa bộ cũ, thêm bộ mới, ghi audit cũ/mới, xóa cache bảng giá (cache 60 giây).
-
-### 6.4. `BranchCourtService` và `UserService` – phạm vi theo chi nhánh
-Một điểm kiểm quyền duy nhất, dùng lại ở mọi service:
-```csharp
-public static class BranchScope
-{
-    public static void EnsureBranchAccess(this ICurrentUser u, int branchId)
-    {
-        if (u.Role == Role.Admin) return;
-        if (u.Role is Role.Manager or Role.Staff && u.BranchId == branchId) return;
-        throw new ForbiddenException("Không có quyền với chi nhánh này.");
-    }
-
-    public static IQueryable<Booking> ScopedTo(this IQueryable<Booking> q, ICurrentUser u) => u.Role switch
-    {
-        Role.Admin    => q,
-        Role.Manager or Role.Staff => q.Where(b => b.Court.BranchId == u.BranchId),
-        Role.Customer => q.Where(b => b.CustomerId == u.CustomerId),
-        _             => q.Where(_ => false)
-    };
-}
-```
-Mọi truy vấn đọc đơn **bắt buộc** đi qua `ScopedTo`; test `ScopeCoverageTests` quét mọi phương thức public đọc `Bookings` để bảo đảm chúng gọi `ScopedTo` (hoặc có chú thích miễn trừ). `UserService`: Manager chỉ thao tác `Role == Staff && BranchId == u.BranchId`; kiểm bất biến "còn ít nhất một Admin hoạt động" trong giao dịch (FR-USR-05).
-
-### 6.5. `FixedScheduleService` – lịch cố định 4 tuần
-1. Từ `StartDate`, tìm ngày đầu có đúng thứ; sinh 4 ngày ứng viên cách nhau 7 ngày.
-2. Mở **một** giao dịch Serializable cho cả lô.
-3. Với từng ngày: `ValidateTime` → kiểm trùng → `GapRule` → định giá (theo hạng thẻ **tại thời điểm tạo**). Ngày lỗi ghi vào `Skipped` kèm mã lỗi; ngày hợp lệ thêm đơn `Pending`, `BookingType = Fixed`.
-4. Không có ngày hợp lệ → `FIX_ALL_CONFLICT`, không lưu `FixedSchedule`; ngược lại lưu `FixedSchedule` (cập nhật `EndDate`) và các đơn.
-5. Chống trùng khi chạy lại: chỉ mục `UQ(FixedScheduleId, StartTime)`; loại các ngày đã có đơn thuộc lịch này.
-
-`CancelAsync` (BR-19): trong giao dịch, với mọi đơn có `StartTime > now` và `Status ∈ {Pending, Confirmed}` chạy luồng hủy chuẩn (hoàn cọc BR-14 **từng đơn**), đặt `IsActive = false`; đơn quá khứ/`CheckedIn`/`Completed` giữ nguyên.
-
-### 6.6. Vòng đời đơn và thanh toán
-**Máy trạng thái thuần** (một nguồn sự thật cho bảng 6.2 SRS; test ma trận 6×6):
-```csharp
-public static class BookingStateMachine
-{
-    private static readonly Dictionary<BookingStatus, BookingStatus[]> Allowed = new()
-    {
-        [BookingStatus.Pending]   = new[] { BookingStatus.Confirmed, BookingStatus.Cancelled },
-        [BookingStatus.Confirmed] = new[] { BookingStatus.Pending, BookingStatus.CheckedIn, BookingStatus.Cancelled, BookingStatus.NoShow },
-        [BookingStatus.CheckedIn] = new[] { BookingStatus.Completed },
-        [BookingStatus.Completed] = Array.Empty<BookingStatus>(),
-        [BookingStatus.Cancelled] = Array.Empty<BookingStatus>(),
-        [BookingStatus.NoShow]    = Array.Empty<BookingStatus>(),
-    };
-    public static bool CanMove(BookingStatus from, BookingStatus to) => Allowed[from].Contains(to);
-}
-```
-**Tính hoàn cọc (BR-14)**:
-```csharp
-public static decimal RefundableDeposit(Booking b, DateTime now, int freeCancelHours)
-{
-    var deposit = b.Payments.Where(p => p.PaymentType == PaymentType.Deposit).Sum(p => p.Amount)
-                - b.Payments.Where(p => p.PaymentType == PaymentType.Refund).Sum(p => p.Amount);
-    return (b.StartTime - now) >= TimeSpan.FromHours(freeCancelHours) ? Math.Max(0, deposit) : 0;
-}
-```
-**`PaymentService.RecordAsync`** (trong giao dịch, có `RowVersion` để hai nhân viên cùng thao tác một đơn không ghi đè nhau – mục 9.4):
-1. `IdempotencyKey` đã tồn tại → trả lại kết quả cũ.
-2. Tải đơn qua `ScopedTo`; kiểm trạng thái hợp lệ (`Deposit` chỉ khi `Pending`; `Final` chỉ khi `CheckedIn`; `Refund` chỉ từ luồng hủy hoặc `AdjustAsync`).
-3. Kiểm `0 < Amount ≤ phần còn thiếu` (`PAY_EXCEEDS`).
-4. Thêm `Payment`, `PaidAmount = ΣDeposit + ΣFinal − ΣRefund`.
-5. `Deposit` đạt `DepositAmount` → `Confirmed` (BR-12). `Final` đạt `FinalAmount` → `Completed` + `LoyaltyService.Award` **cùng giao dịch** (BR-13/15/16).
-6. Audit; `SaveChanges`; commit; phát realtime. Va chạm `RowVersion` → báo "Đơn vừa được cập nhật bởi người khác, vui lòng tải lại".
-
-Luồng chuyển khoản tự động dùng **đúng** logic này qua `RecordSystemAsync` (mục 18.7) – không có đường ghi thanh toán thứ hai.
-
-**Bất biến cần test**: `PaidAmount == ΣDeposit + ΣFinal − ΣRefund`; đơn chuyển sang `Completed` phải có `PaidAmount ≥ FinalAmount` tại thời điểm hoàn tất; điều chỉnh sau đó có audit; đơn `Cancelled` đã hoàn cọc có `PaidAmount = 0`; không có hai `Payment` cùng `IdempotencyKey`.
-
-### 6.7. Hội viên và điểm thưởng
-```csharp
-public async Task AwardAsync(AppDbContext db, Booking b, CancellationToken ct)
-{
-    var points = (int)Math.Floor(b.PaidAmount / 10000m);                          // BR-15
-    if (points <= 0 || await db.PointTransactions.AnyAsync(p => p.BookingId == b.Id && p.Points > 0, ct)) return;   // đúng một lần
-
-    var customer = await db.Customers.Include(c => c.MembershipTier).FirstAsync(c => c.Id == b.CustomerId, ct);
-    customer.TotalPoints += points;
-    db.PointTransactions.Add(new PointTransaction { CustomerId = customer.Id, BookingId = b.Id, Points = points,
-                                                    Reason = $"Hoàn tất đơn {b.BookingCode}", CreatedAt = _clock.Now });
-
-    var best = await db.MembershipTiers.Where(t => t.MinPoints <= customer.TotalPoints)
-                                       .OrderByDescending(t => t.MinPoints).FirstAsync(ct);   // BR-16
-    if (best.MinPoints > customer.MembershipTier.MinPoints) customer.MembershipTierId = best.Id;   // chỉ tăng (A-08)
-}
-```
-Hàm này **không** gọi `SaveChanges` – người gọi (giao dịch thanh toán) lưu một lần để bảo đảm nguyên tử; `UQ_Points_Booking` là lớp bảo vệ cuối chống cộng điểm hai lần.
-
-**BR-17 – không cộng điểm khi Hủy/NoShow và ghi điểm âm khi điều chỉnh**:
-- `AwardAsync` chỉ được gọi từ luồng sang `Completed`; luồng `Cancel` và `NoShow` (kể cả worker BR-23) **không** gọi. Test: hủy hoặc NoShow → `PointTransactions` không phát sinh bản ghi.
-- Khi đơn đã `Completed`, đã cộng điểm mà sau đó bị điều chỉnh giảm/hoàn trả (`PaymentService.AdjustAsync`), cùng giao dịch gọi `ReverseAsync(db, booking, giảm)`: ghi một `PointTransaction` **điểm âm** `chênh lệch giữa điểm mục tiêu tính lại từ tiền thực trả và điểm ròng đã cấp`, gắn `BookingId`, `Reason` nêu khoản điều chỉnh, trừ `TotalPoints` (không dưới 0).
-- `UQ_Points_Booking` chỉ áp cho điểm **dương** nên không chặn bản ghi âm; mỗi lần điều chỉnh tạo một bản ghi riêng.
-- Hạng thẻ không tự hạ khi điểm bị trừ (A-08, D-06).
+Tái sử dụng Result<T>, structured Error, IClock (DateTimeOffset), ICurrentUser scoped đã có ở AZ-002; kiểm chữ ký thực tế. DTO input không nhận giá/cọc/trạng thái/quyền quyết định từ client. Validate DTO, actor/scope, idempotency, lấy khóa rồi đọc lại trạng thái, tính rule, lưu và commit; notify sau commit. Application định nghĩa hợp đồng service/repository/unit-of-work cần thiết, rule thuần; Infrastructure hiện thực persistence, EF context/transaction không rò vào Application. Không generic repository/mediator nếu không cần. Mọi async nhận CancellationToken.
+### 6.2. BookingService
+FR-BKG, BR-01..06, UC-12/13/21/24. Preview read-only dùng TimeProvider/IClock và policy hiện hành; kết quả chỉ ước tính. CreateBookingAsync: authorize actor, tự resolve Customer own ID hoặc scope operations; normalize request key/payload; transaction theo DB §5, đọc branch/court/customer/rules/settings mới, check active, time/lead, overlap/gap và Pending limit, tính giá, allocate code, PayRef/account snapshot nếu chọn bank, policy snapshot, status Pending/Confirmed hoặc CheckedIn walk-in, snapshot blocks Revision=1, audit/receipt; commit rồi signal. Không kiểm Customer bằng Operations branch policy. Reschedule: R1, khóa khách và cả sân cũ/mới, kiểm cùng branch/duration, không Fixed/WalkIn; giữ mã, policy/account, reprice, new revision, refund dư nếu có, recalc D/H khi thiếu cọc; notify cả ngày cũ/mới. Cancel: R1/R2, refund obligation atomic, không dùng Gap Rule khi hủy. Không đưa terminal về Pending.
+### 6.3. PricingService / PricingCalculator
+BR-07..11. Pure calculation: từng block 30 phút đúng DayType và active rule; PricePerHour/2 giữ 0.5 VND; round tổng Original rồi round Final AwayFromZero; cọc ceil tới 1000 và cap Final; walk-in cọc 0. Tính bằng decimal, không float. Thiếu/overlap rule lỗi PRC_NOT_COVERED/PRC_OVERLAP. Save bộ giá nguyên tử, deactive old + insert new, check coverage 360..1440, mốc 30, audit. Không dùng cache giá cho mutation. Snapshot và revision theo DB §2.
+### 6.4. BranchCourtService / UserService / CustomerService
+FR-BC/USR/CUS/TIER/SET. Admin mọi branch, Manager chỉ branch mình và Staff, Staff operations, Customer own. Không gán quyền từ DTO. Customer scope và exact-phone lookup tối thiểu theo R3; chỉ Admin soft-delete. Walk-in singleton immutable. Đổi trạng thái branch/court/tài khoản nhận phải kiểm đơn/giao dịch mở dưới khóa, audit lifecycle. Không đổi Court.BranchId. User lock/password/role update SecurityStamp, rowversion; không tự nâng quyền. Tier/settings validation theo R2 và DB §6.
+### 6.5. FixedScheduleService
+FR-FIX/BR-18/19: tạo 4 occurrence cách 7 ngày, StartDate đúng thứ, kiểm từng occurrence, ghi skipped mã lỗi, atomic batch, rollback nếu tất cả fail. Idempotency receipt lưu IDs/skipped; khóa resources sorted, unique FixedScheduleId+StartTime. Hủy chỉ đơn tương lai Pending/Confirmed, refund theo R2, giữ đơn quá khứ/terminal; deactivate fixed. Gia hạn là Could, không tự gia hạn. Không cho đổi từng đơn Fixed.
+### 6.6. PaymentService / RefundService / Lifecycle
+BR-12..14/22/23. RecordDeposit: Pending đúng hạn, amount>0 cap Final, ledger append-only, đủ net -> Confirmed; Online manual chỉ <=D và <H. Check-in cửa sổ R1, race NoShow cùng lock. Complete: CheckedIn, ghi Final nếu thiếu, đủ net thì CompletedAt và Loyalty cùng transaction; không Payment 0. Cancel/NoShow/expiry tạo nghĩa vụ hoàn theo R2, không ghi ledger refund trước thực trả. Request/Approve/Reject/SettleRefund: XOR nguồn, Staff request, Manager/Admin approve/settle, scope đúng, amount/reservation cap, reference, SettledAt, method, rowversion, receipt; chỉ settlement booking ghi Payment Refund, bank chưa hạch toán tăng RefundedAmount. Điều chỉnh Completed có chứng từ và audit, không reopen. Mọi state transition kiểm R1 và SRS §6.2.
+### 6.7. LoyaltyService
+BR-15..17: lock Customer trước Booking, target=floor(min(PaidAmount,FinalAmount)/10000) với Completed thường, 0 khách lẻ; Award positive một lần lúc complete, adjustment delta khác 0 có key unique. TotalPoints=SUM toàn bộ ledger, manual âm không vượt Opening+Manual nonbooking, không làm mất điểm booking; nâng hạng không hạ. Không thêm zero point transaction. Hoàn ngoài ledger không ảnh hưởng điểm. --verify đối soát theo target/ledger chứ không đếm một Award trên mọi Completed.
 
 ## 7. Thiết kế tầng Web
 
@@ -608,7 +215,8 @@ Dùng attribute routing. **Mặc định mọi endpoint yêu cầu đăng nhập
 | `ScheduleController` (Ops) | `/ops/schedule` | `Operations` | Trang chứa lưới; dữ liệu qua `/api/schedule` |
 | `BookingsController` (Ops) | `/ops/bookings/*` | `Operations` | Danh sách, chi tiết, hành động (POST) |
 | `FixedSchedulesController` | `/ops/fixed-schedules` | `Operations` | – |
-| `CustomersController` (Ops) | `/ops/customers` | `Operations` | Gợi ý trả JSON |
+| `CustomersController` (Ops) | `/ops/customers` | `Operations` | R3; soft-delete Admin only |
+| `RefundsController` | `/ops/refunds` | `Operations` request, `ManagerUp` approve/settle | R2/R3 |
 | `InvoicesController` | `/ops/invoices/{bookingId}` | `Operations` | Trang in |
 | `BranchesController` (Manage) | `/manage/branches` | `Admin` | Gồm cấu hình tài khoản nhận tiền |
 | `CourtsController`, `UsersController` | `/manage/courts`, `/manage/users` | `ManagerUp` | Service lọc theo chi nhánh |
@@ -621,22 +229,22 @@ Dùng attribute routing. **Mặc định mọi endpoint yêu cầu đăng nhập
 | `ErrorController` | `/error/{code}` | `AllowAnonymous` | – |
 
 ### 7.2. Mẫu xử lý form (Post-Redirect-Get)
-CRUD danh mục dùng form truyền thống: (1) `GET` hiển thị form (ViewModel gồm dữ liệu + danh sách chọn); (2) `POST` → FluentValidation tự chạy → `ModelState` lỗi trả lại view (giữ dữ liệu); (3) gọi service, `Result` lỗi → `ModelState.AddModelError(field, message)`; (4) thành công → `TempData["Toast"]` rồi `RedirectToAction`. Danh sách phân trang phía server (`PagedResult<T>`, 20 dòng/trang), tham số lọc trên query string; **không** nhận tham số phạm vi chi nhánh từ query nếu người dùng không phải Admin.
+CRUD danh mục dùng form truyền thống: (1) `GET` hiển thị form (ViewModel gồm dữ liệu + danh sách chọn); (2) `POST` → FluentValidation tự chạy → `ModelState` lỗi trả lại view (giữ dữ liệu); (3) gọi service, `Result` lỗi → `ModelState.AddModelError(field, message)`; (4) thành công → `TempData["Toast"]` rồi `RedirectToAction`. Danh sách phân trang phía server (`PagedResult<T>`, 20 dòng/trang), tham số lọc trên query string; **không** tin tham số phạm vi; nếu truyền branch trái quyền trả 403.
 
 ### 7.3. Layout, menu, thông báo, xác nhận
 - `_Layout.cshtml` + `_Sidebar.cshtml`: menu dựng theo `User.IsInRole(...)`. *Ẩn menu chỉ là trải nghiệm, không thay phân quyền.* Huy hiệu số giao dịch đối soát tồn đọng cho Manager/Admin.
 - `_Toast.cshtml`: đọc `TempData["Toast"]`, Bootstrap Toast, vùng `aria-live="polite"`, tự ẩn sau 5 giây (lỗi giữ lâu hơn).
-- Xác nhận phá hủy: `data-confirm="Hủy đơn BK…? Bạn sẽ mất cọc 60.000 ₫"`; `confirm-modal.js` chặn gửi, mở modal, gửi khi đồng ý. Nội dung xác nhận **do server sinh** (số tiền hoàn/mất tính bằng `RefundableDeposit`).
+- Xác nhận phá hủy: `data-confirm="Hủy đơn BK…? Bạn sẽ mất cọc 60.000 ₫"`; `confirm-modal.js` chặn gửi, mở modal, gửi khi đồng ý. Nội dung xác nhận **do server sinh** (số tiền hoàn/mất tính bằng quy tắc hoàn R2).
 - Nút gửi: `data-busy-text="Đang xử lý…"`, vô hiệu sau lần bấm đầu (FR-PAY-02).
 - `CultureInfo("vi-VN")` cố định; tiền hiển thị bằng helper `Money.Format(decimal)` → `1.234.000 ₫`.
 
 ### 7.4. Lưới lịch sân (`/ops/schedule`)
-**Hợp đồng dữ liệu** `GET /api/schedule?branchId=1&date=2026-11-25` (Operations; server tự khóa `branchId`):
+**Hợp đồng dữ liệu** `GET /api/schedule?branchId=1&date=2026-11-25` (Operations; 403 nếu `branchId` trái quyền):
 ```json
 {
   "branchId": 1, "date": "2026-11-25",
   "openMinute": 360, "closeMinute": 1440, "slotMinutes": 30,
-  "serverNow": "2026-11-25T14:07:00", "rev": "638999999999999999",
+  "serverNow": "2026-11-25T14:07:00",
   "courts": [ { "id": 11, "name": "Sân 1", "type": "Standard" } ],
   "bookings": [
     { "id": 501, "code": "BK20261125-001", "courtId": 11,
@@ -646,7 +254,7 @@ CRUD danh mục dùng form truyền thống: (1) `GET` hiển thị form (ViewMo
   ]
 }
 ```
-`startSlot = (startMinute − 360) / 30`; `spanSlots = duration / 30`. Một truy vấn lấy sân + đơn trong ngày (loại `Cancelled`), chiếu thẳng sang DTO để tránh N+1 và giữ p95 ≤ 300 ms. `rev` = giá trị lớn nhất của `UpdatedAt/CreatedAt` trong ngày; client gửi `If-None-Match` để nhận `304` khi không đổi.
+`startSlot = (startMinute − 360) / 30`; `spanSlots = duration / 30`. Một truy vấn lấy sân + đơn trong ngày (loại `Cancelled`), chiếu thẳng sang DTO để tránh N+1 và giữ p95 ≤ 300 ms. Không dùng ETag/rev trong v1.0; fetch lại khi có invalidate, fallback polling.
 
 **Dựng lưới**: CSS Grid thuần; khối booking đặt bằng `grid-row: start / span n`.
 ```css
@@ -726,7 +334,7 @@ Soạn thảo **cục bộ** cho một loại ngày; `price-editor.js` chạy l�
 |---|---|---|
 | 1 | Tìm sân: chi nhánh, ngày, giờ bắt đầu, thời lượng | Mobile-first, tối đa 4 trường |
 | 2 | Danh sách sân trống (thẻ) | Tên sân, loại, giá sau chiết khấu, tiền cọc; không có sân → gợi ý 3 khung gần nhất |
-| 3 | Xác nhận đặt + chọn cách cọc | Chi tiết giá theo block, điều khoản hủy 24 giờ; lựa chọn "Chuyển khoản ngân hàng" / "Thanh toán tại quầy" |
+| 3 | Xác nhận đặt + chọn cách cọc | Chi tiết giá theo block, điều khoản hủy theo policy snapshot (mặc định 24 giờ); lựa chọn "Chuyển khoản ngân hàng" / "Thanh toán tại quầy" |
 | 4 | **Trang thanh toán** (nếu chuyển khoản) | Mã VietQR, số tiền, nội dung = PayRef, tài khoản nhận, đếm ngược, tự cập nhật trạng thái (mục 18.8) |
 | 5 | Đơn của tôi | Lọc theo trạng thái; nút Hủy/Đổi lịch chỉ hiện khi hợp lệ |
 
@@ -746,7 +354,9 @@ Mọi `{id}` đi qua `ScopedTo(Customer)` ⇒ đơn của người khác trả `
 | `/ops/bookings/walk-in` | POST | Operations | Nhận sân nhanh |
 | `/ops/bookings/{id}/payments` | POST | Operations | Ghi thanh toán (có `idempotencyKey`) |
 | `/ops/bookings/{id}/check-in` | POST | Operations | Check-in |
-| `/ops/bookings/{id}/cancel`, `/reschedule` | POST | Operations, Customer | Hủy (+ hoàn cọc), đổi lịch |
+| `/ops/bookings/{id}/cancel`, `/ops/bookings/{id}/reschedule` | POST | Operations | Hủy (+ yêu cầu hoàn), đổi lịch |
+| `/portal/bookings/{id}/cancel`, `/portal/bookings/{id}/reschedule` | POST | Customer | Chỉ chủ đơn |
+| `/ops/refunds/{id}/approve`, `/reject`, `/settle` | POST | ManagerUp | R2/R3, đúng nguồn/scope |
 | `/portal/bookings/{id}/qr.png` | GET | Customer | Mã VietQR của đơn mình |
 | `/portal/bookings/{id}/payment-status` | GET | Customer | Trạng thái thanh toán (polling) |
 | `/reports/data/{kpi, daily, branches, courts, top-customers}` | GET | ManagerUp | Dữ liệu cho Chart.js |
@@ -758,14 +368,14 @@ Mọi request ghi dùng cookie đều mang token chống CSRF qua header `Reques
 | Mã lỗi nghiệp vụ | HTTP | Ghi chú |
 |---|---|---|
 | `VAL_*`, `BKG_OUTSIDE_HOURS/INVALID_MINUTE/DURATION_*/PAST/GAP_30`, `PRC_*`, `PAY_EXCEEDS`, `FIX_ALL_CONFLICT` | 422 | Lỗi dữ liệu/nghiệp vụ, có `field` nếu gắn được với trường |
-| `BKG_OVERLAP`, `BKG_CONCURRENCY`, `BKG_INVALID_STATE`, va chạm `RowVersion`, `CUS_PHONE_DUP` | 409 | Xung đột trạng thái – client làm mới |
+| `BKG_OVERLAP`, `BKG_CONCURRENCY`, `BKG_INVALID_STATE`, va chạm `RowVersion`, `CUS_PHONE_DUP`, `IDEMPOTENCY_CONFLICT` | 409 | Xung đột trạng thái – client làm mới |
 | `BKG_FORBIDDEN`/`ForbiddenException` | 403 | Ghi audit |
 | Không tìm thấy hoặc ngoài phạm vi sở hữu | 404 | – |
 | `RATE_LIMITED` | 429 | Kèm `Retry-After` |
 | Ngoại lệ không lường | 500 | `ProblemDetails` chung, **không** lộ chi tiết, có `traceId` |
 
 ```json
-{ "type": "urn:bcms:error:BKG_GAP_30", "title": "Khoảng trống 30 phút", "status": 422,
+{ "type": "urn:aerozone:error:BKG_GAP_30", "title": "Khoảng trống 30 phút", "status": 422,
   "detail": "Lịch đặt này để lại khoảng trống 30 phút không thể sử dụng...",
   "code": "BKG_GAP_30", "field": "end", "traceId": "00-4bf9…" }
 ```
@@ -804,7 +414,7 @@ public async Task<IActionResult> Login(LoginVm vm, string? returnUrl, Cancellati
 ```csharp
 public static void Configure(CookieAuthenticationOptions o)
 {
-    o.Cookie.Name = "__Host-bcms";                       // tiền tố __Host- bắt buộc Secure + Path=/ + không Domain
+    o.Cookie.Name = "__Host-aerozone";                       // tiền tố __Host- bắt buộc Secure + Path=/ + không Domain
     o.Cookie.HttpOnly = true;
     o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
     o.Cookie.SameSite = SameSiteMode.Lax;
@@ -823,7 +433,7 @@ public static void Configure(CookieAuthenticationOptions o)
     };
 }
 ```
-`SecurityStamp` được **đổi** khi: đổi/đặt lại mật khẩu, khóa tài khoản, đổi vai trò/chi nhánh. Bộ đệm 60 giây bảo đảm "phiên vô hiệu trong ≤ 60 giây" (FR-AUTH-04). `DataProtectionKeys` lưu trong DB để khóa không mất khi khởi động lại.
+`SecurityStamp` được **đổi** khi: đổi/đặt lại mật khẩu, khóa tài khoản, đổi vai trò/chi nhánh. Bộ đệm 60 giây bảo đảm "phiên vô hiệu trong ≤ 60 giây" (FR-AUTH-04). Khi bật lưu khóa DB ở mốc sau AZ-003, Web cấu hình PersistKeysToDbContext<AppDbContext> cùng cơ chế mã hóa khóa at rest và kiểm chứng cả hai. Lưu khóa trong SQL Server không tự cấu hình mã hóa khóa.
 
 ### 8.3. Chính sách mật khẩu
 - Đăng ký/đổi mật khẩu: ≥ 8 ký tự, có chữ và số, không trùng tên đăng nhập; tối đa 72 byte (giới hạn của BCrypt – báo rõ thay vì cắt ngầm).
@@ -847,20 +457,7 @@ public static void Configure(AuthorizationOptions o)
     o.AddPolicy(Policies.Customer,   p => p.RequireRole("Customer"));
 }
 ```
-**Ba lớp thực thi** (khớp SRS mục 10): (1) ẩn menu/nút; (2) `[Authorize(Policy = …)]`; (3) kiểm tra lại trong service (`EnsureBranchAccess`, `ScopedTo`, `ForbiddenException`). `ICurrentUser` dựng từ claim của **request hiện tại**:
-```csharp
-public sealed class HttpContextCurrentUser(IHttpContextAccessor accessor) : ICurrentUser
-{
-    private ClaimsPrincipal P => accessor.HttpContext?.User ?? new ClaimsPrincipal();
-    public bool IsAuthenticated => P.Identity?.IsAuthenticated == true;
-    public int Id => int.Parse(P.FindFirstValue(ClaimTypes.NameIdentifier)!);
-    public string Username => P.Identity!.Name!;
-    public Role Role => Enum.Parse<Role>(P.FindFirstValue(ClaimTypes.Role)!);
-    public int? BranchId => int.TryParse(P.FindFirstValue("branch"), out var b) ? b : null;
-    public int? CustomerId => int.TryParse(P.FindFirstValue("customer"), out var c) ? c : null;
-}
-```
-Trong worker nền (không có `HttpContext`) dùng `SystemUser : ICurrentUser` (Role = Admin, Username = `system`) và ghi audit rõ ràng.
+**Ba lớp thực thi:** UI, endpoint, service. Giữ implementation ICurrentUser đã test ở AZ-002; claim missing/invalid/duplicate hoặc role/branch/customer không hợp lệ => danh tính rỗng, từ chối quyền. Policy RequireRole cần kiểm identity hợp lệ và security stamp/active theo DB, không chỉ tin role claim; không parse bằng int.Parse/Enum.Parse hoặc mặc định Admin. Branch scope theo R3, Customer owner scope riêng. Worker dùng SystemActor nội bộ có capability hẹp, ActorRole=System, không cấp role Admin/cookie và không lấy quyền từ client.
 
 **Kiểm thử phân quyền tự động** (`AuthorizationMatrixTests`): (a) duyệt `EndpointDataSource`, khẳng định **mọi** endpoint có `[Authorize(Policy)]` hoặc `[AllowAnonymous]` tường minh; (b) bảng RBAC SRS mục 10 (19 dòng × 4 vai trò) gọi endpoint đại diện với cookie của từng vai trò qua `WebApplicationFactory`; (c) IDOR: khách A truy cập `{id}` của khách B ở **mọi** route portal; (d) Manager đổi `branchId` trên mọi route có tham số này.
 
@@ -902,60 +499,26 @@ Phía sau Nginx/IIS phải bật `UseForwardedHeaders` (đặt **đầu tiên**,
 - Cổng 1433 chỉ mở cho máy chủ ứng dụng; `TrustServerCertificate=True` **chỉ** ở Development.
 
 ### 8.8. Audit
-`IAuditWriter.WriteAsync(db, action, entity, ct)` thêm `AuditLog` vào **cùng `DbContext`/giao dịch** của nghiệp vụ nên không có hành động thành công mà thiếu audit (hoặc ngược lại). Nội dung: người dùng, vai trò, chi nhánh, IP, `CorrelationId`, giá trị cũ/mới JSON đã **loại trường nhạy cảm** (`PasswordHash`, `SecurityStamp`, khóa API). Hành động bị từ chối quyền và đăng nhập thất bại cũng được ghi. Log ứng dụng che bớt SĐT/email (`090****567`).
+Theo DECISIONS R5 và DB §2 AuditLogs. Thành công cùng transaction nghiệp vụ; lỗi/denied ghi context riêng sau rollback với Outcome tương ứng. Actor ID/username/role/branch snapshot, action, entity, correlation, local time, IP nếu có, JSON old/new đã redact. Không ghi raw payload/secret/password/hash/security stamp/token/full PII. Receipt idempotency dùng metadata trên audit thành công, result IDs an toàn. Giữ lifecycle branch/court và receipt cần thiết lâu dài; retention khác >=12 tháng.
 
 ## 9. Đồng thời và giao dịch
-
 ### 9.1. Kịch bản
-| Kịch bản | Rủi ro | Biện pháp |
-|---|---|---|
-| Hai người cùng đặt một ô sân | Đặt trùng (phantom insert) | Serializable + chỉ mục phạm vi (9.2) |
-| Hai nhân viên cùng thu tiền/đổi trạng thái một đơn | Ghi đè mất dữ liệu | `RowVersion` (9.4) |
-| Bấm đúp / F5 sau POST | Thu tiền hai lần | `IdempotencyKey` + chặn nút (9.4) |
-| Worker nền / webhook và người dùng cùng đổi một đơn | Chuyển trạng thái sai | Cập nhật có điều kiện trạng thái; khóa dòng đơn (10.1, 18.7) |
-| Hai khách cùng đặt, sinh `BookingCode` | Trùng mã | Index duy nhất + giao dịch + retry (9.5) |
-| Webhook gửi lại / hai thông báo cùng PayRef | Ghi nhận tiền hai lần | `UQ(Provider, ProviderTxnId)` + `UPDLOCK` (18.7) |
-
-### 9.2. Serializable và khóa phạm vi
-Ở mức **Serializable**, SQL Server giữ *khóa phạm vi khóa chỉ mục* (key-range lock) trên mọi khoảng truy vấn đã đọc nên người khác không thể **chèn** đơn mới vào khoảng đó đến khi giao dịch kết thúc – chặn phantom. Để khóa **hẹp** (một sân, một ngày) thay vì khóa cả bảng:
-1. Có chỉ mục `IX_Bookings_Court_Start (CourtId, StartTime)`.
-2. Truy vấn lọc đúng hai cột đó (`CourtId = @c AND StartTime >= @day AND StartTime < @day+1`), kế hoạch là **Index Seek**.
-3. Giao dịch ngắn: dữ liệu tham chiếu (giá, cài đặt, khách) đọc **trước** khi mở giao dịch.
-4. Không gọi dịch vụ ngoài (email, SignalR) bên trong giao dịch.
-
-Kiểm chứng khi phát triển: chạy hai phiên song song, xem `sys.dm_tran_locks` (kỳ vọng `KEY` mode `RangeS-S` theo sân, không có khóa `OBJECT`/`TAB` mức S kéo dài) và `Actual Execution Plan`.
-
-### 9.3. Chạy giao dịch với thử lại
-Dùng EF execution strategy với tối đa 3 lần retry và DbContext mới mỗi attempt. Mở transaction bên trong delegate; truy vấn lại mọi entity, quyền, trạng thái, giá và thời gian cần thiết. Không giữ tracked entity từ lần trước; rollback khi Result lỗi. Dùng request idempotency và kiểm chứng commit không rõ kết quả trước khi retry. Không gửi SignalR/email trong transaction.
-
-Mọi đường ghi booking/tiền dùng thứ tự khóa thống nhất: customer (nếu ảnh hưởng giới hạn/điểm), court-date (sắp xếp nếu nhiều), booking ID, bank transaction/refund theo ID. Nếu cần khóa giao dịch ngân hàng trước, tách bước claim ngắn không giữ khóa qua transaction nghiệp vụ. Serializable bảo vệ truy vấn lịch, index theo court/start; retry deadlock 1205 và kiểm thử trên SQL thật. Không tuyên bố sp_getapplock loại bỏ hoàn toàn deadlock.
-
-### 9.4. Khóa lạc quan và chống gửi trùng
-- `Booking.RowVersion` đưa vào ViewModel dạng ẩn và DTO (`version`). Khi POST hành động (thu tiền, check-in, hủy, đổi lịch), server so sánh; sai khác → `DbUpdateConcurrencyException` → `409` "Đơn vừa được cập nhật bởi người khác, vui lòng tải lại" kèm trạng thái mới.
-- `IdempotencyKey`: trang chi tiết sinh một GUID mỗi lần hiển thị form thu tiền, gửi kèm POST; `UQ_Payments_Idem` bảo đảm tối đa một `Payment`/khóa; gửi lại cùng khóa trả kết quả lần đầu (HTTP 200, `replayed: true`). JS vô hiệu nút sau lần bấm đầu.
-- `PaidAmount` luôn được tính lại từ tổng `Payments` trong cùng giao dịch, không cộng dồn mù.
-
-### 9.5. Sinh `BookingCode`
-Trong giao dịch tạo đơn: lấy mã lớn nhất có tiền tố `BK{yyyyMMdd}-` (theo ngày chơi – A-07), tăng 1, định dạng `D3`. `UQ(BookingCode)` là lưới an toàn; nếu va chạm, một bên vi phạm unique hoặc deadlock và được thử lại bởi 9.3. Quy mô dự kiến đủ cho cách này; nếu lên tải cao thì chuyển sang bảng `DailyCounters (Day, Last)` cập nhật bằng `UPDLOCK`.
-
-### 9.6. Kiểm chứng đồng thời (NFR-REL-03)
-`ConcurrencyTests` chạy trên **SQL Server thật qua Testcontainers**:
-1. 50 rồi 1.000 tác vụ song song cùng đặt sân 11, 10:00–11:00 → **đúng 1** thành công, còn lại `BKG_OVERLAP` hoặc `BKG_CONCURRENCY`.
-2. 200 tác vụ đặt các khung **khác nhau** trên cùng sân → tất cả thành công nếu không chồng lấn/Gap (kiểm khóa không quá rộng, đo thời gian).
-3. Bất biến cuối mỗi test (phải trả 0 dòng):
-```sql
-SELECT a.Id, b.Id
-FROM dbo.Bookings a JOIN dbo.Bookings b
-  ON a.CourtId = b.CourtId AND a.Id < b.Id AND a.StartTime < b.EndTime AND b.StartTime < a.EndTime
-WHERE a.Status <> 'Cancelled' AND b.Status <> 'Cancelled';
-```
-4. Hai nhân viên thu tiền cùng một đơn cùng lúc → đúng một `Payment`, bên kia nhận `409`.
-5. Gửi 20 lần cùng `IdempotencyKey` → đúng một `Payment`.
+Race same-slot, Pending cùng customer nhiều sân, reschedule hai sân, duplicate submit, fixed retry, webhook vs worker vs check-in, simultaneous complete/refund/point, bank/account config change. DB unique chỉ là safety net, không chứng minh overlap.
+### 9.2. Serializable và khóa
+DATABASE_DESIGN §5 là giao thức duy nhất, sp_getapplock transaction owner và thứ tự lock config→branch→customer→court→fixed→booking→bank→refund→sequence; lấy ID candidate trước, re-read sau lock, retry nếu quan hệ đổi. Mọi đường ghi cùng tài nguyên dùng cùng lock protocol. Query overlap index CourtId/StartTime. Lock customer cho Pending count/points. Lock shared config/branch read khi phù hợp, đo contention.
+### 9.3. Retry
+Fresh DbContext + transaction cho mỗi lần thử, tối đa 3 retry lỗi transient/deadlock/lock timeout; không retry lỗi business; giữ key/hash. Không dùng cùng context đã lỗi. Audit/receipt/ledger/state atomic. Notify sau commit, lỗi notify không rollback nghiệp vụ. Có thể phục hồi sau mất kết nối bằng receipt/inbox.
+### 9.4. Optimistic concurrency và idempotency
+RowVersion cho mutation đối tượng có rv; stale UI -> 409, refresh; recheck trong transaction. Idempotency theo actor+operation+key+canonical hash, quyền trước replay, receipt audit unique; khác payload 409 IDEMPOTENCY_CONFLICT. Webhook unique Provider+ProviderTxnId, duplicate không đổi status; Payment.BankTransactionId filtered unique. Point Award unique Kind=Award, adjustment unique key. Không dùng lookup key toàn cục không scope.
+### 9.5. BookingCode
+BookingCodeSequences theo ngày chơi lúc tạo, atomic update/insert dưới lock sequence, code BKyyyyMMdd-seq:D3, width tối thiểu, không đổi khi reschedule. Không SELECT MAX BookingCode.
+### 9.6. SQL verification
+50/1000 concurrent same slot exactly 1 success, 0 overlap; nhiều sân cùng customer không vượt Pending; webhook 20 lần một ledger entry; crash/retry/worker/check-in/refund races; kiểm rollback, ledger/points/net, snapshot. Testcontainers SQL thật, không InMemory. NFR latency phải đo riêng, không lấy test pass làm số đo.
 
 ## 10. Tác vụ nền và đồng bộ thời gian thực
 
-### 10.1. `BookingMaintenanceWorker`
-PeriodicTimer 60 giây; chạy ngay lúc startup; batch có thứ tự và scope riêng. Worker chỉ lấy ID ứng viên ngoài transaction, sau đó gọi service nghiệp vụ với SystemUser. Trong transaction đọc lại booking, PaidAmount, HoldExpiresAt và trạng thái; BR-22 hủy Online Pending quá hạn, tạo RefundRequest cho khoản thu một phần, audit cùng transaction. BR-23 đánh dấu NoShow nếu quá grace và chưa check-in. Cạnh tranh webhook/check-in phải khóa cùng booking; xử lý lặp không tạo thêm yêu cầu hoàn. Phát SignalR sau commit. Workers:Enabled chỉ một instance. Không dùng ExecuteUpdate tách rời audit.
+### 10.1. BookingMaintenanceWorker
+PeriodicTimer 60 giây chạy ngay startup, batch candidate IDs; transaction per booking re-read và lock theo DB §5. R1: Online Pending now>=H; Counter/System Pending now>=Start -> Cancelled + refund toàn bộ đã thu trừ hoàn mở; Confirmed NoShow khi now>Start+grace hoặc now>=End -> hoàn dư ngoài cọc. Không đổi CheckedIn. Deterministic receipt hoặc state guard, audit atomic, signal sau commit. Workers:Enabled một instance. Bank Received worker riêng mỗi 1s (mục 18), không chung vòng 60s.
 
 ### 10.2. SignalR – đồng bộ lịch
 **Nguyên tắc**: kênh realtime chỉ là **tín hiệu "có thay đổi"**, không truyền dữ liệu cá nhân; client nhận tín hiệu rồi gọi lại `/api/schedule` (đã có kiểm soát quyền).
@@ -994,16 +557,7 @@ Client `signalR` tự host trong `wwwroot/lib`; cookie phiên đi kèm kết n�
 ## 11. Thiết kế báo cáo
 
 ### 11.1. Định nghĩa chỉ số
-Công thức dưới đây là mặc định theo A-10/D-04; mọi thay đổi phải cập nhật đồng thời `ReportService` và test đối soát SQL.
-
-| Chỉ số | Định nghĩa | Ghi chú |
-|---|---|---|
-| Tổng doanh thu | `Σ(Deposit + Final) − Σ Refund` theo `PaymentTime` trong kỳ | Tiền thực thu; cọc bị mất (hủy < 24 giờ, NoShow) tự nằm trong doanh thu |
-| Tổng lượt đặt | Số đơn `Completed` có `StartTime` trong kỳ | – |
-| Tổng giờ chơi | `Σ (EndTime − StartTime)` của đơn `Completed` / 60 | – |
-| Tỷ lệ lấp đầy | `Σ phút đã dùng (CheckedIn + Completed) / (số sân hoạt động × 1.080 phút × số ngày)` | 1.080 = 18 giờ × 60 |
-| Top sân | Sắp theo tỷ lệ lấp đầy từng sân, lấy 10 | – |
-| Top khách | Theo số lượt và theo tiền thực trả; loại hồ sơ "Khách lẻ" | – |
+R5: doanh thu net PaymentTime local, ngoài ledger đối soát riêng; lượt/giờ chơi Completed theo StartTime; occupancy numerator phút booking CheckedIn/Completed cắt theo kỳ và now, denominator phút mở cửa khi branch/court active dựa trên lifecycle audit. Không dùng số sân active hiện tại nhân ngày cho kỳ lịch sử. N/A nếu mẫu số 0; top sân loại N/A; top khách Completed/net revenue loại IsWalkIn. Manager branch mình, branchId trái quyền 403. CSV Must, Excel Could.
 
 ### 11.2. Truy vấn và chỉ mục
 ```sql
@@ -1018,12 +572,12 @@ WHERE p.PaymentTime >= @from AND p.PaymentTime < @toExclusive
 GROUP BY CAST(p.PaymentTime AS date)
 ORDER BY [Day];
 ```
-Chỉ mục bổ sung: `IX_Payments_Time (PaymentTime) INCLUDE (BookingId, Amount, PaymentType)` và `IX_Bookings_Status_Start (Status, StartTime) INCLUDE (CourtId, CustomerId, EndTime, FinalAmount)`.
+Chỉ mục bổ sung: `IX_Payments_Time (PaymentTime) INCLUDE (BookingId, Amount, PaymentType)` và `IX_Bookings_Status_Start (Status, StartTime)` theo schema; INCLUDE bổ sung chỉ sau đo tải và quyết định schema.
 
 - Phép tổng hợp chạy **trong SQL** (LINQ `GroupBy` → `SUM`), chiếu thẳng sang DTO, không tải bản ghi về bộ nhớ.
-- Với Manager, controller **bỏ qua** `branchId` của client và dùng `ICurrentUser.BranchId`; service kiểm lại (FR-RPT-07).
+- Với Manager, `branchId` không truyền thì dùng branch hiện tại; nếu truyền trái quyền trả 403; service kiểm lại (FR-RPT-07).
 - Khoảng ngày ≤ 366; `toExclusive = ngày cuối + 1` để không bỏ sót giao dịch trong ngày cuối.
-- Bộ đệm `IMemoryCache`: khóa gồm **(vai trò, chi nhánh hiệu lực, tham số)**; 60 giây nếu kỳ chứa hôm nay, 10 phút nếu kỳ đã khép. Tuyệt đối không dùng khóa chỉ theo tham số (rò dữ liệu giữa chi nhánh).
+- Bộ đệm `IMemoryCache`: khóa gồm **(vai trò, chi nhánh hiệu lực, tham số)**; 60 giây nếu kỳ chứa hôm nay, 10 phút nếu kỳ đã khép; invalidate khi ghi ledger/lifecycle/booking liên quan hoặc bỏ cache v1 nếu không bảo đảm đúng. Tuyệt đối không dùng khóa chỉ theo tham số (rò dữ liệu giữa chi nhánh).
 
 ### 11.3. Hiển thị và xuất file
 - `ReportsController` trả JSON gọn cho Chart.js (`{ labels, datasets }`); `reports.js` dựng biểu đồ bằng `canvas`, **kèm bảng dữ liệu** bật được cho trình đọc màn hình.
@@ -1060,7 +614,7 @@ Chỉ mục bổ sung: `IX_Payments_Time (PaymentTime) INCLUDE (BookingId, Amoun
   "ConnectionStrings": { "Default": "" },
   "Security": { "BcryptWorkFactor": 12, "CookieIdleHours": 2, "CustomerRememberDays": 14 },
   "Workers": { "Enabled": true },
-  "Payment": { "BankTransfer": { "Enabled": true, "Provider": "sepay", "WebhookApiKeys": [], "ReconcileMinutes": 5, "ProviderApiToken": "" } },
+  "Payment": { "BankTransfer": { "Enabled": false, "Provider": "fake", "WebhookApiKeys": [], "ReconcileMinutes": 5, "ProviderApiToken": "" } },
   "Smtp": { "Enabled": false, "Host": "", "Port": 587, "From": "" },
   "Serilog": { "MinimumLevel": { "Default": "Information", "Override": { "Microsoft": "Warning" } } },
   "ForwardedHeaders": { "KnownProxies": [ "127.0.0.1" ] }
@@ -1069,37 +623,7 @@ Chỉ mục bổ sung: `IX_Payments_Time (PaymentTime) INCLUDE (BookingId, Amoun
 Giá trị bí mật (chuỗi kết nối, khóa webhook, token API) lấy từ biến môi trường (`ConnectionStrings__Default`, `Payment__BankTransfer__WebhookApiKeys__0`…). Giá trị nghiệp vụ (tỷ lệ cọc, thời lượng…) nằm trong `SystemSettings` để Admin đổi không cần triển khai lại.
 
 ### 14.2. Container
-```dockerfile
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
-WORKDIR /src
-COPY . .
-RUN dotnet publish src/AeroZone.Web -c Release -o /app --no-self-contained
-
-FROM mcr.microsoft.com/dotnet/aspnet:8.0
-WORKDIR /app
-COPY --from=build /app .
-ENV ASPNETCORE_URLS=http://+:8080 TZ=Asia/Ho_Chi_Minh
-USER app
-EXPOSE 8080
-ENTRYPOINT ["dotnet", "AeroZone.Web.dll"]
-```
-```yaml
-# docker-compose.yml (Staging/demo)
-services:
-  db:
-    image: mcr.microsoft.com/mssql/server:2022-latest
-    environment: { ACCEPT_EULA: "Y", MSSQL_SA_PASSWORD: "${SA_PASSWORD}" }
-    volumes: [ "dbdata:/var/opt/mssql" ]
-  web:
-    build: .
-    depends_on: [ db ]
-    environment:
-      ConnectionStrings__Default: "Server=db;Database=AeroZone;User Id=app;Password=${APP_DB_PASSWORD};TrustServerCertificate=True"
-      ASPNETCORE_ENVIRONMENT: Staging
-    ports: [ "8080:8080" ]
-volumes: { dbdata: {} }
-```
-Phía trước cần Nginx (hoặc IIS ARR) làm TLS, HSTS, nén, `X-Forwarded-*`. Bắt buộc `TZ=Asia/Ho_Chi_Minh` và `IClock` tự quy đổi múi giờ để đúng cả trên Linux (R-05).
+AZ-004/05 thiết lập SQL Server 2022 Developer trong Linux container, host 127.0.0.1:14330 -> container 1433, volume persistent, secret SA/ứng dụng ngoài Git, health check. Kiểm port, không dừng MSSQLSERVER Windows. Web chạy local ở giai đoạn dev; app container khi cần, internal SQL host db:1433. Ghim image/tag/digest sau xác minh khả dụng; Docker build phải khớp global.json, restore locked mode. .NET 8 chỉ chạy demo cô lập. TLS proxy Nginx/IIS, staging DB certificate trusted và Encrypt=True; TrustServerCertificate=True chỉ Development. Migration riêng account/bundle, không app auto migrate. Chưa triển khai Compose tại AZ-003.
 
 ### 14.3. CI/CD (GitHub Actions – khung)
 ```yaml
@@ -1111,44 +635,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: 8.0.x }
-      - run: dotnet restore
+        with: { dotnet-version: 8.0.424 }
+      - run: dotnet restore --locked-mode
       - run: dotnet build -c Release --no-restore -warnaserror
       - run: dotnet test -c Release --no-build --collect:"XPlat Code Coverage"
       - run: dotnet list package --vulnerable --include-transitive
       - run: dotnet publish src/AeroZone.Web -c Release -o out
 ```
-Cổng chất lượng: test đỏ, độ phủ Application < 85%, hoặc gói có lỗ hổng High/Critical → **không merge** (NFR-MNT-04). Staging triển khai tự động từ `main`; Production cần duyệt thủ công.
+Cổng chất lượng: test đỏ, độ phủ Application < 85%, hoặc gói có lỗ hổng High/Critical → **không merge** (NFR-MNT-04). CI chạy trên push main và PR nếu có; staging cô lập chỉ khi được duyệt; production bị chặn theo D-12. Coverage collector chỉ thêm khi đến AZ-005, không báo coverage chưa đo.
 
-### 14.4. Lệnh dòng lệnh (`--seed-only`, `--verify`)
-Xử lý **trước khi** khởi động Kestrel để chạy như công cụ một lần:
-```csharp
-public static class CliRunner
-{
-    public static async Task<bool> TryRunAsync(string[] args, IServiceProvider sp)
-    {
-        var wantSeed   = args.Contains("--seed-only");
-        var wantVerify = args.Contains("--verify");
-        if (!wantSeed && !wantVerify) return false;
-
-        await using var scope = sp.CreateAsyncScope();
-        if (wantSeed)
-        {
-            var env = scope.ServiceProvider.GetRequiredService<IHostEnvironment>();
-            await scope.ServiceProvider.GetRequiredService<DatabaseSeeder>().RunAsync(env);   // migrate + seed theo môi trường (5.6)
-            Console.WriteLine("Seed hoàn tất.");
-        }
-        if (wantVerify)
-        {
-            var report = await scope.ServiceProvider.GetRequiredService<SystemVerifier>().RunAsync();
-            report.Print();                                  // ĐẠT/KHÔNG ĐẠT từng tiêu chí
-            Environment.ExitCode = report.AllPassed ? 0 : 1;
-        }
-        return true;                                         // đã xử lý: không chạy web server
-    }
-}
-```
-`--verify` kiểm tối thiểu: kết nối DB; migration đã áp dụng; số chi nhánh/sân/tài khoản seed đúng kỳ vọng; bảng giá phủ kín cả hai loại ngày (BR-10); hạng thẻ có `MinPoints = 0`; không có hai đơn chồng lấn; `PaidAmount` khớp tổng `Payments`; mỗi đơn `Completed` có đúng một bản ghi cộng điểm; không có tài khoản dùng mật khẩu mặc định ở Production; chi nhánh bật chuyển khoản có đủ thông tin tài khoản nhận. Mã thoát ≠ 0 khi thất bại để CI dừng.
+### 14.4. CLI --seed-only / --verify
+Chạy trước Kestrel, scope riêng, nonzero exit nếu lỗi. Dev/demo cô lập có thể migrate bằng account được phép; staging/prod bundle migration riêng, seed không DDL. --verify theo R5 và DB §6: connectivity, applied migration, fixture theo môi trường, rule coverage, tier gốc, unique/overlap, snapshot current, PaidAmount ledger, refund obligations, bank amounts, total points/customer và booking target (zero/khách lẻ không Award), không password demo production, cấu hình bank đủ. Không dùng alias --verify-day10; không yêu cầu 213 tests. Chưa triển khai CLI tại AZ-003.
 
 ### 14.5. Cơ sở dữ liệu: migration, sao lưu, phát hành
 1. Phát hành dùng **migration bundle** (`dotnet ef migrations bundle`) chạy bằng tài khoản DDL; ứng dụng chạy bằng tài khoản quyền tối thiểu. Không gọi `Database.Migrate()` lúc khởi động ở Production.
@@ -1168,7 +665,7 @@ public static class CliRunner
 ### 15.1. Tháp kiểm thử
 | Tầng | Công cụ | Phạm vi | Chạy ở |
 |---|---|---|---|
-| Đơn vị | xUnit, FluentAssertions, NSubstitute | Bộ luật thuần (`BookingRules`, `GapRule`, `PricingCalculator`, `CheckCoverage`, `BookingStateMachine`, hoàn cọc, `PayRef`, VietQR), validator; **bộ test nghiệp vụ (213 test cũ nếu có)** | Mỗi commit |
+| Đơn vị | xUnit, FluentAssertions, NSubstitute | Bộ luật thuần (`BookingRules`, `GapRule`, `PricingCalculator`, `CheckCoverage`, `BookingStateMachine`, hoàn cọc, `PayRef`, VietQR), validator; test theo RTM | Mỗi commit |
 | Dịch vụ (InMemory) | EF Core InMemory | Logic truy vấn, báo cáo đối soát | Mỗi commit |
 | Tích hợp DB thật | Testcontainers.MsSql | **Đồng thời, cô lập, retry, chỉ mục, migration, bất biến dữ liệu, đối soát ngân hàng** | Mỗi PR |
 | Tích hợp web | `WebApplicationFactory` + cookie giả | Phân quyền, IDOR, CSRF, ánh xạ lỗi, header bảo mật, rate limit, webhook | Mỗi PR |
@@ -1207,7 +704,7 @@ public static class CliRunner
 - Quét phụ thuộc (`dotnet list package --vulnerable`) và quét ảnh container ở CI.
 
 ## 16. Kế hoạch triển khai
-ROADMAP.md tại root là kế hoạch theo ngày duy nhất. Ước lượng gốc 51–59 người-ngày (+/-30%); 30 ngày là mục tiêu RC tích cực, không phải cam kết. Mỗi ngày có PR, test và acceptance gate; nếu không đạt thì chuyển ngày, không bỏ test. Mỗi sprint kết thúc bản chạy được, staging từ khi có luồng đầu cuối.
+ROADMAP.md tại root là kế hoạch theo ngày duy nhất. Ước lượng gốc 51–59 người-ngày (+/-30%); 30 ngày là mục tiêu RC tích cực, không phải cam kết. Mỗi ngày có bước rà soát, test và acceptance gate. PR tùy chọn theo ROADMAP.md. Chỉ chuyển mốc sau khi đạt tiêu chí nghiệm thu. Mỗi sprint kết thúc bản chạy được, staging từ khi có luồng đầu cuối.
 
 ## 17. Truy vết và danh sách kiểm trước phát hành
 
@@ -1222,7 +719,7 @@ ROADMAP.md tại root là kế hoạch theo ngày duy nhất. Ước lượng g�
 | NFR-MNT-01…06 | Mục 3.3, 14.3, 15, 13 |
 
 ### 17.2. Danh sách kiểm trước khi phát hành
-- [ ] test nghiệp vụ (213 test cũ nếu có) + test mới xanh; độ phủ Application ≥ 85%.
+- [ ] test nghiệp vụ (test theo RTM) + test mới xanh; độ phủ Application ≥ 85% khi có module, đo thực tế.
 - [ ] `ConcurrencyTests` đạt trên SQL Server thật; truy vấn bất biến trả 0 dòng.
 - [ ] Ma trận quyền và IDOR xanh; mọi endpoint có chính sách tường minh.
 - [ ] Không còn tài khoản mật khẩu mặc định ở Production; `SEED_ADMIN_PASSWORD` đã dùng và đã bắt đổi.
@@ -1230,219 +727,38 @@ ROADMAP.md tại root là kế hoạch theo ngày duy nhất. Ước lượng g�
 - [ ] Tài khoản SQL ứng dụng không có DDL, không có `DELETE` trên bảng tài chính.
 - [ ] Đã kiểm tra khôi phục từ bản sao lưu ít nhất một lần.
 - [ ] `/health/ready` được giám sát; có cảnh báo.
-- [ ] Đã quét mã QR bằng ≥ 3 app ngân hàng; đã chuyển thật số tiền nhỏ và đơn tự `Confirmed`; khóa webhook ngoài mã nguồn và đã thử xoay khóa.
+- [ ] Real gate: đã quét mã QR bằng ≥ 3 app ngân hàng; đã chuyển thật số tiền nhỏ và đơn tự `Confirmed`; khóa webhook ngoài mã nguồn và đã thử xoay khóa.
 - [ ] In thử hóa đơn A5 và 80 mm trên máy in thật của quầy.
-- [ ] Đã chốt D-01…D-10 hoặc ghi rõ quyết định tạm.
-- [ ] 22 kịch bản UAT đạt và được khách hàng/giảng viên xác nhận.
+- [ ] Đã chốt D-01…D-19; gate tích hợp thật tách riêng.
+- [ ] 30 kịch bản UAT theo gate demo/real đạt và được khách hàng/giảng viên xác nhận.
 
 ## 18. Thanh toán chuyển khoản tự động (FR-BNK-01…18, BR-24)
-
-### 18.1. Quyết định thiết kế (ADR-16)
-**Mô hình**: *mã VietQR theo đơn + thông báo biến động số dư (webhook)*. Tiền đi thẳng vào tài khoản ngân hàng của chủ sân; AeroZone chỉ **nhận thông báo** rồi đối chiếu bằng mã thanh toán `PayRef` trong nội dung chuyển khoản.
-
-| Phương án | Ưu | Nhược | Kết luận |
-|---|---|---|---|
-| **A. Thông báo biến động số dư (SePay, Casso, …)** | Tiền vào thẳng tài khoản chủ sân, không cần cổng thẻ, tích hợp đơn giản (một webhook), khách dùng app ngân hàng quen thuộc | Phụ thuộc nhà cung cấp thông báo; khách có thể nhập sai nội dung; phải liên kết tài khoản ngân hàng với nhà cung cấp | **Chọn cho v1.0** |
-| B. Cổng tạo link thanh toán có ký (payOS, …) | Khách thanh toán trên trang chuẩn, nhà cung cấp tự đối chiếu nội dung | Chuyển hướng ra ngoài, thêm vòng đời đơn thanh toán | Là adapter thay thế cùng interface |
-| C. Cổng thẻ/ví (VNPay, MoMo, ZaloPay) | Nhiều phương thức | Đăng ký doanh nghiệp, hoàn tiền/đối soát phức tạp, chuyển hướng + IPN | Ngoài v1.0 |
-
-**Adapter đầu tiên tham chiếu SePay.** Các trường dưới đây dựa trên tài liệu công khai của nhà cung cấp **tại thời điểm viết (11/2026)**: yêu cầu `POST` JSON có `id`, `gateway`, `transactionDate`, `accountNumber`, `code`, `content`, `transferType` (`in`/`out`), `transferAmount`, `referenceCode`; xác thực bằng header `Authorization: Apikey <khóa>`; phản hồi `2xx` được coi là thành công, ngược lại sẽ được gửi lại; nhà cung cấp **khuyến nghị tự chống trùng** theo `id`; có môi trường thử và cơ chế đối soát định kỳ. **Khi tích hợp thật phải đối chiếu lại tài liệu hiện hành và chạy thử trên môi trường thử**; tên trường có thể đổi. Phần còn lại của thiết kế **không phụ thuộc** nhà cung cấp cụ thể.
-
+### 18.1. ADR-16
+Fake provider mặc định trong dev/CI/demo; SePay ứng viên, xác minh ngân hàng/gói phí/contract auth, response, retry và API đối soát trước AZ-024. Không hardcode response 200/201. Real integration gate tách riêng.
 ### 18.2. Luồng tuần tự
-```
-Khách        Trình duyệt        AeroZone Web          DB           Nhà cung cấp        Ngân hàng
-  │ chọn CK ──▶│ POST /portal/bookings (method=Bank)                                      │
-  │            │──────────────▶│ tạo đơn Pending + PayRef (giao dịch Serializable 9.3)    │
-  │◀── trang thanh toán: QR (/qr.png), số tiền, PayRef, đếm ngược ──────│                │
-  │ quét QR, chuyển tiền ─────────────────────────────────────────────────────────────▶│
-  │            │               │                 │      ◀── thông báo biến động ───────│
-  │            │               │◀── POST /webhooks/bank/sepay (Apikey) ─│               │
-  │            │               │ 1 xác thực  2 LƯU BankTransactions  3 chống trùng      │
-  │            │               │ 4 khớp PayRef, khóa đơn (UPDLOCK)  5 Payment + Confirmed│
-  │            │               │ 6 commit  7 phát tín hiệu realtime  8 trả 200          │
-  │            │ GET /portal/bookings/{id}/payment-status (3–5 giây/lần)                 │
-  │◀── "Đã nhận cọc – đơn đã xác nhận" ─────│                                             │
-```
-
+Customer chọn bank nếu branch config đủ, create Pending + PayRef/account snapshot; QR số còn thiếu; webhook auth/parse -> durable inbox unique -> provider success <=3s; fast path hoặc worker Received -> reconcile atomic -> signal sau commit; browser poll 3s, không quyết định tiền. Không tạo QR nếu đủ/zero/ngoài hạn.
 ### 18.3. Dữ liệu
-```sql
-CREATE TABLE dbo.BankTransactions (
-    Id              bigint IDENTITY PRIMARY KEY,
-    Provider        varchar(20)    NOT NULL,
-    ProviderTxnId   varchar(64)    NOT NULL,
-    ReferenceCode   varchar(100)   NULL,           -- mã tham chiếu của ngân hàng
-    AccountNumber   varchar(30)    NOT NULL,
-    Amount          decimal(18,0)  NOT NULL,
-    Content         nvarchar(500)  NULL,
-    TransactionTime datetime2(0)   NOT NULL,
-    ReceivedAt      datetime2(0)   NOT NULL,
-    ProcessedAt     datetime2(0)   NULL,
-    Status          varchar(20)    NOT NULL,       -- Received, Matched, Partial, Excess, NeedsReview, LateOrInvalid, Unmatched, Ignored, Resolved
-    BranchId        int            NULL,
-    BookingId       int            NULL,
-    PaymentId       int            NULL,
-    ResolvedByUserId int           NULL,
-    ResolutionNote  nvarchar(200)  NULL,
-    RawJson         nvarchar(max)  NULL,           -- chỉ Admin xem; không log ra file
-    CONSTRAINT UQ_BankTxn UNIQUE (Provider, ProviderTxnId)
-);
-CREATE INDEX IX_BankTxn_Status  ON dbo.BankTransactions(Status, ReceivedAt);
-CREATE INDEX IX_BankTxn_Booking ON dbo.BankTransactions(BookingId);
-```
-`Branches.Bank*` do Admin cấu hình (UC-35, FR-BNK-14) và ghi audit; `Bookings.PayRef` sinh **khi tạo đơn** chọn chuyển khoản (đơn tại quầy để `NULL`).
-
-### 18.4. Mã thanh toán `PayRef`
-AZ + 8 ký tự từ alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (32 ký tự). CSPRNG chọn từng ký tự đồng đều; unique index và retry va chạm; mã không chứa PII. Extract không phân biệt hoa thường, chỉ bỏ khoảng trắng/dấu gạch trong ứng viên; yêu cầu biên mã rõ và đúng độ dài, nhiều mã khác nhau => Unmatched. Test ký tự dễ nhầm, nhiều mã, mã dài hơn, mã sai và collision. Không dùng mã như thông tin xác thực.
-
-### 18.5. Dựng mã VietQR và endpoint ảnh
-Mã QR **sinh tại server** (không gọi dịch vụ ngoài, CSP `img-src 'self'` giữ nguyên). Chuỗi QR theo chuẩn EMVCo/VietQR (thẻ `00` phiên bản, `01` = `12` QR động, `38` thông tin tài khoản thụ hưởng qua NAPAS 247, `53` = `704`, `54` số tiền, `58` = `VN`, `62/08` nội dung, `63` CRC16-CCITT):
-```csharp
-public static string BuildVietQr(string bankBin, string account, long amount, string content)
-{
-    static string Tlv(string id, string v) => id + v.Length.ToString("00") + v;
-
-    var beneficiary = Tlv("00", bankBin) + Tlv("01", account);
-    var merchant = Tlv("38", Tlv("00", "A000000727") + Tlv("01", beneficiary) + Tlv("02", "QRIBFTTA"));
-    var payload = Tlv("00", "01") + Tlv("01", "12") + merchant
-                + Tlv("53", "704") + Tlv("54", amount.ToString())
-                + Tlv("58", "VN") + Tlv("62", Tlv("08", content)) + "6304";
-    return payload + Crc16(payload).ToString("X4");
-}
-
-static ushort Crc16(string s)
-{
-    ushort crc = 0xFFFF;
-    foreach (var b in Encoding.ASCII.GetBytes(s))
-    {
-        crc ^= (ushort)(b << 8);
-        for (var i = 0; i < 8; i++) crc = (crc & 0x8000) != 0 ? (ushort)((crc << 1) ^ 0x1021) : (ushort)(crc << 1);
-    }
-    return crc;
-}
-```
-`GET /portal/bookings/{id}/qr.png` (chính sách `Customer`, `ScopedTo` nên chỉ chủ đơn xem được; `Cache-Control: no-store`) dựng PNG bằng thư viện `QRCoder` (MIT) từ chuỗi trên với `content = PayRef` (không dấu, ≤ 23 ký tự); số tiền = `DepositAmount` còn thiếu. **Bắt buộc quét thử bằng nhiều app ngân hàng thật** trước khi phát hành; nếu một ngân hàng không chấp nhận cấu trúc, phương án dự phòng là dùng dịch vụ tạo ảnh QR của nhà cung cấp (khi đó thêm tên miền đó vào `img-src` của CSP).
-
-### 18.6. Giao diện nhà cung cấp và endpoint webhook
-```csharp
-public interface IBankTransferProvider
-{
-    string Name { get; }                                                        // "sepay", "casso", "payos" …
-    bool Authenticate(HttpRequest request);                                     // khóa API hoặc chữ ký
-    Task<IReadOnlyList<IncomingTransfer>> ParseAsync(Stream body, CancellationToken ct);
-    Task<IReadOnlyList<IncomingTransfer>> FetchRecentAsync(DateTime from, CancellationToken ct);   // đối soát; có thể không hỗ trợ
-}
-
-public sealed record IncomingTransfer(string Provider, string ProviderTxnId, string? ReferenceCode, string AccountNumber,
-    decimal Amount, bool IsIncoming, string? Content, string? Code, DateTime Time, string RawJson);
-```
-```csharp
-[ApiController, AllowAnonymous, IgnoreAntiforgeryToken, EnableRateLimiting("webhook")]
-[Route("webhooks/bank/{provider}"), RequestSizeLimit(65_536)]
-public sealed class BankWebhookController(IEnumerable<IBankTransferProvider> providers,
-        IBankReconciliationService recon, ILogger<BankWebhookController> log) : ControllerBase
-{
-    [HttpPost]
-    public async Task<IActionResult> Receive(string provider, CancellationToken ct)
-    {
-        var p = providers.FirstOrDefault(x => x.Name.Equals(provider, StringComparison.OrdinalIgnoreCase));
-        if (p is null || !p.Authenticate(Request)) return Unauthorized(new { success = false });
-
-        IReadOnlyList<IncomingTransfer> items;
-        try { items = await p.ParseAsync(Request.Body, ct); }
-        catch (Exception ex) when (ex is JsonException or FormatException) { return BadRequest(new { success = false }); }
-
-        foreach (var t in items)
-        {
-            try { await recon.ProcessAsync(t, ct); }
-            catch (Exception ex)
-            {
-                log.LogError(ex, "Webhook {Provider} giao dịch {Txn} lỗi tạm thời", p.Name, t.ProviderTxnId);
-                return StatusCode(503, new { success = false });                 // để nhà cung cấp gửi lại
-            }
-        }
-        return Ok(new { success = true });                                        // kể cả Unmatched/Duplicate: gửi lại cũng vô ích
-    }
-}
-```
-Xác thực khóa API (adapter SePay), so sánh thời gian hằng định, cho phép hai khóa khi xoay khóa:
-```csharp
-public bool Authenticate(HttpRequest r)
-{
-    var h = r.Headers.Authorization.ToString();
-    const string scheme = "Apikey ";
-    if (!h.StartsWith(scheme, StringComparison.OrdinalIgnoreCase)) return false;
-    var presented = Encoding.UTF8.GetBytes(h[scheme.Length..].Trim());
-    return _options.WebhookApiKeys.Any(k => CryptographicOperations.FixedTimeEquals(presented, Encoding.UTF8.GetBytes(k)));
-}
-```
-Pipeline: endpoint này bỏ qua `FallbackPolicy` (`AllowAnonymous`), bỏ CSRF (không có cookie), có nhóm giới hạn tần suất riêng, và **không** chuyển hướng HTTP → HTTPS (nhà cung cấp phải gọi thẳng HTTPS).
-
-### 18.7. `BankReconciliationService.ProcessAsync`
-1. Xác thực rồi ghi BankTransactions Received độc lập, unique Provider/ProviderTxnId; duplicate không ghi lại, payload lệch phải cảnh báo.
-2. Kiểm incoming, số tài khoản, PayRef duy nhất; sai/không khớp đưa hàng đợi. Lưu BookingId khi nhận diện được.
-3. Trong transaction nghiệp vụ khóa booking và bank transaction theo thứ tự mục 9.3, đọc lại trạng thái cả hai. Chỉ Received được tự xử lý. Kiểm TransactionTime <= DepositDeadlineAt và now < HoldExpiresAt; đơn đã hủy không hồi sinh.
-4. Pending hợp lệ: credit=min(amount, FinalAmount-PaidAmount); chỉ tạo Payment nếu credit>0, unique BankTransactionId và IdempotencyKey; cập nhật AppliedAmount; đủ cọc Confirmed, phần thừa Excess, thiếu Partial. Confirmed/CheckedIn NeedsReview; trạng thái cuối LateOrInvalid.
-5. Lưu trạng thái, Payment, audit cùng transaction; notify sau commit. Quét Received chưa xử lý khi restart.
-6. Manager/Admin chỉ được gán giao dịch chưa hạch toán vào Pending cùng chi nhánh và còn hợp lệ; không ghi lại AppliedAmount. Excess chỉ xử lý phần chưa hạch toán. RefundRequest cho khoản đã ghi booking tạo Refund Payment sau thực trả; tiền thừa/tiền muộn chưa hạch toán chỉ cập nhật RefundedAmount và audit, không giảm doanh thu booking.
-
-### 18.8. Trang thanh toán của khách và cập nhật tức thời
-- `GET /portal/bookings/{id}/payment-status` (chính sách `Customer`, `ScopedTo`) trả `{ status, paid, deposit, remaining, deadline }` – dữ liệu nhỏ, không có thông tin cá nhân.
-- `payment-poll.js`: gọi mỗi 3 giây trong 2 phút đầu, sau đó 10 giây; **dừng** khi `status` là `Confirmed`/`Cancelled` hoặc quá hạn; tạm dừng khi tab ẩn (`visibilityState`); thành công thì đổi giao diện sang "Đã nhận cọc" và vô hiệu mã QR.
-- Hiển thị `remaining` khi chuyển thiếu (FR-BNK-07). Nếu sau 5 phút kể từ lúc khách bấm "Tôi đã chuyển khoản" (nút chỉ mở hướng dẫn, **không** đổi trạng thái đơn) mà chưa thấy cập nhật, trang hiện hướng dẫn liên hệ hotline chi nhánh kèm mã đơn.
-- Phía lễ tân: `IBookingNotifier` phát `bookingChanged`, lưới tải lại (10.2) và khối đơn đổi màu `Confirmed`.
-
-### 18.9. Tác vụ nền bổ sung
-Quét Received theo batch mỗi phút, gọi ProcessAsync idempotent; đối soát API định kỳ nếu provider hỗ trợ. Worker hết hạn sử dụng HoldExpiresAt và transaction chung mục 10.1; webhook muộn vào hàng đợi hoàn, không hồi sinh booking. Không giữ sân vô hạn vì giao dịch Received.
-
-### 18.10. Màn hình đối soát và phân quyền
-| Route | Chính sách | Phạm vi |
-|---|---|---|
-| `GET /manage/bank-transactions` | `ManagerUp` | Admin: tất cả; Manager: chỉ `BranchId` của mình (lọc ở server) |
-| `POST /manage/bank-transactions/{id}/assign` | `ManagerUp` | Kiểm tra đơn thuộc chi nhánh người thao tác; bắt buộc `reason` |
-| `POST /manage/bank-transactions/{id}/ignore`, `/refunded` | `ManagerUp` | Như trên |
-| `GET /manage/bank-transactions/{id}/raw` | `Admin` | Xem `RawJson` đã mã hóa HTML |
-| `GET/POST /manage/branches/{id}/bank` | `Admin` | Cấu hình tài khoản nhận; ghi audit giá trị cũ/mới |
-
-### 18.11. Mô hình đe dọa riêng cho thanh toán
-| Mối đe dọa | Biện pháp |
-|---|---|
-| Giả mạo thông báo "đã nhận tiền" (lộ/đoán khóa) | Khóa ≥ 32 byte ngẫu nhiên, so sánh hằng định, xoay khóa, giới hạn IP nếu nhà cung cấp công bố dải IP, cảnh báo giao dịch bất thường, **đối chiếu sao kê ngân hàng hằng ngày** (kiểm soát cuối cùng ngoài hệ thống). Với giao dịch giá trị lớn có thể bật thêm bước gọi API nhà cung cấp để xác minh |
-| Gửi lại/phát lại thông báo thật | Chống trùng theo mã giao dịch + `IdempotencyKey` |
-| Khách tự khai "đã chuyển" | Không có thao tác nào của khách làm đổi trạng thái thanh toán; chỉ thông báo đã xác thực mới ghi `Payment` |
-| Truy cập QR/trạng thái của đơn người khác (IDOR) | `ScopedTo`; trả 404 |
-| Nội dung chuyển khoản độc hại (`<script>`, chuỗi SQL) | Mã hóa HTML khi hiển thị, `textContent` trong JS, truy vấn tham số hóa (`FromSqlInterpolated`), cắt độ dài 500 ký tự |
-| Tấn công từ chối dịch vụ lên webhook | Giới hạn 64 KB, giới hạn tần suất riêng, xử lý nhanh |
-| Lộ `RawJson` (số tài khoản, nội dung) | Chỉ Admin xem, không ghi vào log file, che bớt trong log |
-| Tiền về nhầm đơn do khách sửa nội dung | Chỉ khớp theo PayRef đầy đủ; còn lại vào `Unmatched` cho người duyệt |
-
-### 18.12. Cấu hình và vận hành
-Các bước đưa vào vận hành:
-1. Đăng ký nhà cung cấp, **liên kết tài khoản ngân hàng** của từng chi nhánh theo hướng dẫn của họ; kiểm tra phí/điều khoản (D-01).
-2. Khai báo webhook: URL `https://<tên-miền>/webhooks/bank/sepay`, kiểu xác thực khóa API, bật gửi lại khi lỗi; có thể lọc chỉ gửi giao dịch tiền vào có mã thanh toán.
-3. Đặt khóa bằng biến môi trường (không commit): `Payment__BankTransfer__WebhookApiKeys__0` (thêm `__1` khi xoay khóa).
-4. Admin nhập tài khoản nhận cho từng chi nhánh (UC-35).
-5. Chạy thử trên **môi trường thử** của nhà cung cấp, rồi chuyển **số tiền nhỏ thật** (ví dụ 10.000 ₫) và xác nhận đơn tự `Confirmed`.
-6. Bật `Enabled` cho khách; theo dõi hàng đợi đối soát trong tuần đầu; đối chiếu sao kê hằng ngày.
-
-Phát triển cục bộ (máy chủ không có địa chỉ công khai): dùng đường hầm HTTPS tới cổng cục bộ, hoặc endpoint **mô phỏng chỉ có ở Development** `POST /dev/bank/simulate { payRef, amount }` tạo một `IncomingTransfer` giả đi qua đúng `ProcessAsync` (không có ở Staging/Production; kiểm bằng test cấu hình).
-
+DB §2 Bookings, BankTransactions, Payments, RefundRequests, AuditLogs. Không RawJson chứa bí mật, lưu canonical hash + normalized fields. BankTransactionId automatic credit unique; ManualPaymentId liên kết duy nhất đến Payment thu tay hiện có. Payment BankTransfer có snapshot BIN/số tài khoản AeroZone; Cash để NULL cả hai. BIN inbox có thể NULL. Chi tiết và CHECK theo D-17b. Refund nguồn XOR. R4 định nghĩa state.
+### 18.4. PayRef
+AZ+8 alphabet 0123456789ABCDEFGHJKMNPQRSTVWXYZ, CSPRNG, unique retry, không PII. Normalize uppercase, bỏ space/hyphen chỉ trong candidate; biên rõ, nhiều mã khác nhau -> Unmatched. Không dùng PayRef làm auth.
+### 18.5. VietQR
+Server generate EMVCo/VietQR (tag 00 version, 01 dynamic 12, 38 NAPAS 247 A000000727/QRIBFTTA, 53 currency 704, 54 amount, 58 VN, 62/08 PayRef, 63 CRC16-CCITT), ASCII length/CRC, QRCoder nếu cần. Endpoint GET /portal/bookings/{id}/qr.png owner-only no-store, dùng account snapshot và remaining deposit. Validate vectors, test quét thật trước bật real provider. Không gọi dịch vụ ngoài mặc định.
+### 18.6. Interface và webhook
+Application IBankTransferProvider/normalized notification không phụ thuộc HttpRequest; Web truyền body/headers abstract hoặc adapter Infrastructure xác thực qua normalized request contract. HTTPS only, 64KB/rate limit, auth constant time/key rotation, no cookie/CSRF, sai auth 401, parse 400, too large 413. Parse timestamp offset/timezone verified. Lưu toàn bộ notification hợp lệ (kể cả tiền ra hoặc đã xác định ngoài AeroZone thành Ignored; định danh mơ hồ giữ chưa giải quyết), unique/hash, commit inbox rồi trả exact success contract. Lỗi inbox 5xx. Không redirect HTTP, không fire-and-forget. Recovery worker dùng durable inbox.
+### 18.7. Reconciliation
+R4 + DB §5: worker mỗi 1s xử lý Received, recheck under lock branch/customer/booking/bank, TransactionTime<=D và now<H; credit cap Final-PaidAmount, status Matched/Partial/Excess; NeedsReview/Unmatched/LateOrInvalid không tự hạch toán. Duplicate không overwrite; conflict hash cảnh báo. Excess/late refund ngoài ledger; manual assign chỉ đúng branch/account/Pending/hạn; manual match chỉ khi thỏa toàn bộ điều kiện D-17b về tiền vào, đường hạch toán, amount/reference/BIN/account và branch. Nếu danh tính tài khoản mơ hồ, giữ chưa giải quyết và không credit. Khi khớp chỉ gán ManualPaymentId, AppliedAmount và audit; không ghi Payment, PaidAmount hay điểm lần hai; không dismiss incoming chưa xử lý. Audit và notify sau commit. Retry với fresh context.
+### 18.8. Trang thanh toán
+Poll 3s khi tab visible, refresh khi resume, dừng Confirmed/terminal; khi hết D không QR, hiển thị đang đối soát đến H; sau H hiển thị hết hạn và không cho gửi cọc. UI update <=5s, confirm p95 <=10s từ webhook cần đo thật.
+### 18.9. Tác vụ nền
+Received worker mỗi 1s + startup recovery, optional provider API periodic <=5 phút nếu hỗ trợ. BookingMaintenanceWorker riêng, cạnh tranh cùng lock; partial hết H giải phóng sân và hoàn đã thu. Không hồi sinh đơn.
+### 18.10. Đối soát UI
+Manager/Admin theo R3, Admin xử lý branch null; list/filter trạng thái, ngày, branch, reference; mask content; assign/match/refund request/approve/settle theo R2/R4. Không hiển thị full payload hoặc secrets. Tài khoản nhận config chặn khi còn mở.
+### 18.11. Threat model
+Forged webhook -> auth/HTTPS; replay -> unique/hash; IDOR -> owner/scope; wrong account/multiple ref -> unmatched/ignored; race -> shared lock protocol; browser tamper -> server authoritative; leaked secrets -> rotation/redaction; callback outage -> durable inbox/reconciliation; late money -> manual refund, no revive.
+### 18.12. Vận hành
+Secrets env/User Secrets, fake mặc định, staging cô lập, real endpoint chỉ khi contract và gate được duyệt; audit queue age và cảnh báo >30 phút, xử lý ngày vận hành kế tiếp. Không public .NET 8 production.
 ### 18.13. Kiểm thử
-| Loại | Nội dung |
-|---|---|
-| Đơn vị | `PayRef.Generate/Extract` (chèn khoảng trắng, dấu gạch, chữ thường, nhiều mã trong nội dung); `BuildVietQr` + CRC so với vectơ kiểm chứng; bảng quyết định BR-24 (7 tình huống) |
-| Tích hợp (SQL Server thật) | Cùng giao dịch gửi 20 lần song song → đúng một `Payment`; hai giao dịch khác nhau cùng PayRef đồng thời → `PaidAmount` đúng; giao dịch `Received` xử lý dở rồi gửi lại → được xử lý; chuyển thiếu rồi bù; chuyển thừa không vượt `FinalAmount` |
-| Web | Sai/thiếu khóa → 401; quá 64 KB → 413; webhook không bị CSRF/rate limit mặc định chặn; endpoint mô phỏng không tồn tại ngoài Development; IDOR trên `qr.png`, `payment-status` |
-| Worker | BR-22 có ân hạn; không hủy đơn đã nhận tiền một phần; quét giao dịch dở; đối soát chạy hai lần không đổi kết quả |
-| E2E | UAT-15…21 (SRS 12.1) bằng Playwright với nhà cung cấp giả |
-| Thủ công trước phát hành | Quét QR bằng ≥ 3 app ngân hàng; chuyển tiền thật số nhỏ; kiểm tra sao kê khớp hàng đợi đối soát |
+BR-24 decision table, 20 replay, conflicting payload, wrong auth/account/PayRef, outgoing, partial+excess, expired boundaries D/H, worker race, recovery after inbox commit, manual match đúng một lần; từ chối gán khi thiếu BIN/tham chiếu, sai tài khoản hoặc lệch scope; không credit tự động khi định danh mơ hồ; refund outside ledger, customer polling, QR vectors. UAT-15..21/26/30; UAT-21 conditional provider API, fake test và real gate riêng.
 
-## 19. Thiết kế bổ sung v2.1
-Áp dụng sau khi DECISIONS.md được duyệt. DATABASE_DESIGN.md là schema vật lý mục tiêu; các đoạn DDL/code mục 5/6/18 cũ chỉ minh họa, không chạy nguyên văn.
-- BookingPriceDetails lưu snapshot, RefundRequests tách nghĩa vụ và dòng tiền, BookingCodeSequences cấp số theo ngày; Customer/BankTransaction/RefundRequest RowVersion; Booking Notes, DepositDeadlineAt, HoldExpiresAt, CheckedInAt, CompletedAt.
-- Create/Reschedule phải đọc lại dữ liệu trong transaction, giới hạn Pending online theo khóa khách, request key theo actor+operation+payload; validate trước khi trả kết quả idempotent. Tạo FixedSchedule dùng khóa yêu cầu unique; tất cả đường ghi lịch dùng cùng giao thức khóa.
-- PaymentService có CompleteAsync cho CheckedIn đã đủ tiền; zero deposit chuyển Confirmed không Payment. RefundService chỉ ghi ledger khi thực trả; đối soát tiền thừa ngoài ledger. LoyaltyService điều chỉnh điểm ròng và khóa Customer; không tích điểm khách lẻ.
-- PriceRule mốc bội 30, giá không âm, snapshot lưu cùng booking. Không tin giá client; cache chỉ cho preview, tạo đơn đọc dữ liệu nhất quán.
-- SignalR chỉ invalidate sau commit; revision lịch phải bao gồm hủy và thay đổi sân/chi nhánh, hoặc bỏ ETag v1.0.
-- PayRef AZ + 8 ký tự (tổng 10); CSPRNG, unique retry, regex chỉ nhận đúng một mã khác biệt. Dùng tài khoản nhận duy nhất theo chi nhánh. QR còn thiếu cọc, không sinh QR khi đã đủ.
-- Health endpoints khai báo AllowAnonymous có chủ đích, không trả chi tiết bí mật. Webhook không redirect HTTP sang HTTPS để nhận payload; proxy chỉ cho HTTPS. RateLimiter theo user sau Authentication.
-- Production migration riêng bằng bundle; không chạy demo seed, không dùng runtime .NET 8 hết hỗ trợ. SQL Express backup qua scheduler ngoài, kiểm thử restore.
+## 19. Cross-document gate v2.2.1
+Không còn schema/DDL hay thuật toán v2.1 song song trong mục 5/6/9/18. Thực hiện theo DECISIONS R1–R5 và DATABASE_DESIGN. AZ-003 chỉ mapping, AZ-004 migration/seed; phê duyệt và kiểm tra phù hợp với phạm vi thay đổi trước commit main. Các ví dụ UI/API trong SDS vẫn là thiết kế, không phải code đã chạy. Không thay đổi code AZ-002 khi cập nhật docs.
