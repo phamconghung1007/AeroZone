@@ -1,14 +1,17 @@
 using System.Net;
 using AeroZone.Application.Abstractions;
+using AeroZone.Domain.Entities;
+using AeroZone.Infrastructure.Persistence;
 using AeroZone.Infrastructure.Time;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace AeroZone.IntegrationTests;
 
-public sealed class MvcSmokeTests(WebApplicationFactory<Program> factory)
-    : IClassFixture<WebApplicationFactory<Program>>
+public sealed class MvcSmokeTests(AeroZoneWebApplicationFactory factory)
+    : IClassFixture<AeroZoneWebApplicationFactory>
 {
     [Fact]
     public async Task HomeRendersTheRazorView()
@@ -39,5 +42,24 @@ public sealed class MvcSmokeTests(WebApplicationFactory<Program> factory)
         Assert.Equal(TimeSpan.FromHours(7), clock.Now.Offset);
         Assert.False(currentUser.IsAuthenticated);
         Assert.Null(currentUser.Identity);
+    }
+
+    [Fact]
+    public void HostResolvesSingletonFactoryAndIndependentScopedContexts()
+    {
+        using var first = factory.Services.CreateScope();
+        using var second = factory.Services.CreateScope();
+        var contextFactory = first.ServiceProvider.GetRequiredService<IDbContextFactory<AppDbContext>>();
+        Assert.Same(contextFactory, second.ServiceProvider.GetRequiredService<IDbContextFactory<AppDbContext>>());
+
+        var firstContext = first.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Same(firstContext, first.ServiceProvider.GetRequiredService<AppDbContext>());
+        Assert.NotSame(firstContext, second.ServiceProvider.GetRequiredService<AppDbContext>());
+
+        using var factoryContext = contextFactory.CreateDbContext();
+        Assert.NotSame(firstContext, factoryContext);
+        Assert.True(factoryContext.Database.IsSqlServer());
+        Assert.Equal("Bookings", factoryContext.Model.FindEntityType(typeof(Booking))!.GetTableName());
+        Assert.Equal(System.Data.ConnectionState.Closed, factoryContext.Database.GetDbConnection().State);
     }
 }

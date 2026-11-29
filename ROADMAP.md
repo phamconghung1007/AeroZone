@@ -1,13 +1,15 @@
 # AeroZone — 30-day implementation roadmap v2.2.1
 
-Proposed target, not a promise: original SDS estimated 51–59 person-days for 2–4 people, +/-30%. 30 days with Codex is an aggressive RC/demo goal; a solo developer may need more. Days are work packages, not calendar dates. Do not move forward with a failing gate. Baseline changes require approval in docs/DECISIONS.md. AZ-002 complete per Codex report: commit 1913568 main, Release 0 warnings/errors, 33 tests pass; Owner approval of v2.2 and amendments D-17a/D-17b for v2.2.1 is recorded on 2026-11-30 in DECISIONS.md. AZ-003 not started.
+Proposed target, not a promise: original SDS estimated 51–59 person-days for 2–4 people, +/-30%. 30 days with Codex is an aggressive RC/demo goal; a solo developer may need more. Days are work packages, not calendar dates. Do not move forward with a failing gate. Baseline changes require approval in docs/DECISIONS.md. AZ-002 complete per Codex report: commit 1913568 main, Release 0 warnings/errors, 33 tests pass; Owner approval of v2.2 and amendments D-17a/D-17b for v2.2.1 is recorded on 2026-11-30 in DECISIONS.md.
+
+AZ-003 passed locked restore, Release build with 0 warnings and 0 errors, and NuGet vulnerability scanning. All 66 tests passed (5 unit and 61 integration, including relational metadata and MVC smoke tests). EF generated DDL offline for 17 tables, 203 columns and 32 foreign keys. SQL Server execution and constraint enforcement tests are deferred to AZ-004/AZ-005.
 
 | Day / Issue | Work package | Requirements / acceptance gate |
 |---|---|---|
 | 01 AZ-001 **Completed 2026-11-30** | Create private GitHub repo, clone, commit docs, open Codex local, review decisions and environment | Docs present, approved scope recorded, git clean; no features |
 | 02 AZ-002 | Solution 4 layers + 3 test projects, SDK/package pinning, DI, Result, IClock, ICurrentUser | Build, architecture tests; C-01/02 |
 | 02.5 AZ-002.5 **Completed 2026-11-30** | Finalize 19 decisions and reconcile SRS/SDS/schema; docs-only update | Owner adoption, doc diff review, 7 docs synced; no code changes; prerequisite for AZ-003 (not an extra numbered day) |
-| 03 AZ-003 | Entities, enums, EF Core 8.0.30 if compatible, Fluent mapping, design-time context | DB §7 and DC-01..11; metadata/architecture tests including D-17a/D-17b, in-memory MVC smoke, locked restore/build/test; no migration, DB or runtime key persistence |
+| 03 AZ-003 **Completed 2026-11-30** | Entities, enums, EF Core 8.0.30, Fluent mapping, design-time context | DB §7 and DC-01..11 verified offline, including D-17a/D-17b, MVC smoke and design-time DDL. SQL Server tests deferred to AZ-004/AZ-005. |
 | 04 AZ-004 | Initial migration, SQL Docker localhost:14330, seed/verify CLI foundation | SQL migration clean, seed twice no duplicates, 3x6/11 accounts; FR-SYS-04 |
 | 05 AZ-005 | CI, Docker Compose, health, dev setup, test DB | clean clone restore/build/test; FR-SYS-05; tag v0.1.0 |
 | 06 AZ-006 | Login/logout, BCrypt, cookies, role landing | FR-AUTH-01/02/05/12 pass |

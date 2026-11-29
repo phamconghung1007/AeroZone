@@ -2,14 +2,13 @@ using System.Security.Claims;
 using AeroZone.Application.Abstractions;
 using AeroZone.Domain;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace AeroZone.IntegrationTests;
 
-public sealed class CurrentUserTests(WebApplicationFactory<Program> factory)
-    : IClassFixture<WebApplicationFactory<Program>>
+public sealed class CurrentUserTests(AeroZoneWebApplicationFactory factory)
+    : IClassFixture<AeroZoneWebApplicationFactory>
 {
     [Fact]
     public void AnonymousPrincipalCannotSupplyAnIdentity()

@@ -4,6 +4,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../AeroZone.Application/AeroZone.Application.csproj" />
     <ProjectReference Include="../AeroZone.Domain/AeroZone.Domain.csproj" />
     <ProjectReference Include="../AeroZone.Infrastructure/AeroZone.Infrastructure.csproj" />

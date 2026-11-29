@@ -2,8 +2,11 @@ using System.Reflection;
 using System.Xml.Linq;
 using AeroZone.Application.Abstractions;
 using AeroZone.Domain;
+using AeroZone.Infrastructure.Persistence;
 using AeroZone.Infrastructure.Time;
 using AeroZone.Web.Controllers;
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using NetArchTest.Rules;
 using Xunit;
 
@@ -37,9 +40,31 @@ public sealed class ArchitectureTests
     [Fact]
     public void InfrastructureDoesNotDependOnWeb()
     {
+        var assembly = typeof(VietnamClock).Assembly;
+        var keyPersistence = typeof(DataProtectionKey).Assembly.GetName().Name;
+        Assert.Equal("Microsoft.NET.Sdk", (string?)ReadProject("Infrastructure").Attribute("Sdk"));
         Assert.DoesNotContain(DeclaredDependencies(ReadProject("Infrastructure")),
-            dependency => dependency.StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal));
-        AssertNoTypeDependsOn(typeof(VietnamClock).Assembly, "AeroZone.Web");
+            dependency => IsAspNetCore(dependency) && dependency != keyPersistence);
+        Assert.DoesNotContain(assembly.GetReferencedAssemblies(),
+            dependency => IsAspNetCore(dependency.Name!) && dependency.Name != keyPersistence);
+        AssertNoTypeDependsOn(assembly, "AeroZone.Web");
+
+        var result = Types.InAssembly(assembly)
+            .That().DoNotHaveName(nameof(AppDbContext), "DataProtectionKeyConfiguration")
+            .ShouldNot().HaveDependencyOn("Microsoft.AspNetCore")
+            .GetResult();
+        Assert.True(result.IsSuccessful, string.Join(", ", result.FailingTypeNames ?? []));
+    }
+
+    [Fact]
+    public void AppDbContextIsTheSingleApplicationContext()
+    {
+        Assembly[] applicationAssemblies =
+            [typeof(Role).Assembly, typeof(IClock).Assembly, typeof(AppDbContext).Assembly, typeof(Program).Assembly];
+        var contexts = applicationAssemblies.SelectMany(assembly => assembly.GetTypes())
+            .Where(type => typeof(DbContext).IsAssignableFrom(type));
+        Assert.Equal(typeof(AppDbContext), Assert.Single(contexts));
+        AssertNoTypeDependsOn(typeof(Program).Assembly, "Microsoft.AspNetCore.DataProtection.EntityFrameworkCore");
     }
 
     [Fact]
@@ -62,9 +87,11 @@ public sealed class ArchitectureTests
         Assert.True(result.IsSuccessful, string.Join(", ", result.FailingTypeNames ?? []));
     }
 
+    private static bool IsAspNetCore(string name) =>
+        name.StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal);
+
     private static bool IsFrameworkDependency(string name) =>
-        name.StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal)
-        || name.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal);
+        IsAspNetCore(name) || name.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal);
 
     private static IEnumerable<string> DeclaredDependencies(XElement project) =>
         project.Descendants()
