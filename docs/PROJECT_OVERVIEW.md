@@ -1,4 +1,4 @@
-# AeroZone — TÀI LIỆU TỔNG QUAN DỰ ÁN v2.2.1
+# AeroZone — TÀI LIỆU TỔNG QUAN DỰ ÁN v2.3
 
 ## (BADMINTON COURT MANAGEMENT SYSTEM) — PHIÊN BẢN WEB (ASP.NET CORE)
 
@@ -10,7 +10,7 @@
 
 ---
 
-> Baseline v2.2.1 gồm D-17a/D-17b được chủ dự án phê duyệt ngày 30/11/2026. Nguồn xác nhận ghi tại DECISIONS.md. AZ-002 tại commit 1913568 (33 test đạt theo báo cáo Codex); chưa có AZ-003. DECISIONS R1–R5 là phần quy tắc bắt buộc, DATABASE_DESIGN là hợp đồng vật lý. .NET 8 chỉ dùng PRN212/demo cô lập, production bị chặn cho đến khi dùng runtime còn hỗ trợ.
+> Baseline v2.3 gồm D-01–D-22 và D-17a/D-17b, được duyệt ngày 30/11/2026 theo DECISIONS.md. AZ-003 v2.2.1 đã nghiệm thu tại `499a1bc`. AZ-003.5 cập nhật đặc tả và mapping offline. .NET 8 chỉ dùng PRN212/demo cô lập.
 
 ## 📑 MỤC LỤC
 
@@ -19,7 +19,7 @@
 3. [Kiến Trúc Phần Mềm & Thiết Kế Hệ Thống](#3-kiến-trúc-phần-mềm--thiết-kế-hệ-thống)
 4. [Thiết Kế Cơ Sở Dữ Liệu (Database Design & ERD)](#4-thiết-kế-cơ-sở-dữ-liệu-database-design--erd)
 5. [Ma Trận Phân Quyền Vai Trò (RBAC Matrix)](#5-ma-trận-phân-quyền-vai-trò-rbac-matrix)
-6. [Hệ Thống Quy Tắc Nghiệp Vụ Cốt Lõi (Business Rules BR-01 - BR-24)](#6-hệ-thống-quy-tắc-nghiệp-vụ-cốt-lõi-business-rules)
+6. [Hệ Thống Quy Tắc Nghiệp Vụ Cốt Lõi (Business Rules BR-01–BR-29)](#6-hệ-thống-quy-tắc-nghiệp-vụ-cốt-lõi-business-rules)
 7. [Các Phân Hệ Chức Năng Chi Tiết](#7-các-phân-hệ-chức-năng-chi-tiết)
 8. [Tài Khoản Mẫu & Dữ Liệu Khởi Tạo (Seed Data)](#8-tài-khoản-mẫu--dữ-liệu-khởi-tạo-seed-data)
 9. [Hướng Dẫn Cài Đặt, Cấu Hình & Vận Hành](#9-hướng-dẫn-cài-đặt-cấu-hình--vận-hành)
@@ -105,7 +105,7 @@ Dự án gồm **4 project** và các project kiểm thử, đảm bảo **Separ
 ┌──────────────────────────────┴─────────────────────────────┐
 │ AeroZone.Infrastructure                               │
 │  AppDbContext · Fluent Configs · Migrations · Seeder        │
-│  Triển khai Service (EF Core) · BCrypt · SMTP · Audit       │
+│  Triển khai Service (EF Core) · BCrypt · Email/SMS · Audit       │
 └──────────────────────────────▲─────────────────────────────┘
                                │ SQL (Serializable, chỉ mục phạm vi)
 ┌──────────────────────────────┴─────────────────────────────┐
@@ -144,16 +144,16 @@ Dự án gồm **4 project** và các project kiểm thử, đảm bảo **Separ
 ## 4. THIẾT KẾ CƠ SỞ DỮ LIỆU (DATABASE DESIGN & ERD)
 ### 4.1. ERD
 Xem [DATABASE_DESIGN.md](DATABASE_DESIGN.md) §4. Không duy trì ERD song song có thể lệch schema.
-### 4.2. 17 bảng mục tiêu
-Branches, Courts, Users, MembershipTiers, Customers, PriceRules, FixedSchedules, Bookings, BookingPriceDetails, Payments, BankTransactions, RefundRequests, PointTransactions, SystemSettings, AuditLogs, DataProtectionKeys, BookingCodeSequences.
-### 4.3. Điểm thiết kế v2.2.1
-Giá snapshot theo revision; snapshot account/policy trên booking; ledger tiền append-only lưu snapshot BIN/số tài khoản AeroZone cho BankTransfer; BIN inbox nullable và khớp thu tay theo D-17b; refund obligation riêng; award/adjustment điểm; durable bank inbox; idempotency receipt trong audit; lịch sử activation sân; PK/FK/index/CHECK theo DATABASE_DESIGN. Không có bảng slot riêng. Chưa có migration/seed thực thi.
+### 4.2. 19 bảng mục tiêu
+Branches, Courts, Users, MembershipTiers, Customers, PriceRules, FixedSchedules, Bookings, BookingPriceDetails, Payments, BankTransactions, RefundRequests, PointTransactions, SystemSettings, AuditLogs, DataProtectionKeys, BookingCodeSequences, ExternalLogins, VerificationChallenges.
+### 4.3. Điểm thiết kế v2.3
+Giá snapshot theo revision; snapshot account/policy trên booking; ledger tiền append-only lưu snapshot BIN/số tài khoản AeroZone cho BankTransfer; BIN inbox nullable và khớp thu tay theo D-17b; refund obligation riêng; award/adjustment điểm; durable bank inbox; idempotency receipt trong audit; lịch sử activation sân; verified contacts trên Customer, Google subject riêng, OTP có HMAC/retention và contact snapshot trên Booking; PK/FK/index/CHECK theo DATABASE_DESIGN. Không có bảng slot riêng. Chưa có migration/seed thực thi.
 
 ## 5. MA TRẬN PHÂN QUYỀN VAI TRÒ (RBAC MATRIX)
 SRS §10 là ma trận đầy đủ, DECISIONS R3 là rule chi tiết. Admin toàn hệ thống, Manager chi nhánh mình và Staff, Staff vận hành/thu tiền/yêu cầu hoàn theo scope, Customer own profile/bookings tại mọi chi nhánh active. Manager/Admin mới duyệt/xác nhận hoàn, đối soát; Admin mới soft-delete khách/config account. Exact-phone lookup ngoài scope chỉ trả tối thiểu, không lộ lịch sử. BranchId trái quyền 403, Customer IDOR 404. Ba lớp UI, endpoint và service; UI không thay auth.
 
 ## 6. HỆ THỐNG QUY TẮC NGHIỆP VỤ CỐT LÕI (BUSINESS RULES)
-BR-01…BR-24 giữ tại SRS §6; chi tiết chuẩn tại DECISIONS R1–R5. Giờ 06:00–24:00, 36 slot, min 60, max default 240, Gap Rule khi tạo/đổi, Serializable và lock order. Online deadline/hold cap giờ bắt đầu, partial hết hạn hoàn toàn bộ; Counter/System pending hủy khi đến Start. Price block decimal, round Original/Final, cọc cap, không Payment 0. Refund request trước settlement; điểm target net, khách lẻ 0; PayRef AZ+8, fake trước SePay. Không chép lại công thức/ERD trong Overview.
+BR-01…BR-29 giữ tại SRS §6; chi tiết chuẩn tại DECISIONS R1–R7. Giờ 06:00–24:00, 36 slot, min 60, max default 240, Gap Rule khi tạo/đổi, Serializable và lock order. Online deadline/hold cap giờ bắt đầu, partial hết hạn hoàn toàn bộ; Counter/System pending hủy khi đến Start. Price block decimal, round Original/Final, cọc cap, không Payment 0. Refund request trước settlement; điểm target net, khách lẻ 0; PayRef AZ+8, fake trước SePay. Không chép lại công thức/ERD trong Overview.
 
 ## 7. CÁC PHÂN HỆ CHỨC NĂNG CHI TIẾT
 
@@ -171,8 +171,9 @@ BR-01…BR-24 giữ tại SRS §6; chi tiết chuẩn tại DECISIONS R1–R5. G
 
 ### 7.2. Phân hệ Cổng Thông Tin Khách Hàng (Customer Portal)
 
-- **Tìm kiếm sân trống trực tuyến**: Khách hàng chọn cơ sở, ngày và khung giờ mong muốn $\to$ Hệ thống lọc tức thời các sân trống đáp ứng toàn bộ điều kiện không trùng lịch và không vi phạm khoảng trống 30 phút.
-- **Đăng ký tài khoản khách hàng** tại `/account/register` (SĐT duy nhất, mật khẩu ≥ 8 ký tự gồm chữ và số).
+- **Đặt sân nhiều bước**: Lưới mobile branch/ngày và slot liên tục, giá preview; Tiếp theo chỉ giữ draft. Form hiển thị lịch, giá/cọc và chính sách, yêu cầu tên và SĐT liên hệ. Sau khi server kiểm lại và commit, chọn VietQR/quầy theo nghiệp vụ cọc và xem kết quả.
+- **Xác thực và đăng ký**: Customer dùng username hiện có hoặc email/SĐT đã xác thực với mật khẩu theo R6, hoặc Google. Đăng ký email, SĐT hoặc Google với họ tên và ít nhất một liên hệ verified; username nội bộ tự sinh. Google-only không cần local password. Nhân sự giữ username/mật khẩu. Email/SMS OTP hỗ trợ xác thực liên hệ, đổi liên hệ và reset; không dùng thay mật khẩu đăng nhập.
+- **Liên hệ trên đơn**: Phone tự điền nếu có, chỉnh được. Checkbox cập nhật vào profile mặc định tắt. Khi bật và cần đổi/xác minh, SMS OTP gắn draft; chỉ đổi hồ sơ và SecurityStamp nếu Booking commit. Đơn cũ giữ snapshot khi profile đổi.
 - **Quản lý lịch sử đặt sân**: Theo dõi các đơn đã đặt, **chuyển khoản cọc bằng mã VietQR, hệ thống tự xác nhận khi tiền về** (kèm **đồng hồ đếm ngược theo deadline/hold R1**), hỗ trợ tự hủy đơn (hoàn theo snapshot policy R2) hoặc đổi lịch chơi sang ngày khác.
 - **Quản lý điểm thưởng & Hạng thẻ**: Xem huy hiệu hạng thẻ, % chiết khấu đang hưởng, thanh tiến trình thăng hạng (Progress Bar) và bảng chi tiết từng lượt cộng/trừ điểm.
 
@@ -239,14 +240,14 @@ Mật khẩu mặc định cho toàn bộ các tài khoản thử nghiệm là: 
 | `customer2`   | **Customer**   | Trần Thị Bình      | Khách hàng           | **Hạng Bạc (5%)**     | 750 điểm tích lũy: Đặt sân online nhận giảm 5%                               |
 | `customer3`   | **Customer**   | Lê Hoàng Cường     | Khách hàng           | **Hạng Đồng (0%)**    | 120 điểm tích lũy: Đặt sân online giá niêm yết                               |
 
-> 📌 Bảng trên gồm **11 tài khoản** (1 Admin + 3 Manager + 4 Staff + 3 Customer); ngoài ra seeder tạo hồ sơ khách **"Khách lẻ"** dùng cho walk-in không nhập tên (bị loại khỏi báo cáo Top khách hàng).
+> 📌 Bảng trên gồm **11 tài khoản** (1 Admin + 3 Manager + 4 Staff + 3 Customer); ngoài ra seeder tạo hồ sơ khách **"Khách lẻ"** dùng cho walk-in không nhập tên (bị loại khỏi báo cáo Top khách hàng). Ba Customer mẫu có verified contact giả trong fixture cô lập, seed không có Google identity thật, OTP hoặc bí mật.
 
 ---
 
 ## 9. HƯỚNG DẪN CÀI ĐẶT, CẤU HÌNH & VẬN HÀNH
 
 ### 9.1. Yêu cầu môi trường
-Windows/Linux/macOS; SDK 8.0.424 ghim global.json, net8.0 PRN212 demo cô lập; EF/tool patch 8.0.30 nếu tương thích. SQL Server 2022 Docker (host 14330), Docker Compose/Testcontainers. Máy chủ Windows MSSQLSERVER hiện có theo báo cáo Day 01: không dừng/sửa. AZ-002 đã có 7 project, 7 lock file và test nền; chưa tạo DB. Trình duyệt Chrome/Edge/Firefox/Safari hiện đại.
+Windows/Linux/macOS; SDK 8.0.424 ghim global.json, net8.0 PRN212 demo cô lập; EF/tool patch 8.0.30 nếu tương thích. SQL Server 2022 Docker (host 14330), Docker Compose/Testcontainers. Máy chủ Windows MSSQLSERVER hiện có theo báo cáo Day 01: không dừng/sửa. Giữ 7 project và 7 lock file. AZ-004 tạo database dev/test cô lập sau khi nhận duyệt schema 19 bảng. Trình duyệt Chrome/Edge/Firefox/Safari hiện đại.
 
 ### 9.2. Cấu hình chuỗi kết nối
 AZ-004 dùng `Server=localhost,14330;Database=AeroZoneDb;...` qua User Secrets/env, không commit credentials. SQL container nội bộ 1433. Encrypt/TLS trusted ở staging; TrustServerCertificate=True chỉ dev. Không kết nối SQL Windows hiện có khi chạy migration/test. Chưa thực hiện ở AZ-003.
@@ -267,7 +268,7 @@ dotnet test tests/AeroZone.UnitTests    # test đơn vị thực tế, không c�
 dotnet run --project src/AeroZone.Web
 ```
 
-Mở địa chỉ HTTPS in ra ở console (ví dụ `https://localhost:5001`). Đăng nhập bằng một tài khoản mẫu ở [Mục 8](#8-tài-khoản-mẫu--dữ-liệu-khởi-tạo-seed-data): vai trò Admin/Manager/Staff vào `/ops/schedule`, Customer vào `/portal/search`. Khách mới có thể tự đăng ký tại `/account/register`.
+Mở địa chỉ HTTPS in ra ở console (ví dụ `https://localhost:5001`). Đăng nhập bằng một tài khoản mẫu ở [Mục 8](#8-tài-khoản-mẫu--dữ-liệu-khởi-tạo-seed-data): vai trò Admin/Manager/Staff vào `/ops/schedule`, Customer vào `/portal/search`. Khách mới có thể tự đăng ký tại `/account/register` sau AZ-007. Cấu hình Google, Email/SMS và HMAC qua User Secrets hoặc env, fake chỉ Dev/test; AZ-029 kiểm client ID, redirect URI, credentials, sender, chi phí, quota và điều kiện gửi thật.
 
 ### 9.6. Chạy bằng Docker (Staging / demo)
 
@@ -323,13 +324,13 @@ Lệnh kiểm tra thêm: bảng giá phủ kín cả hai loại ngày, không t�
 
 | Tài liệu                                                        | Nội dung                                                                                                                                                                |
 | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **SRS** – _Đặc tả yêu cầu hệ thống Quản lý Sân Cầu Lông (Web)_  | Use case, yêu cầu chức năng, quy tắc nghiệp vụ BR-01…BR-24, yêu cầu phi chức năng, RBAC, truy vết, kịch bản UAT, danh mục lỗi                                           |
+| **SRS** – _Đặc tả yêu cầu hệ thống Quản lý Sân Cầu Lông (Web)_  | Use case, yêu cầu chức năng, quy tắc nghiệp vụ BR-01…BR-29, yêu cầu phi chức năng, RBAC, truy vết, kịch bản UAT, danh mục lỗi                                           |
 | **SDS** – _Đặc tả thiết kế hệ thống Quản lý Sân Cầu Lông (Web)_ | Quyết định kiến trúc, lược đồ dữ liệu, thiết kế service, lưới lịch, bảo mật, đồng thời, thanh toán chuyển khoản tự động, báo cáo, triển khai, kiểm thử, kế hoạch sprint |
 
 ### 11.2. Quyết định và phê duyệt
-D-01…D-19 đã được chủ dự án phê duyệt ngày 30/11/2026 trong yêu cầu AZ-002.5. Tích hợp provider thật, chuyển tiền thật và production cần phê duyệt riêng. Không giữ bảng quyết định cũ song song.
+D-01…D-19 và D-17a/D-17b đã được duyệt ở AZ-002.5. D-20…D-22 được duyệt ngày 30/11/2026 trong yêu cầu AZ-003.5. Xem DECISIONS.md. Provider thật, chuyển tiền thật và production cần phê duyệt riêng.
 
-## 12. Baseline AeroZone v2.2.1
-- AZ-001 đã rà soát, chủ dự án đã phê duyệt v2.2.1. Trạng thái nghiệm thu AZ-002.5 xem ROADMAP.md. AZ-002 đã push main commit 1913568, 33 test theo báo cáo Codex. AZ-003 chưa bắt đầu.
-- 17 bảng, 11 settings, 12 modules, 35 UC, 24 BR, 30 UAT (UAT-21 conditional real provider). 3×6 sân, 11 account + walk-in; seed giá và opening ledger tại DATABASE_DESIGN §6.
-- ROADMAP 30 work packages RC; solo có thể cần thêm ngày. Commit/push main chỉ sau review và explicit approval; không cần PR bắt buộc. Không production .NET 8. Chưa test schema/SQL/provider thật.
+## 12. Baseline AeroZone v2.3
+- AZ-003 đã push main tại `499a1bc`. AZ-003.5 mở rộng hợp đồng và model trước InitialCreate của AZ-004.
+- Đúng 19 bảng, 11 settings và 12 module. Giữ mã UC-01…35, BR-01…24 và UAT-01…30, bổ sung UC-36…40, BR-25…29 và UAT-31…38. Giữ 3×6 sân, 11 tài khoản và khách lẻ; fixture tại DATABASE_DESIGN §6.
+- ROADMAP giữ 30 gói chính và thêm AZ-003.5. Phạm vi tăng, thời gian lịch cần đo lại. Commit/push main sau review và phê duyệt. Kiểm SQL Server và provider thật theo milestone tương ứng.

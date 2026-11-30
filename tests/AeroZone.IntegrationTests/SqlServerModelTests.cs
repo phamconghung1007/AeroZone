@@ -17,7 +17,7 @@ public sealed class SqlServerModelTests : IDisposable
 
     private IModel Model => context.GetService<IDesignTimeModel>().Model;
 
-    // DATABASE_DESIGN §2. A question mark marks an optional column.
+    // DATABASE_DESIGN v2.3 §2. A question mark marks an optional column.
     public static TheoryData<Type, string, string> Tables => new()
     {
         { typeof(Branch), "Branches",
@@ -33,7 +33,7 @@ public sealed class SqlServerModelTests : IDisposable
             """ },
         { typeof(User), "Users",
             """
-            Id:int BranchId:int? Username:varchar(30) PasswordHash:nvarchar(100) FullName:nvarchar(100)
+            Id:int BranchId:int? Username:varchar(30) PasswordHash:nvarchar(100)? FullName:nvarchar(100)
             Role:varchar(20) IsActive:bit FailedLoginCount:int LockoutEnd:datetime2(0)? LastLoginAt:datetime2(0)?
             MustChangePassword:bit SecurityStamp:varchar(64) CreatedAt:datetime2(0) RowVersion:rowversion
             """ },
@@ -45,7 +45,8 @@ public sealed class SqlServerModelTests : IDisposable
         { typeof(Customer), "Customers",
             """
             Id:int UserId:int? MembershipTierId:int OriginBranchId:int? CreatedByUserId:int? FullName:nvarchar(100)
-            PhoneNumber:varchar(20)? Email:nvarchar(254)? TotalPoints:int IsActive:bit IsWalkIn:bit
+            PhoneNumber:varchar(20)? Email:nvarchar(254)? PhoneVerifiedAt:datetime2(0)? EmailVerifiedAt:datetime2(0)?
+            TotalPoints:int IsActive:bit IsWalkIn:bit
             CreatedAt:datetime2(0) RowVersion:rowversion
             """ },
         { typeof(PriceRule), "PriceRules",
@@ -67,7 +68,8 @@ public sealed class SqlServerModelTests : IDisposable
             PayRef:varchar(10)? BankBinSnapshot:varchar(6)? BankAccountNumberSnapshot:varchar(30)?
             BankAccountNameSnapshot:nvarchar(100)? BankNameSnapshot:nvarchar(50)? CreatedAt:datetime2(0)
             CreatedByUserId:int? UpdatedAt:datetime2(0)? CancelledAt:datetime2(0)? CancelReason:nvarchar(250)?
-            Notes:nvarchar(500)? PriceRevision:int DepositDeadlineAt:datetime2(0)? HoldExpiresAt:datetime2(0)?
+            ContactName:nvarchar(100) ContactPhone:varchar(20)? Notes:nvarchar(500)? PriceRevision:int
+            DepositDeadlineAt:datetime2(0)? HoldExpiresAt:datetime2(0)?
             CheckedInAt:datetime2(0)? CompletedAt:datetime2(0)? RowVersion:rowversion
             """ },
         { typeof(BookingPriceDetail), "BookingPriceDetails",
@@ -122,12 +124,23 @@ public sealed class SqlServerModelTests : IDisposable
             """
             BookingDate:date LastSequence:int
             """ },
+        { typeof(ExternalLogin), "ExternalLogins",
+            """
+            Id:int UserId:int Provider:varchar(20) ProviderSubject:varchar(255) CreatedAt:datetime2(0) LastLoginAt:datetime2(0)?
+            """ },
+        { typeof(VerificationChallenge), "VerificationChallenges",
+            """
+            Id:int UserId:int? Destination:nvarchar(254) Channel:varchar(20) Purpose:varchar(20)
+            FlowHash:varchar(64) OperationHash:varchar(64) CodeHash:varchar(64) KeyVersion:varchar(32)
+            CreatedAt:datetime2(0) SentAt:datetime2(0)? ExpiresAt:datetime2(0)? NextResendAt:datetime2(0)?
+            FailedAttempts:tinyint ConsumedAt:datetime2(0)? InvalidatedAt:datetime2(0)? RowVersion:rowversion
+            """ },
     };
 
     [Fact]
     public void ModelContainsOnlyContractTablesAndNoSeedData()
     {
-        Assert.Equal(17, Model.GetEntityTypes().Count());
+        Assert.Equal(19, Model.GetEntityTypes().Count());
         Assert.Equal(Tables.Select(row => (string)row[1]).Order(),
             Model.GetRelationalModel().Tables.Select(table => table.Name).Order());
         Assert.All(Model.GetEntityTypes(), entity => Assert.Empty(entity.GetSeedData()));
@@ -190,7 +203,7 @@ public sealed class SqlServerModelTests : IDisposable
     public void RelationalColumnsUseOnlySqlServerTypesFromThePhysicalContract()
     {
         // DATABASE_DESIGN §1 defines the permitted SQL type families, independently of the EF mapping.
-        string[] allowedTypes = ["int", "bigint", "bit", "date", "datetime2", "decimal", "varchar", "nvarchar", "rowversion"];
+        string[] allowedTypes = ["int", "bigint", "tinyint", "bit", "date", "datetime2", "decimal", "varchar", "nvarchar", "rowversion"];
         foreach (var table in Model.GetRelationalModel().Tables)
         {
             foreach (var column in table.Columns)
@@ -301,6 +314,8 @@ public sealed class SqlServerModelTests : IDisposable
             "PointTransactions.CreatedByUserId->Users.Id",
             "AuditLogs.UserId->Users.Id",
             "AuditLogs.ActorBranchId->Branches.Id",
+            "ExternalLogins.UserId->Users.Id",
+            "VerificationChallenges.UserId->Users.Id",
         ];
 
         var foreignKeys = Model.GetEntityTypes().SelectMany(entity => entity.GetForeignKeys()).ToArray();
@@ -332,6 +347,7 @@ public sealed class SqlServerModelTests : IDisposable
             "+MembershipTiers.Name||",
             "+MembershipTiers.MinPoints||",
             "+Customers.PhoneNumber|[PhoneNumber] IS NOT NULL|",
+            "+Customers.Email|[Email] IS NOT NULL|",
             "+Customers.UserId|[UserId] IS NOT NULL|",
             "+Customers.IsWalkIn|[IsWalkIn] = 1|",
             "Customers.OriginBranchId,IsActive||",
@@ -375,6 +391,12 @@ public sealed class SqlServerModelTests : IDisposable
             "AuditLogs.EntityType,EntityId,CreatedAt||",
             "AuditLogs.UserId,CreatedAt||",
             "+AuditLogs.ActorKey,Operation,RequestKey|[RequestKey] IS NOT NULL|",
+            "+ExternalLogins.Provider,ProviderSubject||",
+            "+ExternalLogins.UserId,Provider||",
+            "VerificationChallenges.Destination,Channel,Purpose,CreatedAt||",
+            "VerificationChallenges.UserId,CreatedAt||",
+            "VerificationChallenges.CreatedAt||",
+            "+VerificationChallenges.FlowHash,OperationHash,Destination,Channel,Purpose|[SentAt] IS NOT NULL AND [ConsumedAt] IS NULL AND [InvalidatedAt] IS NULL|",
         ];
 
         var indexes = Model.GetEntityTypes().SelectMany(entity => entity.GetIndexes()).ToArray();
@@ -405,6 +427,9 @@ public sealed class SqlServerModelTests : IDisposable
             (typeof(RefundRequest), "RefundMethod", "Cash,BankTransfer"),
             (typeof(PointTransaction), "Kind", "Opening,Award,Adjustment,Manual"),
             (typeof(AuditLog), "Outcome", "Succeeded,Denied,Failed"),
+            (typeof(ExternalLogin), "Provider", "Google"),
+            (typeof(VerificationChallenge), "Channel", "Email,Sms"),
+            (typeof(VerificationChallenge), "Purpose", "Register,VerifyEmail,VerifyPhone,ChangeEmail,ChangePhone,ResetPassword"),
         ];
 
         foreach (var (entityType, propertyName, values) in expected)
@@ -455,11 +480,68 @@ public sealed class SqlServerModelTests : IDisposable
         Assert.Contains("[Role] IN ('Admin', 'Customer') AND [BranchId] IS NULL", branch);
 
         var walkIn = Check(typeof(Customer), "WalkIn");
-        Assert.Contains("[IsWalkIn] = 1 AND [PhoneNumber] IS NULL AND [UserId] IS NULL", walkIn);
-        Assert.Contains("[IsWalkIn] = 0 AND [PhoneNumber] IS NOT NULL", walkIn);
+        Assert.Contains("[IsWalkIn] = 1 AND [PhoneNumber] IS NULL AND [Email] IS NULL AND [UserId] IS NULL", walkIn);
+        Assert.Contains("[IsWalkIn] = 0 AND ([PhoneNumber] IS NOT NULL OR [Email] IS NOT NULL)", walkIn);
         Assert.Contains("[Kind] = 'Award' AND [BookingId] IS NOT NULL AND [Points] > 0",
             Check(typeof(PointTransaction), "KindSource"));
         Assert.Equal("[Points] <> 0", Check(typeof(PointTransaction), "Points"));
+    }
+
+    [Fact]
+    public void DC12_OnlyCustomerCanOmitPasswordAndGoogleSubjectIsCaseSensitive()
+    {
+        var check = Check(typeof(User), "PasswordHash");
+        Assert.Contains("[PasswordHash] IS NULL AND [Role] = 'Customer' AND [MustChangePassword] = 0", check);
+        Assert.Contains("[PasswordHash] IS NOT NULL AND LEN(LTRIM(RTRIM([PasswordHash]))) > 0", check);
+
+        var external = Model.FindEntityType(typeof(ExternalLogin))!;
+        Assert.True(Assert.Single(external.GetForeignKeys()).IsRequired);
+        Assert.Equal("Latin1_General_100_BIN2", external.FindProperty(nameof(ExternalLogin.ProviderSubject))!.GetCollation());
+        Assert.Equal("[LastLoginAt] IS NULL OR [LastLoginAt] >= [CreatedAt]", Check(typeof(ExternalLogin), "LastLoginAt"));
+    }
+
+    [Fact]
+    public void DC13_ChallengeChecksBindScopeAndGuardExactTimeWindowsAndTerminalState()
+    {
+        var entity = Model.FindEntityType(typeof(VerificationChallenge))!;
+        Assert.False(Assert.Single(entity.GetForeignKeys()).IsRequired);
+        Assert.Equal(typeof(byte), entity.FindProperty(nameof(VerificationChallenge.FailedAttempts))!.ClrType);
+
+        var scope = Check(typeof(VerificationChallenge), "Scope");
+        Assert.Contains("[Purpose] = 'Register' AND [UserId] IS NULL", scope);
+        Assert.Contains("[Purpose] <> 'Register' AND [UserId] IS NOT NULL", scope);
+        Assert.Contains("('VerifyEmail', 'ChangeEmail') AND [Channel] = 'Email'", scope);
+        Assert.Contains("('VerifyPhone', 'ChangePhone') AND [Channel] = 'Sms'", scope);
+
+        var window = Check(typeof(VerificationChallenge), "SendWindow");
+        Assert.Contains("[SentAt] IS NULL AND [ExpiresAt] IS NULL AND [NextResendAt] IS NULL", window);
+        Assert.Contains("[SentAt] IS NOT NULL AND [ExpiresAt] IS NOT NULL AND [NextResendAt] IS NOT NULL", window);
+        Assert.Contains("DATEDIFF_BIG(second, [SentAt], [ExpiresAt]) = 900", window);
+        Assert.Contains("DATEDIFF_BIG(second, [SentAt], [NextResendAt]) = 30", window);
+        Assert.Contains("[FailedAttempts] < 5 OR [InvalidatedAt] IS NOT NULL", Check(typeof(VerificationChallenge), "Attempts"));
+        Assert.Contains("[ConsumedAt] IS NULL OR ([InvalidatedAt] IS NULL AND [SentAt] IS NOT NULL", Check(typeof(VerificationChallenge), "TerminalState"));
+        Assert.Contains("[ConsumedAt] < [ExpiresAt]", Check(typeof(VerificationChallenge), "TerminalState"));
+    }
+
+    [Fact]
+    public void DC03_VerifiedContactRequiresItsOwnDestinationAndOneProofForLinkedUsers()
+    {
+        var entity = Model.FindEntityType(typeof(Customer))!;
+        Assert.Equal("Latin1_General_100_CI_AS", entity.FindProperty(nameof(Customer.Email))!.GetCollation());
+        var check = Check(typeof(Customer), "VerifiedContact");
+        Assert.Contains("[UserId] IS NULL OR [PhoneVerifiedAt] IS NOT NULL OR [EmailVerifiedAt] IS NOT NULL", check);
+        Assert.Contains("[PhoneVerifiedAt] IS NULL OR ([PhoneNumber] IS NOT NULL AND [PhoneVerifiedAt] >= [CreatedAt])", check);
+        Assert.Contains("[EmailVerifiedAt] IS NULL OR ([Email] IS NOT NULL AND [EmailVerifiedAt] >= [CreatedAt])", check);
+    }
+
+    [Fact]
+    public void DC14_ContactSnapshotRequiresNameAndAnExplicitlyPresentOnlinePhone()
+    {
+        var check = Check(typeof(Booking), "ContactSnapshot");
+        Assert.Contains("LEN(LTRIM(RTRIM([ContactName]))) > 0", check);
+        Assert.Contains("[Channel] <> 'Online' AND [ContactPhone] IS NULL", check);
+        Assert.Contains("OR ([ContactPhone] IS NOT NULL AND DATALENGTH([ContactPhone]) = 10", check);
+        Assert.Contains("[ContactPhone] COLLATE Latin1_General_100_BIN2 NOT LIKE '%[^0-9]%'", check);
     }
 
     [Fact]
@@ -540,7 +622,7 @@ public sealed class SqlServerModelTests : IDisposable
         Assert.Equal(typeof(string), keyEntity.FindProperty(nameof(DataProtectionKey.Xml))!.ClrType);
 
         var script = context.Database.GenerateCreateScript();
-        Assert.Equal(17, script.Split("CREATE TABLE ").Length - 1);
+        Assert.Equal(19, script.Split("CREATE TABLE ").Length - 1);
         Assert.Contains("CREATE TABLE [DataProtectionKeys]", script);
         Assert.Contains("[FriendlyName] nvarchar(200) NULL", script);
         Assert.Contains("[Xml] nvarchar(max) NULL", script);

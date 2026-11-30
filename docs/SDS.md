@@ -1,8 +1,8 @@
 # SDS — Đặc tả thiết kế hệ thống Quản lý Sân Cầu Lông (Web ASP.NET Core 8)
 
-*Software Design Specification · v2.2.1 · Đi kèm tài liệu SRS · Môn PRN212 · Kế hoạch triển khai hệ thống web*
+*Software Design Specification · v2.3 · Đi kèm tài liệu SRS · Môn PRN212 · Kế hoạch triển khai hệ thống web*
 
-> Baseline v2.2.1 gồm D-17a/D-17b được chủ dự án phê duyệt ngày 30/11/2026. Nguồn xác nhận ghi tại DECISIONS.md. AZ-002 tại commit 1913568 (33 test đạt theo báo cáo Codex); chưa có AZ-003. DECISIONS R1–R5 là phần quy tắc bắt buộc, DATABASE_DESIGN là hợp đồng vật lý. .NET 8 chỉ dùng PRN212/demo cô lập, production bị chặn cho đến khi dùng runtime còn hỗ trợ.
+> Baseline v2.3 gồm D-01–D-22 và D-17a/D-17b đã được chủ dự án duyệt ngày 30/11/2026. Nguồn tại DECISIONS.md. AZ-003 v2.2.1 đã nghiệm thu tại `499a1bc`. AZ-003.5 cập nhật đặc tả và mapping offline. .NET 8 chỉ dùng PRN212/demo cô lập.
 
 ## 1. Giới thiệu
 
@@ -24,7 +24,7 @@ Tài liệu mô tả **cách** hiện thực các yêu cầu trong SRS: kiến t
 |---|---|---|---|---|
 | ADR-01 | **ASP.NET Core 8 MVC (Razor Views) + JSON endpoint cho lưới lịch** | Blazor Server; Razor Pages; Web API + React/Vue | Render phía server nhanh, dễ bảo mật, hợp với tầng Service sẵn có; Blazor Server giữ trạng thái theo kết nối (khó scale, mất phiên khi rớt mạng); SPA tăng gấp đôi khối lượng việc | Tự viết JS cho lưới lịch và xem trước giá |
 | ADR-02 | **4 project**: Domain, Application, Infrastructure, Web (+ Tests) | 1 project; 3 project | Tách sạch giao diện khỏi nghiệp vụ; kiểm được bằng test kiến trúc | Thêm thời gian dựng nền ở Sprint 0 |
-| ADR-03 | **Cookie authentication trên bảng `Users` + BCrypt** | ASP.NET Core Identity; JWT | Giữ lược đồ người dùng riêng; vô hiệu phiên ngay khi khóa tài khoản; JWT không cần cho ứng dụng render phía server | Tự chịu trách nhiệm khóa tạm, đặt lại mật khẩu (đã thiết kế ở mục 8) |
+| ADR-03 | **Cookie authentication trên `Users`, BCrypt và Google OIDC cho Customer** | ASP.NET Core Identity; JWT | Giữ lược đồ người dùng riêng; vô hiệu phiên ngay khi khóa tài khoản; JWT không cần cho ứng dụng render phía server | Phân giải đa định danh, khóa tạm và reset qua OTP theo mục 8 |
 | ADR-04 | **`AddDbContextFactory` + `AppDbContext` phạm vi request** | Chỉ `AddDbContext` | Service tạo context ngắn hạn cho từng thao tác; worker nền dùng được factory | Mỗi phương thức service là một đơn vị công việc |
 | ADR-05 | **SignalR** đồng bộ lịch realtime | Polling; Server-Sent Events | Tích hợp sẵn, tự dự phòng long polling, có nhóm kết nối | Scale-out cần Redis backplane (A-13) |
 | ADR-06 | **Bootstrap 5.3 + Bootstrap Icons + Chart.js 4 + ES modules thuần, tự host** | Tailwind; MudBlazor; React | Nhẹ, học nhanh, không cần bundler, CSP chặt | Giao diện tối giản |
@@ -171,31 +171,32 @@ app.Run();
 | Bí mật | Không commit; dùng biến môi trường/User Secrets. |
 
 ### 4.2. Foundation
-AZ-002 đã tạo 4 project sản phẩm + 3 test, SDK 8.0.424, local dotnet-ef 8.0.30, Result<T>, IClock, ICurrentUser, DI và smoke/architecture tests theo báo cáo commit 1913568. Không viết lại nền tảng. AZ-003 chỉ entity/mapping, AZ-004 migration/seed, AZ-005 CI/Testcontainers. Domain/Application không EF/ASP.NET. Kiểm tra code thực tế trước khi dùng chữ ký ví dụ.
+AZ-002 đã tạo 4 project sản phẩm + 3 test, SDK 8.0.424, local dotnet-ef 8.0.30, Result<T>, IClock, ICurrentUser, DI và smoke/architecture tests theo báo cáo commit 1913568. Không viết lại nền tảng. AZ-003 đã giao mapping v2.2.1. AZ-003.5 cập nhật v2.3 offline, AZ-004 migration/seed, AZ-005 CI/Testcontainers và fake Email/SMS. Domain/Application không EF/ASP.NET. Kiểm tra code thực tế trước khi dùng chữ ký ví dụ.
 
 ## 5. Thiết kế dữ liệu
 ### 5.1. Danh mục bảng
-[DATABASE_DESIGN.md](DATABASE_DESIGN.md) §1–4 là hợp đồng vật lý duy nhất: Branches, Courts, Users, MembershipTiers, Customers, PriceRules, FixedSchedules, Bookings, BookingPriceDetails, Payments, BankTransactions, RefundRequests, PointTransactions, SystemSettings, AuditLogs, DataProtectionKeys, BookingCodeSequences. Không dùng DDL/mapping v2.0/v2.1.
+[DATABASE_DESIGN.md](DATABASE_DESIGN.md) §1–4 là hợp đồng vật lý duy nhất: Branches, Courts, Users, MembershipTiers, Customers, PriceRules, FixedSchedules, Bookings, BookingPriceDetails, Payments, BankTransactions, RefundRequests, PointTransactions, SystemSettings, AuditLogs, DataProtectionKeys, BookingCodeSequences, ExternalLogins, VerificationChallenges. Đúng 19 bảng theo v2.3.
 ### 5.2. Enum
 Dùng danh mục DATABASE_DESIGN §3, string conversion + CHECK. Không dùng ordinal enum cho persistence/API.
 ### 5.3. Fluent API
-Mỗi entity một IEntityTypeConfiguration; ToTable, keys, lengths, required/optional, precision, datetime2(0), rowversion, enum conversion, FK NoAction, indexes/filter/include/check theo schema. AppDbContext duy nhất trong Infrastructure triển khai IDataProtectionKeyContext từ Microsoft.AspNetCore.DataProtection.EntityFrameworkCore 8.0.30. Map tường minh entity DataProtectionKey chính thức vào DataProtectionKeys, gồm Id int IDENTITY, FriendlyName nvarchar(200) NULL và Xml nvarchar(max) NULL. Không tạo entity Domain trùng hoặc context thứ hai. AZ-003 chỉ kiểm mapping/interface; in-memory MVC smoke giữ chạy độc lập DB. Factory/context ngắn hạn; design-time factory không mở kết nối. Application chỉ interface/DTO/Result. AZ-003 mapping tests metadata, không tạo migration hay chạy SQL. Xác minh constraint thật ở AZ-004/05.
+Mỗi entity một IEntityTypeConfiguration; ToTable, keys, lengths, required/optional, precision, datetime2(0), rowversion, enum conversion, FK NoAction, indexes/filter/include/check theo schema. AppDbContext duy nhất trong Infrastructure triển khai IDataProtectionKeyContext từ Microsoft.AspNetCore.DataProtection.EntityFrameworkCore 8.0.30. Map tường minh entity DataProtectionKey chính thức vào DataProtectionKeys, gồm Id int IDENTITY, FriendlyName nvarchar(200) NULL và Xml nvarchar(max) NULL. Không tạo entity Domain trùng hoặc context thứ hai. AZ-003.5 kiểm mapping/interface; in-memory MVC smoke giữ chạy độc lập DB. Factory/context ngắn hạn; design-time factory không mở kết nối. Application chỉ interface/DTO/Result. AZ-003.5 kiểm metadata và offline DDL, không tạo migration hay chạy SQL. Xác minh constraint thật ở AZ-004/05.
 ### 5.4. Migration
-InitialCreate ở AZ-004, tạo từ EF model v2.2.1; review generated SQL và idempotent script trước apply DB dev/test. Không dùng DDL ALTER DB legacy, EnsureCreated hoặc reset DB không được duyệt. Không default timestamp OS.
+InitialCreate ở AZ-004, tạo từ EF model v2.3 cho 19 bảng; review generated SQL và idempotent script trước apply DB dev/test. Không dùng DDL ALTER DB legacy, EnsureCreated hoặc reset DB không được duyệt. Không default timestamp OS.
 ### 5.5. SystemSettings
 11 keys/miền tại DATABASE_DESIGN §6. Cache 60s cho read/preview, invalidate khi đổi; mutation đọc lại dữ liệu và snapshot trong transaction. MinDurationMinutes read-only 60.
 ### 5.6. Seed
-Theo DATABASE_DESIGN §6 và Overview §8. Dev/staging cô lập dùng 11 accounts + walk-in và opening ledger, 6 giá seed; production bị chặn trên .NET 8, không seed demo. Không seed giao dịch thật. Seed idempotent, không ghi đè dữ liệu đã thay đổi.
+Theo DATABASE_DESIGN §6 và Overview §8. Dev/staging cô lập dùng 11 accounts + walk-in và opening ledger, 6 giá seed. Customer mẫu có verified contact giả theo DB §6; không seed Google identity hoặc OTP secret; production bị chặn trên .NET 8, không seed demo. Không seed giao dịch thật. Seed idempotent, không ghi đè dữ liệu đã thay đổi.
 
 ## 6. Thiết kế tầng Application và dịch vụ nghiệp vụ
 ### 6.1. Thành phần dùng chung
 Tái sử dụng Result<T>, structured Error, IClock (DateTimeOffset), ICurrentUser scoped đã có ở AZ-002; kiểm chữ ký thực tế. DTO input không nhận giá/cọc/trạng thái/quyền quyết định từ client. Validate DTO, actor/scope, idempotency, lấy khóa rồi đọc lại trạng thái, tính rule, lưu và commit; notify sau commit. Application định nghĩa hợp đồng service/repository/unit-of-work cần thiết, rule thuần; Infrastructure hiện thực persistence, EF context/transaction không rò vào Application. Không generic repository/mediator nếu không cần. Mọi async nhận CancellationToken.
 ### 6.2. BookingService
 FR-BKG, BR-01..06, UC-12/13/21/24. Preview read-only dùng TimeProvider/IClock và policy hiện hành; kết quả chỉ ước tính. CreateBookingAsync: authorize actor, tự resolve Customer own ID hoặc scope operations; normalize request key/payload; transaction theo DB §5, đọc branch/court/customer/rules/settings mới, check active, time/lead, overlap/gap và Pending limit, tính giá, allocate code, PayRef/account snapshot nếu chọn bank, policy snapshot, status Pending/Confirmed hoặc CheckedIn walk-in, snapshot blocks Revision=1, audit/receipt; commit rồi signal. Không kiểm Customer bằng Operations branch policy. Reschedule: R1, khóa khách và cả sân cũ/mới, kiểm cùng branch/duration, không Fixed/WalkIn; giữ mã, policy/account, reprice, new revision, refund dư nếu có, recalc D/H khi thiếu cọc; notify cả ngày cũ/mới. Cancel: R1/R2, refund obligation atomic, không dùng Gap Rule khi hủy. Không đưa terminal về Pending.
+- D-22 / FR-BKG-10 / FR-POR-11…13: validate ContactName/Phone; Online cần phone, quầy/hệ thống có thể không có (gồm walk-in khách lẻ). Lưu snapshot khi tạo, không sửa trong Reschedule. Với tùy chọn đổi số, dùng actor Cookie đã xác thực lại và proof SMS ChangePhone gắn đích/draft; chuẩn hóa rồi lấy lock định danh + User trước lock Customer/Court theo DB §5. Re-read proof, quyền, uniqueness và tính lại lịch/giá, rồi commit Booking, consume challenge, verified phone và SecurityStamp trong cùng transaction. Mọi lỗi rollback cả bốn; cùng receipt trả cùng Booking. Invalidate phiên/notify sau commit. Không ghi hash/token vào receipt. Nếu checkbox tắt hoặc không đổi số đã verified, luồng tạo Booking không đụng hồ sơ.
 ### 6.3. PricingService / PricingCalculator
 BR-07..11. Pure calculation: từng block 30 phút đúng DayType và active rule; PricePerHour/2 giữ 0.5 VND; round tổng Original rồi round Final AwayFromZero; cọc ceil tới 1000 và cap Final; walk-in cọc 0. Tính bằng decimal, không float. Thiếu/overlap rule lỗi PRC_NOT_COVERED/PRC_OVERLAP. Save bộ giá nguyên tử, deactive old + insert new, check coverage 360..1440, mốc 30, audit. Không dùng cache giá cho mutation. Snapshot và revision theo DB §2.
 ### 6.4. BranchCourtService / UserService / CustomerService
-FR-BC/USR/CUS/TIER/SET. Admin mọi branch, Manager chỉ branch mình và Staff, Staff operations, Customer own. Không gán quyền từ DTO. Customer scope và exact-phone lookup tối thiểu theo R3; chỉ Admin soft-delete. Walk-in singleton immutable. Đổi trạng thái branch/court/tài khoản nhận phải kiểm đơn/giao dịch mở dưới khóa, audit lifecycle. Không đổi Court.BranchId. User lock/password/role update SecurityStamp, rowversion; không tự nâng quyền. Tier/settings validation theo R2 và DB §6.
+FR-BC/USR/CUS/TIER/SET. Admin mọi branch, Manager chỉ branch mình và Staff, Staff operations, Customer own. Không gán quyền từ DTO. Customer scope và exact-phone lookup tối thiểu theo R3; chỉ Admin soft-delete. Account/Customer service giữ verified contacts theo R6; CRUD thường của Admin/Manager/Staff không được ghi đè, xóa hoặc thay email/SĐT trên Customer có UserId, gắn User, đặt/sao chép PhoneVerifiedAt hoặc EmailVerifiedAt, hay đổi đích OTP khôi phục. Chỉ luồng reauth của chủ tài khoản và xác minh đích mới được thay liên hệ tài khoản. Hồ sơ chưa liên kết vẫn quản lý theo R3, không được dùng cho đăng nhập. Booking.ContactPhone đã lưu độc lập với CRUD hồ sơ. Walk-in singleton immutable. Đổi trạng thái branch/court/tài khoản nhận phải kiểm đơn/giao dịch mở dưới khóa, audit lifecycle. Không đổi Court.BranchId. User lock/password/role update SecurityStamp, rowversion; không tự nâng quyền. Tier/settings validation theo R2 và DB §6.
 ### 6.5. FixedScheduleService
 FR-FIX/BR-18/19: tạo 4 occurrence cách 7 ngày, StartDate đúng thứ, kiểm từng occurrence, ghi skipped mã lỗi, atomic batch, rollback nếu tất cả fail. Idempotency receipt lưu IDs/skipped; khóa resources sorted, unique FixedScheduleId+StartTime. Hủy chỉ đơn tương lai Pending/Confirmed, refund theo R2, giữ đơn quá khứ/terminal; deactivate fixed. Gia hạn là Could, không tự gia hạn. Không cho đổi từng đơn Fixed.
 ### 6.6. PaymentService / RefundService / Lifecycle
@@ -211,7 +212,7 @@ Dùng attribute routing. **Mặc định mọi endpoint yêu cầu đăng nhập
 | Controller | Route gốc | Chính sách | Ghi chú |
 |---|---|---|---|
 | `HomeController` | `/`, `/prices` | `AllowAnonymous` | Trang chủ, bảng giá công khai |
-| `AccountController` | `/account/*` | Đăng nhập/đăng ký: `AllowAnonymous`; còn lại: đã đăng nhập | Rate limit `login`, `register` |
+| `AccountController` | `/account/*` | Login/register/recovery, OIDC callback: `AllowAnonymous` với binding; profile/link: Customer owner; password: đã đăng nhập | Rate limit login/register/OTP; link xác thực lại cả hai phía. |
 | `ScheduleController` (Ops) | `/ops/schedule` | `Operations` | Trang chứa lưới; dữ liệu qua `/api/schedule` |
 | `BookingsController` (Ops) | `/ops/bookings/*` | `Operations` | Danh sách, chi tiết, hành động (POST) |
 | `FixedSchedulesController` | `/ops/fixed-schedules` | `Operations` | – |
@@ -332,13 +333,12 @@ Soạn thảo **cục bộ** cho một loại ngày; `price-editor.js` chạy l�
 ### 7.6. Cổng khách hàng (`/portal/*`)
 | Bước | Màn hình | Ghi chú thiết kế |
 |---|---|---|
-| 1 | Tìm sân: chi nhánh, ngày, giờ bắt đầu, thời lượng | Mobile-first, tối đa 4 trường |
-| 2 | Danh sách sân trống (thẻ) | Tên sân, loại, giá sau chiết khấu, tiền cọc; không có sân → gợi ý 3 khung gần nhất |
-| 3 | Xác nhận đặt + chọn cách cọc | Chi tiết giá theo block, điều khoản hủy theo policy snapshot (mặc định 24 giờ); lựa chọn "Chuyển khoản ngân hàng" / "Thanh toán tại quầy" |
-| 4 | **Trang thanh toán** (nếu chuyển khoản) | Mã VietQR, số tiền, nội dung = PayRef, tài khoản nhận, đếm ngược, tự cập nhật trạng thái (mục 18.8) |
-| 5 | Đơn của tôi | Lọc theo trạng thái; nút Hủy/Đổi lịch chỉ hiện khi hợp lệ |
+| 1 | Lưới sân trống tại `/portal/search` | Branch/ngày, slot 30 phút liên tục, label trạng thái và keyboard/touch. Hiện sân, giờ/thời lượng, giá gốc/giảm/tổng/cọc. Tiếp theo tạo draft, chưa ghi Booking. |
+| 2 | Form `/portal/booking/confirm` | Chi nhánh, sân, ngày/lịch/thời lượng, tên và phone liên hệ, ghi chú, giá/cọc/phương thức, chính sách hủy/hoàn. Tự điền phone nếu hồ sơ có, cho sửa, để trống khi thiếu. Checkbox luôn hiện và tắt mặc định; nếu cần cập nhật hồ sơ, hiển thị OTP SMS inline và giữ draft. |
+| 3 | Thanh toán | VietQR với PayRef/remaining/D/H hoặc xác nhận tại quầy; giữ mục 18.8 và R1. Cọc 0 đi thẳng kết quả. |
+| 4 | Kết quả | Mã đơn, sân, giờ, người liên hệ, phone, tổng/cọc và tình trạng; PRG sang chi tiết đã commit. Đơn của tôi là màn hình riêng. |
 
-Mọi `{id}` đi qua `ScopedTo(Customer)` ⇒ đơn của người khác trả `404` (không `403`). Cổng khách **không** nhận `customerId` từ client ở bất kỳ endpoint nào.
+Draft phía server trong cache/session có TTL, khóa vào Customer + session, chỉ truyền ID mờ chống đoán, không giữ slot, không thêm bảng. Cache dùng chung khi chạy nhiều instance; bảo vệ truy cập/PII, xóa khi hết hạn/hoàn tất, không dùng URL chứa liên hệ/OTP. Đổi draft hoặc đích sau khi xác minh yêu cầu proof mới nếu binding thay đổi. Back/OTP/lỗi xung đột giữ input hợp lệ, làm mới availability/price, vẫn kiểm toàn bộ lúc submit. Mọi `{id}` kiểm Customer owner; truy cập đơn/draft người khác trả 404. Không nhận CustomerId, giá hoặc trạng thái đưa ra quyết định từ client.
 
 ### 7.7. Ràng buộc giao diện do CSP
 `style-src 'self'` và `script-src 'self'` (mục 8.5): không dùng `style="..."` và `onclick="..."` trong HTML; màu trạng thái dùng class; vị trí động đặt bằng CSSOM trong JS; mọi script là file tĩnh trong `wwwroot/js`. Bootstrap, Chart.js, SignalR client **tự host** trong `wwwroot/lib` (không CDN). Mã QR do server trả PNG cùng nguồn nên không cần nới `img-src`.
@@ -348,7 +348,13 @@ Mọi `{id}` đi qua `ScopedTo(Customer)` ⇒ đơn của người khác trả `
 |---|---|---|---|
 | `/api/schedule` | GET | Operations | Dữ liệu lưới (7.4) |
 | `/api/pricing/preview` | POST | Operations, Customer | Xem trước giá, **không ghi DB** |
-| `/api/availability` | GET | Operations, Customer | Sân trống theo khung giờ |
+| `/api/availability` | GET | Operations, Customer | Sân trống theo khung giờ; Customer chọn lưới slot theo ngày. |
+| `/portal/booking/draft` | POST | Customer | Lưu draft và preview; chưa giữ sân. |
+| `/portal/booking/confirm` | GET/POST | Customer | Xem form và xác nhận bằng key idempotency; commit rồi PRG. |
+| `/account/login`, `/account/register`, `/account/recovery` | GET/POST | Guest | Form local theo R6; recovery trả kết quả khởi tạo đồng nhất. |
+| `/account/google/start`, `/signin-google` | POST / GET callback | Guest hoặc Customer link | Start có antiforgery; callback xác minh correlation, state, nonce và code. |
+| `/account/verification/send`, `/resend`, `/verify` | POST | Guest flow hoặc Customer owner | Purpose do endpoint/luồng quyết định; giấy xác minh gắn session và thao tác. |
+| `/account/profile/contact`, `/account/methods/unlink` | POST | Customer | Reauth, verified contact hoặc proof link, kiểm phương thức cuối, stamp. |
 | `/api/customers/search?q=` | GET | Operations | Gợi ý khách (≤ 10), che bớt SĐT trong log |
 | `/ops/bookings` | POST | Operations | Tạo đơn tại quầy |
 | `/ops/bookings/walk-in` | POST | Operations | Nhận sân nhanh |
@@ -367,11 +373,11 @@ Mọi request ghi dùng cookie đều mang token chống CSRF qua header `Reques
 **Ánh xạ `Result` → HTTP** (một hàm `Problem(Result)` dùng chung):
 | Mã lỗi nghiệp vụ | HTTP | Ghi chú |
 |---|---|---|
-| `VAL_*`, `BKG_OUTSIDE_HOURS/INVALID_MINUTE/DURATION_*/PAST/GAP_30`, `PRC_*`, `PAY_EXCEEDS`, `FIX_ALL_CONFLICT` | 422 | Lỗi dữ liệu/nghiệp vụ, có `field` nếu gắn được với trường |
-| `BKG_OVERLAP`, `BKG_CONCURRENCY`, `BKG_INVALID_STATE`, va chạm `RowVersion`, `CUS_PHONE_DUP`, `IDEMPOTENCY_CONFLICT` | 409 | Xung đột trạng thái – client làm mới |
+| `VAL_*`, `AUTH_OTP_INVALID`, `BKG_CONTACT_REQUIRED`, `BKG_OUTSIDE_HOURS/INVALID_MINUTE/DURATION_*/PAST/GAP_30`, `PRC_*`, `PAY_EXCEEDS`, `FIX_ALL_CONFLICT` | 422 | Lỗi dữ liệu/nghiệp vụ, có `field` nếu gắn được với trường |
+| `BKG_OVERLAP`, `BKG_CONCURRENCY`, `BKG_INVALID_STATE`, va chạm `RowVersion`, `CUS_PHONE_DUP`, `CUS_CONTACT_DUP`, `IDEMPOTENCY_CONFLICT` | 409 | Xung đột trạng thái – client làm mới |
 | `BKG_FORBIDDEN`/`ForbiddenException` | 403 | Ghi audit |
 | Không tìm thấy hoặc ngoài phạm vi sở hữu | 404 | – |
-| `RATE_LIMITED` | 429 | Kèm `Retry-After` |
+| `RATE_LIMITED`, `AUTH_OTP_LIMIT` | 429 | Kèm `Retry-After` |
 | Ngoại lệ không lường | 500 | `ProblemDetails` chung, **không** lộ chi tiết, có `traceId` |
 
 ```json
@@ -387,7 +393,7 @@ Mọi request ghi dùng cookie đều mang token chống CSRF qua header `Reques
 [HttpPost("account/login"), AllowAnonymous, ValidateAntiForgeryToken, EnableRateLimiting("login")]
 public async Task<IActionResult> Login(LoginVm vm, string? returnUrl, CancellationToken ct)
 {
-    var r = await _auth.LoginAsync(vm.Username, vm.Password, ClientIp(), ct);
+    var r = await _auth.LoginAsync(vm.Identifier, vm.Password, ClientIp(), ct);
     if (!r.IsSuccess) { ModelState.AddModelError(string.Empty, r.Error!.Message); return View(vm); }
 
     var u = r.Data!;
@@ -402,13 +408,17 @@ public async Task<IActionResult> Login(LoginVm vm, string? returnUrl, Cancellati
     var persistent = vm.RememberMe && u.Role == Role.Customer;                 // FR-AUTH-11
     await HttpContext.SignInAsync(
         new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme)),
-        new AuthenticationProperties { IsPersistent = persistent, ExpiresUtc = persistent ? DateTimeOffset.UtcNow.AddDays(14) : null });
+        new AuthenticationProperties { IsPersistent = persistent, ExpiresUtc = persistent ? _clock.Now.ToUniversalTime().AddDays(14) : null });
 
     if (u.MustChangePassword) return RedirectToAction(nameof(Password));
     return LocalRedirect(Url.IsLocalUrl(returnUrl) ? returnUrl! : HomeFor(u.Role));   // chống open redirect
 }
 ```
-**`AuthService.LoginAsync`**: (1) tìm người dùng theo tên (không phân biệt hoa thường); (2) **không tồn tại** → vẫn chạy một lần `BCrypt.Verify` với băm giả để thời gian phản hồi không lộ tài khoản có hay không, trả `AUTH_INVALID`; (3) đang trong `LockoutEnd` → `AUTH_LOCKED`; (4) `IsActive = false` → `AUTH_INVALID` (thông điệp chung, ghi audit nội bộ); (5) sai mật khẩu → tăng `FailedLoginCount` bằng một câu lệnh nguyên tử (`ExecuteUpdateAsync`), đạt `LoginMaxAttempts` → đặt `LockoutEnd`, đặt lại bộ đếm, audit; (6) đúng → đặt lại bộ đếm, ghi `LastLoginAt`, audit; nếu `BCrypt.NeedsRehash` thì băm lại và lưu.
+**`AuthService.LoginAsync`** chuẩn hóa và tìm username, email/SĐT đã xác thực của Customer theo R6; gom UserId, chỉ xử lý đúng một kết quả. Không tìm thấy, mơ hồ, inactive hoặc Google-only đi qua kiểm BCrypt giả và trả lỗi chung; kiểm LockoutEnd, tăng số sai nguyên tử và set lockout theo settings; đúng thì ghi LastLoginAt/audit, reset bộ đếm và rehash khi cần. Dùng cùng chuẩn hóa dưới lock khi đăng ký/thay định danh; không chọn bừa giữa username và liên hệ trùng. Nhân sự chỉ qua username.
+
+**Google OIDC** tại Web dùng middleware chuẩn, authorization code flow với PKCE, state/correlation, nonce, HTTPS redirect URI chính xác và return URL nội bộ. Validate chữ ký qua discovery/JWKS, issuer, audience và hạn trước khi xử lý subject; scope tối thiểu openid, email, profile khi cần tên. Callback mode login/register/link gắn phiên và private state, chứng minh fresh Google cho link; link cần recent reauth tài khoản AeroZone, subject chưa thuộc User khác. Không lấy Role từ claim, không lưu access/refresh token/ID token vào cookie hoặc DB. Đọc bằng Provider+subject; User phải active Customer và đáp ứng lockout. Chỉ chấp nhận email đã verified khi Google có thẩm quyền xác nhận theo hướng dẫn Google (`@gmail.com` hoặc Workspace với `hd`); tài khoản Google dùng email bên thứ ba xác thực qua Email OTP hoặc SĐT qua SMS khi chưa có liên hệ verified. Đăng ký local/Google tạo User và Customer Đồng/0 cùng transaction, thêm ExternalLogin khi có. Chỉ persist liên hệ đã verified, ghi timestamp trong transaction. Rollback toàn bộ khi trùng đích/subject. Mật khẩu local được gửi ở bước hoàn tất và băm dưới chính sách §8.3, không lưu mật khẩu vào draft. Màn hình login có định danh/mật khẩu, Remember Me chỉ Customer và nút Google; register chọn email/SĐT hoặc Google với họ tên và xác nhận mật khẩu local; màn hình OTP có đích đã che, hết hạn/đếm resend và lỗi chung. [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) · [Verified email](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)
+
+**Hợp đồng Application**: `AuthenticationService` resolve local và xử lý Google subject đã validate; `RegistrationService` commit account/profile; `AccountContactService` reauth/cập nhật contact, link/unlink; `VerificationService` quản lý challenge và proof; `BookingService` sử dụng proof đúng purpose. Web sở hữu OIDC/cookie/antiforgery; Infrastructure sở hữu Persistence và adapter outbound; Application không nhận HttpContext, OAuth token hay DbContext.
 
 ### 8.2. Cookie phiên và vô hiệu phiên
 ```csharp
@@ -433,7 +443,7 @@ public static void Configure(CookieAuthenticationOptions o)
     };
 }
 ```
-`SecurityStamp` được **đổi** khi: đổi/đặt lại mật khẩu, khóa tài khoản, đổi vai trò/chi nhánh. Bộ đệm 60 giây bảo đảm "phiên vô hiệu trong ≤ 60 giây" (FR-AUTH-04). Khi bật lưu khóa DB ở mốc sau AZ-003, Web cấu hình PersistKeysToDbContext<AppDbContext> cùng cơ chế mã hóa khóa at rest và kiểm chứng cả hai. Lưu khóa trong SQL Server không tự cấu hình mã hóa khóa.
+`SecurityStamp` được **đổi** khi: đổi/đặt lại mật khẩu, khóa tài khoản, đổi vai trò/chi nhánh, thay định danh đăng nhập hoặc link/unlink phương thức. Bộ đệm 60 giây bảo đảm "phiên vô hiệu trong ≤ 60 giây" (FR-AUTH-04). Khi bật lưu khóa DB ở mốc sau AZ-003.5, Web cấu hình PersistKeysToDbContext<AppDbContext> cùng cơ chế mã hóa khóa at rest và kiểm chứng cả hai. Lưu khóa trong SQL Server không tự cấu hình mã hóa khóa.
 
 ### 8.3. Chính sách mật khẩu
 - Đăng ký/đổi mật khẩu: ≥ 8 ký tự, có chữ và số, không trùng tên đăng nhập; tối đa 72 byte (giới hạn của BCrypt – báo rõ thay vì cắt ngầm).
@@ -459,7 +469,7 @@ public static void Configure(AuthorizationOptions o)
 ```
 **Ba lớp thực thi:** UI, endpoint, service. Giữ implementation ICurrentUser đã test ở AZ-002; claim missing/invalid/duplicate hoặc role/branch/customer không hợp lệ => danh tính rỗng, từ chối quyền. Policy RequireRole cần kiểm identity hợp lệ và security stamp/active theo DB, không chỉ tin role claim; không parse bằng int.Parse/Enum.Parse hoặc mặc định Admin. Branch scope theo R3, Customer owner scope riêng. Worker dùng SystemActor nội bộ có capability hẹp, ActorRole=System, không cấp role Admin/cookie và không lấy quyền từ client.
 
-**Kiểm thử phân quyền tự động** (`AuthorizationMatrixTests`): (a) duyệt `EndpointDataSource`, khẳng định **mọi** endpoint có `[Authorize(Policy)]` hoặc `[AllowAnonymous]` tường minh; (b) bảng RBAC SRS mục 10 (19 dòng × 4 vai trò) gọi endpoint đại diện với cookie của từng vai trò qua `WebApplicationFactory`; (c) IDOR: khách A truy cập `{id}` của khách B ở **mọi** route portal; (d) Manager đổi `branchId` trên mọi route có tham số này.
+**Kiểm thử phân quyền tự động** (`AuthorizationMatrixTests`): (a) duyệt `EndpointDataSource`, khẳng định **mọi** endpoint có `[Authorize(Policy)]` hoặc `[AllowAnonymous]` tường minh; (b) bảng RBAC SRS mục 10 (21 dòng × 4 vai trò) gọi endpoint đại diện với cookie của từng vai trò qua `WebApplicationFactory`; (c) IDOR: khách A truy cập `{id}` của khách B ở **mọi** route portal; (d) Manager đổi `branchId` trên mọi route có tham số này.
 
 ### 8.5. CSRF, XSS, tiêu đề bảo mật
 - **CSRF**: `AutoValidateAntiforgeryTokenAttribute` toàn cục; AJAX gửi header `RequestVerificationToken`; `SameSite=Lax` là lớp thứ hai; đăng xuất bằng `POST`. Webhook không dùng cookie nên `[IgnoreAntiforgeryToken]` và xác thực bằng khóa.
@@ -491,21 +501,32 @@ services.AddRateLimiter(o =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1) }));
 });
 ```
-Phía sau Nginx/IIS phải bật `UseForwardedHeaders` (đặt **đầu tiên**, khai báo `KnownProxies`) để `Ip(ctx)` là IP thật; nếu không mọi người dùng chung một IP và bị chặn lẫn nhau.
+Phía sau Nginx/IIS phải bật `UseForwardedHeaders` (đặt **đầu tiên**, khai báo `KnownProxies`) để `Ip(ctx)` là IP thật; nếu không mọi người dùng chung một IP và bị chặn lẫn nhau. Thêm partition độc lập send/verify OTP theo IP tin cậy và UserId (flow tạm khi chưa có account), áp dụng cả ngưỡng IP và tài khoản; giữ quota đích/mục đích ở DB và quota tích lũy xuyên resend. Cấu hình và đo giới hạn IP/tài khoản tại AZ-007, không tạo lại limiter theo challenge.
 
 ### 8.7. Bí mật, cấu hình, quyền CSDL
-- Chuỗi kết nối, khóa webhook, mật khẩu SMTP, `SEED_ADMIN_PASSWORD`: biến môi trường hoặc User Secrets; không commit; `appsettings.json` chỉ chứa giá trị không nhạy cảm.
+- Chuỗi kết nối, khóa webhook, mật khẩu SMTP, Google client secret, OTP HMAC keys theo KeyVersion, Email/SMS credentials, `SEED_ADMIN_PASSWORD`: biến môi trường hoặc User Secrets; không commit; `appsettings.json` chỉ chứa giá trị không nhạy cảm.
 - Hai tài khoản SQL: **ứng dụng** (`SELECT/INSERT/UPDATE` trên bảng cần thiết; **không** `DELETE` với `Customers`, `Bookings`, `Payments`, `BankTransactions`; không DDL) và **migration** (quyền DDL, chỉ dùng khi triển khai).
 - Cổng 1433 chỉ mở cho máy chủ ứng dụng; `TrustServerCertificate=True` **chỉ** ở Development.
 
 ### 8.8. Audit
-Theo DECISIONS R5 và DB §2 AuditLogs. Thành công cùng transaction nghiệp vụ; lỗi/denied ghi context riêng sau rollback với Outcome tương ứng. Actor ID/username/role/branch snapshot, action, entity, correlation, local time, IP nếu có, JSON old/new đã redact. Không ghi raw payload/secret/password/hash/security stamp/token/full PII. Receipt idempotency dùng metadata trên audit thành công, result IDs an toàn. Giữ lifecycle branch/court và receipt cần thiết lâu dài; retention khác >=12 tháng.
+Theo DECISIONS R5 và DB §2 AuditLogs. Thành công cùng transaction nghiệp vụ; lỗi/denied ghi context riêng sau rollback với Outcome tương ứng. Actor ID/username/role/branch snapshot, action, entity, correlation, local time, IP nếu có, JSON old/new đã redact. Không ghi raw payload/secret/password/OTP/CodeHash/security stamp/OAuth token/full PII. Receipt idempotency dùng metadata trên audit thành công, result IDs an toàn. Giữ lifecycle branch/court và receipt cần thiết lâu dài; retention khác >=12 tháng.
+
+### 8.9. OTP lifecycle (FR-AUTH-14…17, BR-26/27, DC-13/15)
+1. Chuẩn hóa đích, resolve User hoặc flow đăng ký, ràng buộc challenge với session bí mật phía server và thao tác. FlowHash băm từ nonce ngẫu nhiên của phiên/flow. OperationHash băm payload canonical phạm vi thao tác, gồm purpose, đích, User/session và draft ID/phiên bản khi có. Dùng encoding không nhập nhằng; client không được chọn tùy ý purpose/đích đã bind hoặc sửa proof.
+2. Khóa theo DB §5, kiểm IP/tài khoản, cooldown và tối đa 5 reservation / cửa sổ trượt một giờ theo đích + purpose. Enforce server-side tối thiểu 30 giây từ CreatedAt của reservation gần nhất theo đích/channel/purpose, kể cả lần lỗi hoặc timeout. Nếu flow có challenge đã gửi, thời điểm sớm nhất còn phải đạt NextResendAt của challenge đó. Giữ một reservation gửi đang xử lý cho flow trong DB, có timeout hữu hạn. Sinh sáu chữ số bằng CSPRNG. Khi resend, loại mã trùng với mã còn mở bằng phép so sánh HMAC với dữ liệu đã lưu. Ghi HMAC-SHA-256 theo KeyVersion trên mã và scope gồm FlowHash, OperationHash, channel, purpose, đích và CreatedAt. HMAC key ngoài Git và so sánh constant-time. Không giữ code thô sau gửi; giữ key cũ đến khi challenge liên quan hết hạn.
+3. Gọi Email hoặc SMS provider ngoài transaction với timeout và correlation/idempotency khi hỗ trợ. Provider chấp nhận mới ghi SentAt, ExpiresAt=SentAt+15 phút, NextResendAt=SentAt+30 giây; promote đúng reservation hiện hành, còn hạn và chưa bị đóng/thay theo correlation dưới khóa. Vô hiệu challenge cũ trong cùng transaction promote. Lỗi/timeout đóng reservation hoặc để hết lease thu hồi; giữ mã cũ, tính suất gửi và không promote callback trễ từ reservation bị thay. Không retry mù khi chưa biết provider đã nhận.
+4. Verify dưới khóa kiểm owner/session/đích/channel/purpose/operation, rowversion, SentAt, now < ExpiresAt, chưa consume/invalidate và số sai <5. Khi mã sai trên challenge hợp lệ, tăng FailedAttempts nguyên tử và invalidate ở lần sai thứ năm trong cùng transaction. Commit cập nhật trước khi trả Result thất bại, không dùng nhánh rollback mutation cho kết quả sai mã. Cửa sổ gửi/limiter tích lũy không reset khi resend. Nếu tách bước verify với confirm, cấp proof ngắn hạn bảo vệ kiểu opaque gắn session, challenge ID, rowversion và thao tác, hết hạn cùng challenge. Resend/invalidate làm proof cũ mất hiệu lực; conditional consume chỉ trong transaction thực hiện mutation khi toàn bộ binding còn hợp lệ. Mã đúng nhưng mutation lỗi không consume. Nếu Booking thất bại, rollback cả Booking, phone change, SecurityStamp và OTP consumption.
+5. Email/SMS dùng `IEmailOtpProvider` và `ISmsOtpProvider` riêng, trả kết quả gửi đã che; Fake adapters và fake Google cho Dev/automated test, không bật Fake OTP ở Production. Test OTP đọc thông qua fake sink riêng. AZ-029 xác minh sender/domain, SMS brand/template/định tuyến, thông tin client/callback, chi phí, quota, SLA và điều kiện sử dụng/gửi thật. Cleanup challenge theo DATABASE_DESIGN §2.19 với quyền kỹ thuật riêng. Giữ toàn bộ reservation của cửa sổ quota và cooldown, gồm cả gửi lỗi và timeout. Audit chỉ actor, purpose, kết quả và mã lỗi đã redact.
 
 ## 9. Đồng thời và giao dịch
 ### 9.1. Kịch bản
-Race same-slot, Pending cùng customer nhiều sân, reschedule hai sân, duplicate submit, fixed retry, webhook vs worker vs check-in, simultaneous complete/refund/point, bank/account config change. DB unique chỉ là safety net, không chứng minh overlap.
+Race same-slot, Pending cùng customer nhiều sân, reschedule hai sân, duplicate submit, fixed retry, webhook vs worker vs check-in, simultaneous complete/refund/point, bank/account config change. Thêm race resend/consume OTP, link cùng subject, tranh định danh giữa signup/contact change và lỗi đổi số khi xác nhận booking. DB unique chỉ là safety net, không chứng minh overlap.
 ### 9.2. Serializable và khóa
-DATABASE_DESIGN §5 là giao thức duy nhất, sp_getapplock transaction owner và thứ tự lock config→branch→customer→court→fixed→booking→bank→refund→sequence; lấy ID candidate trước, re-read sau lock, retry nếu quan hệ đổi. Mọi đường ghi cùng tài nguyên dùng cùng lock protocol. Query overlap index CourtId/StartTime. Lock customer cho Pending count/points. Lock shared config/branch read khi phù hợp, đo contention.
+[DATABASE_DESIGN §5](DATABASE_DESIGN.md#5-transaction-và-idempotency) là nguồn chuẩn duy nhất. Dùng `sp_getapplock` với owner Transaction, lấy các khóa cần thiết theo thứ tự sau.
+
+**Configuration → định danh xác thực chuẩn hóa, đích OTP và flow → User → Branch → Customer → Court → FixedSchedule → Booking → BankTransaction → RefundRequest → BookingCodeSequence.**
+
+Các key định danh/đích/flow được hash và sắp ổn định. Các khóa cùng cấp ID hoặc ngày được lấy theo thứ tự tăng dần. Đăng ký, account linking, đổi liên hệ và đặt sân kèm đổi phone tuân theo cùng thứ tự. Không lấy khóa cấp trước sau khi đã lấy khóa cấp sau. Lấy ID ứng viên trước transaction, đọc lại sau khi khóa, retry từ đầu nếu quan hệ thay đổi. Dùng index CourtId/StartTime cho overlap. Khóa Customer trước khi kiểm Pending count hoặc ghi điểm. Shared lock cho config/branch read khi phù hợp theo §5.
 ### 9.3. Retry
 Fresh DbContext + transaction cho mỗi lần thử, tối đa 3 retry lỗi transient/deadlock/lock timeout; không retry lỗi business; giữ key/hash. Không dùng cùng context đã lỗi. Audit/receipt/ledger/state atomic. Notify sau commit, lỗi notify không rollback nghiệp vụ. Có thể phục hồi sau mất kết nối bằng receipt/inbox.
 ### 9.4. Optimistic concurrency và idempotency
@@ -692,9 +713,14 @@ Chạy trước Kestrel, scope riêng, nonzero exit nếu lỗi. Dev/demo cô l�
 | BR-20/21 | – | SĐT trùng (kể cả xóa mềm); `DELETE` bị chặn |
 | BR-22/23 | Đơn quá hạn bị hủy; đơn vắng mặt thành NoShow | Cọc một phần hết hạn bị hủy và tạo yêu cầu hoàn; ân hạn PayRef; worker chạy hai lần không đổi kết quả |
 | BR-24 | 7 tình huống ở bảng 6.4 SRS | Gửi lại 20 lần → một khoản thu |
+| BR-25/27 | Login theo 3 định danh, Google có proof, đổi verified contact và stamp | Ambiguous login, insecure linking, mất phương thức cuối, đích trùng race và sai scope |
+| BR-26 | Fake email/SMS, hết 30s resend, consume đúng một lần trên SQL | Sai 5 lần, quá 15 phút, suất thứ 6, lỗi gửi, cross-purpose/session và consume song song |
+| BR-28/29 | Mobile grid, form giữ draft qua OTP, cập nhật phone cùng Booking | Tiếp theo không insert, sửa giá/CustomerId, slot xung đột, rollback, phone trùng/không verified |
+
+AZ-003.5 chỉ kiểm metadata/DDL offline, kiến trúc và MVC smoke. AZ-006 kiểm resolution, local login/cookie và callback fake; AZ-007 dùng fake provider và SQL Server để kiểm registration/link/recovery, send/resend cạnh tranh cùng đích/flow, cooldown với timeout, callback trễ, verify/consume cạnh tranh, commit lần sai thứ năm và retention không làm giảm quota; AZ-009 kiểm contact ownership; AZ-012/AZ-015 kiểm snapshot Online/Counter; AZ-021/AZ-022/AZ-023 kiểm lưới/draft, transaction, thanh toán; AZ-028 chạy E2E/UAT-31…38; AZ-029 kiểm gate provider thật có phê duyệt.
 
 ### 15.3. Kiểm thử bảo mật bắt buộc
-- Ma trận quyền 19 dòng × 4 vai trò; mọi endpoint có chính sách tường minh (8.4).
+- Ma trận quyền 21 dòng × 4 vai trò; mọi endpoint có chính sách tường minh (8.4).
 - IDOR: khách A/B ở mọi route (kể cả `qr.png`, `payment-status`); Manager chi nhánh 1 → dữ liệu chi nhánh 2 (kể cả đối soát chuyển khoản).
 - CSRF: POST thiếu/sai token → 400.
 - Đăng nhập: khóa sau 5 lần; thông điệp không lộ tài khoản; thời gian phản hồi tài khoản có/không tồn tại chênh lệch trong ngưỡng.
@@ -729,8 +755,8 @@ ROADMAP.md tại root là kế hoạch theo ngày duy nhất. Ước lượng g�
 - [ ] `/health/ready` được giám sát; có cảnh báo.
 - [ ] Real gate: đã quét mã QR bằng ≥ 3 app ngân hàng; đã chuyển thật số tiền nhỏ và đơn tự `Confirmed`; khóa webhook ngoài mã nguồn và đã thử xoay khóa.
 - [ ] In thử hóa đơn A5 và 80 mm trên máy in thật của quầy.
-- [ ] Đã chốt D-01…D-19; gate tích hợp thật tách riêng.
-- [ ] 30 kịch bản UAT theo gate demo/real đạt và được khách hàng/giảng viên xác nhận.
+- [ ] Đã chốt D-01…D-22; gate tích hợp thật tách riêng.
+- [ ] Toàn bộ UAT theo gate demo/real đạt và được khách hàng/giảng viên xác nhận.
 
 ## 18. Thanh toán chuyển khoản tự động (FR-BNK-01…18, BR-24)
 ### 18.1. ADR-16
@@ -760,5 +786,5 @@ Secrets env/User Secrets, fake mặc định, staging cô lập, real endpoint c
 ### 18.13. Kiểm thử
 BR-24 decision table, 20 replay, conflicting payload, wrong auth/account/PayRef, outgoing, partial+excess, expired boundaries D/H, worker race, recovery after inbox commit, manual match đúng một lần; từ chối gán khi thiếu BIN/tham chiếu, sai tài khoản hoặc lệch scope; không credit tự động khi định danh mơ hồ; refund outside ledger, customer polling, QR vectors. UAT-15..21/26/30; UAT-21 conditional provider API, fake test và real gate riêng.
 
-## 19. Cross-document gate v2.2.1
-Không còn schema/DDL hay thuật toán v2.1 song song trong mục 5/6/9/18. Thực hiện theo DECISIONS R1–R5 và DATABASE_DESIGN. AZ-003 chỉ mapping, AZ-004 migration/seed; phê duyệt và kiểm tra phù hợp với phạm vi thay đổi trước commit main. Các ví dụ UI/API trong SDS vẫn là thiết kế, không phải code đã chạy. Không thay đổi code AZ-002 khi cập nhật docs.
+## 19. Cross-document gate v2.3
+DATABASE_DESIGN v2.3 là hợp đồng 19 bảng. DECISIONS R1–R7, D-17a/D-17b và D-20–D-22 là quy tắc bắt buộc. AZ-003.5 giao tài liệu, mapping và metadata offline; AZ-004 tạo migration và seed sau review. Các ví dụ UI/API trong SDS mô tả thiết kế cho milestone tương ứng.

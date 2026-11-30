@@ -13,11 +13,22 @@ internal sealed class CustomerConfiguration : IEntityTypeConfiguration<Customer>
             table.HasCheckConstraint("CK_Customers_TotalPoints", "[TotalPoints] >= 0");
             table.HasCheckConstraint("CK_Customers_WalkIn",
                 """
-                ([IsWalkIn] = 1 AND [PhoneNumber] IS NULL AND [UserId] IS NULL AND [OriginBranchId] IS NULL
+                ([IsWalkIn] = 1 AND [PhoneNumber] IS NULL AND [Email] IS NULL AND [UserId] IS NULL AND [OriginBranchId] IS NULL
                     AND [TotalPoints] = 0 AND [IsActive] = 1)
-                OR ([IsWalkIn] = 0 AND [PhoneNumber] IS NOT NULL AND DATALENGTH([PhoneNumber]) = 10 AND LEN([PhoneNumber]) = 10
+                OR ([IsWalkIn] = 0 AND ([PhoneNumber] IS NOT NULL OR [Email] IS NOT NULL))
+                """);
+            table.HasCheckConstraint("CK_Customers_ContactFormat",
+                """
+                ([PhoneNumber] IS NULL OR (DATALENGTH([PhoneNumber]) = 10 AND LEN([PhoneNumber]) = 10
                     AND [PhoneNumber] COLLATE Latin1_General_100_BIN2 LIKE '0%'
-                    AND [PhoneNumber] COLLATE Latin1_General_100_BIN2 NOT LIKE '%[^0-9]%')
+                    AND [PhoneNumber] COLLATE Latin1_General_100_BIN2 NOT LIKE '%[^0-9]%'))
+                AND ([Email] IS NULL OR LEN(LTRIM(RTRIM([Email]))) > 0)
+                """);
+            table.HasCheckConstraint("CK_Customers_VerifiedContact",
+                """
+                ([UserId] IS NULL OR [PhoneVerifiedAt] IS NOT NULL OR [EmailVerifiedAt] IS NOT NULL)
+                AND ([PhoneVerifiedAt] IS NULL OR ([PhoneNumber] IS NOT NULL AND [PhoneVerifiedAt] >= [CreatedAt]))
+                AND ([EmailVerifiedAt] IS NULL OR ([Email] IS NOT NULL AND [EmailVerifiedAt] >= [CreatedAt]))
                 """);
         });
         builder.HasKey(x => x.Id).HasName("PK_Customers");
@@ -37,7 +48,12 @@ internal sealed class CustomerConfiguration : IEntityTypeConfiguration<Customer>
         builder.Property(x => x.PhoneNumber)
             .HasColumnName(nameof(Customer.PhoneNumber)).HasColumnType("varchar(20)").IsRequired(false).HasMaxLength(20).IsUnicode(false);
         builder.Property(x => x.Email)
-            .HasColumnName(nameof(Customer.Email)).HasColumnType("nvarchar(254)").IsRequired(false).HasMaxLength(254).IsUnicode();
+            .HasColumnName(nameof(Customer.Email)).HasColumnType("nvarchar(254)").IsRequired(false).HasMaxLength(254).IsUnicode()
+            .UseCollation("Latin1_General_100_CI_AS");
+        builder.Property(x => x.PhoneVerifiedAt)
+            .HasColumnName(nameof(Customer.PhoneVerifiedAt)).HasColumnType("datetime2(0)").IsRequired(false).HasPrecision(0);
+        builder.Property(x => x.EmailVerifiedAt)
+            .HasColumnName(nameof(Customer.EmailVerifiedAt)).HasColumnType("datetime2(0)").IsRequired(false).HasPrecision(0);
         builder.Property(x => x.TotalPoints)
             .HasColumnName(nameof(Customer.TotalPoints)).HasColumnType("int").IsRequired();
         builder.Property(x => x.IsActive)
@@ -60,6 +76,8 @@ internal sealed class CustomerConfiguration : IEntityTypeConfiguration<Customer>
 
         builder.HasIndex(x => x.PhoneNumber).HasDatabaseName("UX_Customers_PhoneNumber").IsUnique()
             .HasFilter("[PhoneNumber] IS NOT NULL");
+        builder.HasIndex(x => x.Email).HasDatabaseName("UX_Customers_Email").IsUnique()
+            .HasFilter("[Email] IS NOT NULL");
         builder.HasIndex(x => x.UserId).HasDatabaseName("UX_Customers_UserId").IsUnique()
             .HasFilter("[UserId] IS NOT NULL");
         builder.HasIndex(x => x.IsWalkIn).HasDatabaseName("UX_Customers_IsWalkIn").IsUnique()

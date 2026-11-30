@@ -71,6 +71,14 @@ internal sealed class BookingConfiguration : IEntityTypeConfiguration<Booking>
                 AND ([CompletedAt] IS NULL OR [CompletedAt] >= [CreatedAt])
                 """);
             table.HasCheckConstraint("CK_Bookings_Creator", "[CreatedByUserId] IS NOT NULL OR [Channel] = 'System'");
+            table.HasCheckConstraint("CK_Bookings_ContactSnapshot",
+                """
+                LEN(LTRIM(RTRIM([ContactName]))) > 0
+                AND (([Channel] <> 'Online' AND [ContactPhone] IS NULL)
+                    OR ([ContactPhone] IS NOT NULL AND DATALENGTH([ContactPhone]) = 10 AND LEN([ContactPhone]) = 10
+                        AND [ContactPhone] COLLATE Latin1_General_100_BIN2 LIKE '0%'
+                        AND [ContactPhone] COLLATE Latin1_General_100_BIN2 NOT LIKE '%[^0-9]%'))
+                """);
         });
         builder.HasKey(x => x.Id).HasName("PK_Bookings");
 
@@ -134,6 +142,10 @@ internal sealed class BookingConfiguration : IEntityTypeConfiguration<Booking>
             .HasColumnName(nameof(Booking.CancelledAt)).HasColumnType("datetime2(0)").IsRequired(false).HasPrecision(0);
         builder.Property(x => x.CancelReason)
             .HasColumnName(nameof(Booking.CancelReason)).HasColumnType("nvarchar(250)").IsRequired(false).HasMaxLength(250).IsUnicode();
+        builder.Property(x => x.ContactName)
+            .HasColumnName(nameof(Booking.ContactName)).HasColumnType("nvarchar(100)").IsRequired().HasMaxLength(100).IsUnicode();
+        builder.Property(x => x.ContactPhone)
+            .HasColumnName(nameof(Booking.ContactPhone)).HasColumnType("varchar(20)").IsRequired(false).HasMaxLength(20).IsUnicode(false);
         builder.Property(x => x.Notes)
             .HasColumnName(nameof(Booking.Notes)).HasColumnType("nvarchar(500)").IsRequired(false).HasMaxLength(500).IsUnicode();
         builder.Property(x => x.PriceRevision)

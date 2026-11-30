@@ -1,6 +1,6 @@
 # SRS — Đặc tả yêu cầu hệ thống Quản lý Sân Cầu Lông (Web ASP.NET Core)
 
-*Software Requirements Specification · v2.2.1 · Môn PRN212 · Kế hoạch triển khai hệ thống web*
+*Software Requirements Specification · v2.3 · Môn PRN212 · Kế hoạch triển khai hệ thống web*
 
 | Phiên bản | Nội dung | Trạng thái |
 |---|---|---|
@@ -10,8 +10,9 @@
 | 2.1 | Đồng bộ nghiệp vụ, dữ liệu, bảo mật và roadmap greenfield | Bản trước |
 | 2.2 | Chốt 19 quyết định và hợp đồng schema sau review Day 01 | APPROVED · 30/11/2026 |
 | 2.2.1 | Tu chính D-17a/D-17b về lưu khóa và bằng chứng tài khoản | APPROVED · 30/11/2026 |
+| 2.3 | D-20–D-22: đăng nhập đa định danh/Google, OTP, đặt sân nhiều bước và snapshot liên hệ | APPROVED · 30/11/2026 |
 
-> Baseline v2.2.1 gồm D-17a/D-17b được chủ dự án phê duyệt ngày 30/11/2026. Nguồn xác nhận ghi tại DECISIONS.md. Mốc code AZ-002: 1913568 (33 test đạt theo báo cáo Codex); chưa triển khai AZ-003. .NET 8 chỉ cho PRN212/demo cô lập, production bị chặn cho đến khi dùng runtime còn hỗ trợ.
+> Baseline hiện hành v2.3, nguồn phê duyệt tại DECISIONS.md. AZ-003 v2.2.1 đã nghiệm thu tại `499a1bc`. AZ-003.5 gồm đặc tả và mapping offline; roadmap chỉ rõ các mốc triển khai luồng. .NET 8 chỉ cho PRN212/demo cô lập.
 
 ## 1. Giới thiệu
 
@@ -76,14 +77,14 @@ Chuỗi sân cầu lông 3 chi nhánh cần một hệ thống thống nhất đ
  Quản lý / Admin  ────────────────────┘                │  ├─ SignalR  (đồng bộ lịch realtime)
                                                        │  ├─ Background workers (hủy quá hạn cọc, NoShow, đối soát)
  Ngân hàng ─▶ Nhà cung cấp thông báo ─▶ webhook ───────┤  ├─ Webhook thanh toán (HTTPS công khai)
-                                                       ├──▶ SMTP (tùy chọn: email nhắc cọc/đặt lại mật khẩu)
+                                                       ├──▶ Google OIDC và Email/SMS OTP (fake tại gate demo)
                                                        └──▶ Máy in (qua hộp thoại in của trình duyệt)
 ```
 
 ### 2.3. Các nhóm chức năng
 | Mã | Module | Mô tả ngắn | Vai trò chính |
 |---|---|---|---|
-| M1 | Xác thực & Tài khoản | Đăng nhập, đăng ký, đổi mật khẩu, khóa tạm | Tất cả |
+| M1 | Xác thực & Tài khoản | Đăng nhập đa định danh, Google, OTP, đăng ký, khôi phục, khóa tạm | Tất cả |
 | M2 | Chi nhánh & Sân | CRUD chi nhánh, sân | Admin, Manager |
 | M3 | Người dùng & Nhân sự | Cấp/khóa tài khoản Manager, Staff | Admin, Manager |
 | M4 | Bảng giá, Hạng thẻ, Cấu hình | PriceRule, MembershipTier, SystemSetting | Admin |
@@ -117,10 +118,10 @@ Chuỗi sân cầu lông 3 chi nhánh cần một hệ thống thống nhất đ
 | Mã | Ràng buộc |
 |---|---|
 | C-01 | Nền tảng bắt buộc: .NET 8 LTS, ASP.NET Core, EF Core 8, SQL Server (yêu cầu môn học PRN212). |
-| C-02 | Giữ BR-01…BR-24 và kiểm theo RTM; repo greenfield không có bộ test legacy được xác minh. Test nghiệp vụ module phải xanh trước UI module. |
+| C-02 | Giữ BR-01…BR-29 và kiểm theo RTM; repo greenfield không có bộ test legacy được xác minh. Test nghiệp vụ module phải xanh trước UI module. |
 | C-03 | Mật khẩu băm BCrypt; tuyệt đối không lưu mật khẩu thô. |
 | C-04 | Giao diện tiếng Việt; tiền tệ VND, định dạng `1.234.000 ₫`; ngày `dd/MM/yyyy`, giờ 24h. |
-| C-05 | Chỉ bắt buộc một nhà cung cấp thông báo chuyển khoản (có môi trường thử; phí vận hành do chủ sân quyết định – D-01); không dùng SMS trả phí trong v1.0. |
+| C-05 | Chỉ bắt buộc một nhà cung cấp thông báo chuyển khoản (có môi trường thử; phí vận hành do chủ sân quyết định – D-01); Email/SMS OTP dùng Fake Provider trong Dev/test; provider thật cần qua gate AZ-029. |
 | C-06 | Hệ thống không giữ tiền và không xử lý thẻ: tiền chuyển khoản đi thẳng vào tài khoản ngân hàng của chủ sân. |
 
 ### 2.7. Giả định
@@ -129,7 +130,7 @@ Chuỗi sân cầu lông 3 chi nhánh cần một hệ thống thống nhất đ
 | A-01 | Một múi giờ vận hành duy nhất Asia/Ho_Chi_Minh (UTC+7); giờ chơi và mốc nghiệp vụ lưu datetime2 giờ Việt Nam, chuyển đổi rõ ràng từ timestamp ngân hàng có offset; không phụ thuộc timezone máy chủ. |
 | A-02 | Giờ mở/đóng cửa cố định 06:00–24:00, chưa cấu hình riêng theo chi nhánh hay ngày lễ. |
 | A-03 | Thanh toán tại quầy do nhân viên xác nhận (tiền mặt/chuyển khoản); chuyển khoản của khách đặt online được tự động xác nhận (M12). Không tích hợp cổng thanh toán thẻ/ví; không tự hoàn tiền. |
-| A-04 | SĐT khi đăng ký trùng hồ sơ khách vãng lai chưa liên kết tài khoản: **không tự liên kết**, hướng dẫn liên hệ quầy. |
+| A-04 | Email/SĐT khi đăng ký trùng hồ sơ khách vãng lai chưa liên kết tài khoản: **không tự liên kết**, hướng dẫn liên hệ quầy. |
 | A-05 | Lịch cố định sinh Pending nếu cọc >0, Confirmed nếu cọc 0; thu cọc từng đơn, không đổi từng đơn Fixed. |
 | A-06 | Walk-in không yêu cầu cọc (`DepositAmount = 0`), thanh toán khi kết thúc; gắn hồ sơ khách chọn/tạo nhanh hoặc hồ sơ "Khách lẻ" (vì `Booking.CustomerId` không null). |
 | A-07 | BookingCode BK{yyyyMMdd}-{seq:D3} theo ngày chơi lúc tạo, bất biến khi đổi lịch; sequence atomic, D3 độ rộng tối thiểu. |
@@ -143,7 +144,7 @@ Chuỗi sân cầu lông 3 chi nhánh cần một hệ thống thống nhất đ
 
 ### 2.8. Ngoài phạm vi (v1.0)
 - Thanh toán bằng thẻ/ví điện tử qua cổng (VNPay, MoMo, ZaloPay) và tự động hoàn tiền.
-- Ứng dụng di động native; push notification; SMS/Zalo OA.
+- Ứng dụng di động native, push notification, SMS tiếp thị và Zalo OA. SMS OTP thuộc M1.
 - Quản lý kho/dịch vụ phụ (bán nước, cho thuê vợt), lương nhân viên.
 - Giá động theo ngày lễ/khuyến mãi/voucher; đa ngôn ngữ giao diện (chỉ chuẩn bị resource file).
 - Đa tenant (nhiều doanh nghiệp độc lập trên cùng hệ thống).
@@ -189,11 +190,16 @@ Chuỗi sân cầu lông 3 chi nhánh cần một hệ thống thống nhất đ
 | UC-33 | Xử lý thông báo chuyển khoản | Hệ thống | M12 | M |
 | UC-34 | Đối soát giao dịch ngân hàng | Manager, Admin | M12 | M |
 | UC-35 | Cấu hình tài khoản nhận tiền | Admin | M12 | M |
+| UC-36 | Google Login và đăng ký lần đầu | Guest | M1 | M |
+| UC-37 | Xác thực/thay đổi email hoặc SĐT | Guest trong luồng đăng ký, Customer sở hữu hồ sơ | M1/M9 | M |
+| UC-38 | Khôi phục mật khẩu bằng OTP | Guest (Customer) | M1 | M |
+| UC-39 | Liên kết hoặc gỡ phương thức đăng nhập | Customer | M1 | M |
+| UC-40 | Cập nhật phone tài khoản khi đặt sân | Customer | M8/M9 | M |
 
 ### 3.2. Phân rã theo actor
 ```
-Guest      : UC-03, UC-01, xem /prices và thông tin chi nhánh
-Customer   : UC-01,02,04  UC-23,24,25,26  UC-32  UC-20 (đơn của mình)  UC-21
+Guest      : UC-03, UC-01, UC-36,37,38, xem /prices và thông tin chi nhánh
+Customer   : UC-01,02,04  UC-23,24,25,26  UC-32,37,39,40  UC-20 (đơn của mình)  UC-21
 Staff      : UC-01,02,04  UC-11,12,13,14,15  UC-16,17,18,19,20,21  UC-22
 Manager    : mọi UC của Staff + UC-06, UC-07 (trong chi nhánh mình) + UC-27,28 + UC-34 (chi nhánh mình)
 Admin      : mọi UC của Manager (toàn hệ thống) + UC-05,08,09,10,31,35
@@ -207,18 +213,23 @@ Mỗi yêu cầu có tiêu chí nghiệm thu (AC) kiểm chứng được. Mọi
 ### 4.1. M1 – Xác thực & Tài khoản
 | ID | Yêu cầu | Ưu tiên | Tiêu chí nghiệm thu |
 |---|---|---|---|
-| FR-AUTH-01 | Đăng nhập bằng tên đăng nhập + mật khẩu. Admin/Manager/Staff vào `/ops/schedule`, Customer vào `/portal/search`. | M | Sai thông tin → thông báo chung "Tên đăng nhập hoặc mật khẩu không đúng", không lộ tài khoản có tồn tại hay không. |
-| FR-AUTH-02 | Mật khẩu băm BCrypt (work factor ≥ 11); không lưu, không ghi log mật khẩu thô. | M | Cột `PasswordHash` bắt đầu bằng `$2`; log không chứa mật khẩu. |
+| FR-AUTH-01 | Admin/Manager/Staff dùng username + mật khẩu; Customer dùng username hoặc email/SĐT đã xác thực + mật khẩu, hoặc Google OIDC. Chuyển đích theo vai trò. | M | Phân giải duy nhất theo R6; sai, mơ hồ hoặc chưa verified → lỗi chung; OTP không thay mật khẩu lúc đăng nhập. |
+| FR-AUTH-02 | Mật khẩu local băm BCrypt (work factor ≥11), không lưu/log thô. `PasswordHash` có thể NULL chỉ cho Customer Google-only. | M | Hash local hợp lệ; tài khoản vận hành có hash; Google-only không đi qua BCrypt thành công. |
 | FR-AUTH-03 | Khóa tạm 15 phút sau 5 lần sai liên tiếp; Admin có thể mở khóa sớm. | M | Lần sai thứ 6 báo bị khóa dù nhập đúng; sau 15 phút đăng nhập lại được. |
 | FR-AUTH-04 | Tài khoản `IsActive = false` không đăng nhập được; phiên đang mở bị vô hiệu trong ≤ 60 giây. | M | Khóa tài khoản đang online → thao tác kế tiếp bị chuyển về trang đăng nhập. |
 | FR-AUTH-05 | Đăng xuất bằng `POST` có token chống CSRF, hủy cookie phiên. | M | Sau đăng xuất, nút Back không xem lại được trang cần quyền (`Cache-Control: no-store`). |
-| FR-AUTH-06 | Đăng ký khách hàng: họ tên, SĐT (duy nhất – BR-20), email (tùy chọn), tên đăng nhập, mật khẩu ≥ 8 ký tự gồm chữ và số. Tạo đồng thời tài khoản Customer và hồ sơ khách hạng thấp nhất. | M | SĐT trùng → báo lỗi; thành công → hạng Đồng, 0 điểm, đăng nhập được. |
-| FR-AUTH-07 | SĐT trùng hồ sơ vãng lai chưa liên kết tài khoản: không tự liên kết, hướng dẫn liên hệ quầy (A-04). | S | Thông báo rõ; không lộ họ tên chủ hồ sơ. |
-| FR-AUTH-08 | Đổi mật khẩu (nhập mật khẩu cũ); vô hiệu mọi phiên khác của tài khoản. | M | Phiên ở thiết bị khác bị đăng xuất. |
+| FR-AUTH-06 | Đăng ký email+mật khẩu, SĐT+mật khẩu hoặc Google. Họ tên và ít nhất một liên hệ xác thực bắt buộc; từng liên hệ chỉ dùng sau khi xác thực. Local yêu cầu mật khẩu và xác nhận khớp, ≥8 ký tự có chữ/số; username nội bộ tự sinh. | M | Tạo User/Customer Đồng, 0 điểm cùng transaction sau xác thực, thêm ExternalLogin khi Google. Liên hệ thứ hai chưa verified chỉ giữ trong flow tạm. Pending registration không giữ chỗ liên hệ. |
+| FR-AUTH-07 | Email/SĐT trùng hồ sơ khác không tự gắn tài khoản hoặc hồ sơ vãng lai (A-04). | M | Hướng dẫn kênh hỗ trợ phù hợp, không lộ danh tính chủ hồ sơ. |
+| FR-AUTH-08 | Đổi mật khẩu xác thực lại bằng mật khẩu cũ khi có, hoặc proof Google cho bước thiết lập local theo UC-39. Đổi/reset mật khẩu cập nhật SecurityStamp và vô hiệu phiên khác. | M | Phiên thiết bị khác mất hiệu lực trong ≤60 giây. |
 | FR-AUTH-09 | Tài khoản do Admin/Manager cấp hoặc đặt lại buộc đổi mật khẩu ở lần đăng nhập đầu. | S | Chưa đổi thì mọi trang khác đều chuyển về trang đổi mật khẩu. |
-| FR-AUTH-10 | Quên mật khẩu qua email (token dùng một lần, hiệu lực 30 phút). | C | Cần SMTP; token dùng lần 2 bị từ chối. |
+| FR-AUTH-10 | Customer khôi phục mật khẩu qua email hoặc SĐT đã xác thực, với challenge `ResetPassword` và phản hồi chống dò tài khoản. Quy trình reset của nhân sự giữ FR-USR-04. | M | OTP đúng scope cho phép đặt mật khẩu mới một lần; mã registration không dùng reset; SecurityStamp đổi khi commit. |
 | FR-AUTH-11 | "Ghi nhớ đăng nhập": chỉ Customer (14 ngày); vai trò vận hành không có tùy chọn này. | S | Cookie Admin/Manager/Staff luôn là phiên hết hạn trượt ngắn. |
 | FR-AUTH-12 | Chưa đăng nhập → chuyển `/account/login?returnUrl=`; thiếu quyền → trang 403. `returnUrl` chỉ nhận đường dẫn nội bộ. | M | `returnUrl=https://evil.com` bị bỏ qua. |
+| FR-AUTH-13 | Google chỉ cho Customer; xác minh token/flow phía server, nhận diện bằng Google Subject, không cấp quyền từ claim. Email Google đáng tin theo R6/SDS §8.1 được dùng mà không gửi thêm email OTP. | M | Callback sai issuer/audience/state/nonce bị từ chối; Google email trùng không tự liên kết. |
+| FR-AUTH-14 | OTP dùng chung cho đăng ký, xác thực/đổi email, xác thực/đổi SĐT và reset. Sáu chữ số ngẫu nhiên mật mã, hạn đúng 15 phút, HMAC có phiên bản, scope gắn User/phiên, đích, channel, purpose và thao tác. | M | Mã sai scope, quá hạn, đã dùng, invalidated hoặc hết lượt đều thất bại. Hai request song song chỉ consume một lần. |
+| FR-AUTH-15 | Server kiểm tối thiểu 30 giây trước resend; lỗi/timeout vẫn tính quota và giữ mã cũ; tối đa 5 lần sai/challenge, 5 suất gửi/giờ/đích/mục đích và giới hạn IP/tài khoản. Resend thành công vô hiệu mã cũ; bộ đếm tích lũy không reset. | M | Kiểm biên 30s, 15 phút, commit lần sai thứ 5, suất thứ 6, resend lỗi giữ mã cũ và callback muộn không kích hoạt challenge. |
+| FR-AUTH-16 | Customer liên kết/gỡ phương thức xác thực chỉ khi chứng minh cả AeroZone và Google, mọi thay đổi khóa theo scope và cập nhật stamp. Không gỡ phương thức cuối hoặc dùng external identity cho vai trò vận hành. | M | Trùng subject, khác chủ, replay hoặc gỡ phương thức cuối đều từ chối. |
+| FR-AUTH-17 | Email OTP Provider và SMS OTP Provider tách riêng. Fake chỉ Dev/test; Production từ chối Fake; secrets ngoài Git và redaction OTP/token. | M | Dev/test dùng fake; cấu hình Production với fake thất bại; provider thật qua gate AZ-029. |
 
 ### 4.2. M2 – Chi nhánh & Sân đấu
 | ID | Yêu cầu | Ưu tiên | Tiêu chí nghiệm thu |
@@ -280,6 +291,7 @@ Mỗi yêu cầu có tiêu chí nghiệm thu (AC) kiểm chứng được. Mọi
 | FR-BKG-07 | Tạo nhanh khách: họ tên + SĐT duy nhất. | M | SĐT trùng → gợi ý chọn hồ sơ đã có. |
 | FR-BKG-08 | Danh sách đơn: lọc ngày/trạng thái/sân/mã/SĐT, sắp xếp, phân trang, phạm vi theo chi nhánh. | M | Staff chỉ thấy đơn chi nhánh mình. |
 | FR-BKG-09 | Chi tiết giá block, lịch sử thanh toán/trạng thái. | S | Round tổng block khớp OriginalAmount; hiển thị chênh làm tròn. |
+| FR-BKG-10 | Lưu ContactName/ContactPhone lúc tạo Booking. Online bắt buộc phone, tại quầy gồm ngoại lệ walk-in khách lẻ. | M | Đổi profile/đổi lịch không đổi liên hệ của đơn cũ. |
 | FR-FIX-01 | Đăng ký lịch cố định: sân, khách, thứ, giờ, ngày bắt đầu → sinh đơn cho 4 tuần kế tiếp (BR-18). | M | Sinh đúng 4 đơn khi không xung đột. |
 | FR-FIX-02 | Mỗi tuần kiểm BR-01..05 độc lập; tuần xung đột bị bỏ qua, màn hình kết quả nêu rõ tuần tạo được/bị bỏ và lý do. | M | Trùng 1 tuần → tạo 3, bỏ 1, báo lý do. |
 | FR-FIX-03 | Hủy lịch cố định (BR-19): hủy đơn tương lai chưa check-in, giữ nguyên đơn quá khứ; hoàn cọc từng đơn theo BR-14. | M | Đơn `Completed` không bị đổi. |
@@ -308,16 +320,19 @@ Mỗi yêu cầu có tiêu chí nghiệm thu (AC) kiểm chứng được. Mọi
 ### 4.8. M8 – Cổng khách hàng
 | ID | Yêu cầu | Ưu tiên | Tiêu chí nghiệm thu |
 |---|---|---|---|
-| FR-POR-01 | Tìm sân trống: chọn chi nhánh, ngày, giờ bắt đầu, thời lượng → danh sách sân thỏa đồng thời BR-01..05 (kể cả Gap Rule), kèm giá, chiết khấu, tiền cọc. | M | Sân sẽ vi phạm Gap Rule không xuất hiện. |
+| FR-POR-01 | Chọn chi nhánh/ngày, xem lưới sân và slot 30 phút, chọn slot liên tục. Kiểm BR-01…05 và lead time, hiển thị sân/giờ/thời lượng/giá gốc/giảm giá/tổng/cọc. | M | Nút Tiếp theo giữ draft, chưa tạo Booking; ô không hợp lệ không chọn được. |
 | FR-POR-02 | Khi không còn sân phù hợp, gợi ý tối đa 3 khung giờ gần nhất còn trống. | C | – |
 | FR-POR-03 | Online Pending hoặc Confirmed nếu cọc 0; deadline D/H theo R1, chọn cọc quầy hoặc chuyển khoản nếu có config. | M | Hạn cọc không vượt Start; cọc 0 không cần QR. |
 | FR-POR-04 | Lịch sử đơn, lọc theo trạng thái, xem chi tiết. Chỉ thấy đơn của mình; đổi ID sang đơn người khác → 404. | M | Test chống IDOR cho mọi route có `{id}`. |
 | FR-POR-05 | Tự hủy trước Start, preview hoàn/giữ theo snapshot policy R2. | M | Hiển thị số tiền thật được giữ/hoàn. |
 | FR-POR-06 | Đổi lịch sang ngày/giờ khác (UC-21). | S | – |
 | FR-POR-07 | Trang điểm thưởng: huy hiệu hạng, % chiết khấu, thanh tiến trình lên hạng, bảng biến động điểm có phân trang. | M | Số liệu khớp `PointTransactions`. |
-| FR-POR-08 | Hồ sơ cá nhân: sửa họ tên, email; đổi SĐT phải qua BR-20. | S | – |
+| FR-POR-08 | Chủ hồ sơ được sửa họ tên, thêm/xác thực/thay đổi email hoặc SĐT theo R6. Đổi định danh yêu cầu xác thực lại, xác minh đích mới và cập nhật SecurityStamp. | M | Đích cũ còn hiệu lực cho đến commit, OTP sai/hết hạn không sửa hồ sơ, không bỏ liên hệ verified cuối. |
 | FR-POR-09 | Nhắc cọc: banner trong ứng dụng; email nếu có SMTP. | C | – |
 | FR-POR-10 | Giới hạn Online Pending theo MaxPendingPerCustomer, kể cả song song. | S | Đơn vượt giới hạn bị từ chối. |
+| FR-POR-11 | Form xác nhận hiển thị branch, sân, ngày/giờ, thời lượng, người liên hệ, số điện thoại bắt buộc, ghi chú, giá/chiết khấu/tổng/cọc, phương thức thanh toán và chính sách hủy/hoàn. | M | Autofill SĐT hồ sơ nếu có và cho sửa. Server tính lại giá, kiểm quyền/sân trống khi xác nhận. |
+| FR-POR-12 | Checkbox cập nhật số vào tài khoản luôn hiển thị, mặc định tắt. Khi bật và số chưa verified hoặc khác số verified, yêu cầu SMS OTP ChangePhone gắn với draft; giữ nguyên draft. | M | Tắt: lưu snapshot riêng, không OTP. Số verified không đổi: không OTP. Số thuộc hồ sơ khác hoặc OTP lỗi: không đổi profile. Commit Booking/profile/consume/stamp cùng transaction hoặc rollback hết. |
+| FR-POR-13 | Sau xác nhận chuyển sang VietQR/quầy theo R1/R4, rồi hiển thị mã đơn, sân, lịch, liên hệ, tổng/cọc và trạng thái. | M | Bước thanh toán không đổi D/H, PayRef hay máy trạng thái. |
 
 ### 4.9. M9 – Hội viên & Khách hàng
 | ID | Yêu cầu | Ưu tiên | Tiêu chí nghiệm thu |
@@ -328,6 +343,7 @@ Mỗi yêu cầu có tiêu chí nghiệm thu (AC) kiểm chứng được. Mọi
 | FR-LOY-04 | Admin điều chỉnh điểm thủ công (± có lý do, ghi `PointTransaction` và audit). | C | – |
 | FR-CUS-01 | Tạo/sửa/tìm khách theo R3; exact phone lookup tối thiểu để đặt liên chi nhánh. | M | Không lộ lịch sử/PII ngoài phạm vi. |
 | FR-CUS-02 | Admin soft-delete theo R3, không xóa cứng. | M | Khách inactive không đặt mới, lịch sử còn. |
+| FR-CUS-03 | CRUD hồ sơ thường của Admin/Manager/Staff không được ghi đè, xóa hoặc đổi email/SĐT của Customer liên kết User, đặt hay sao chép PhoneVerifiedAt/EmailVerifiedAt, hoặc đổi đích OTP khôi phục. Chỉ chủ tài khoản qua reauthentication và verification mới đổi liên hệ tài khoản. Hồ sơ chưa liên kết vẫn quản lý theo R3 và không cấp định danh đăng nhập. | M | Thử ghi đè, xóa liên hệ, timestamp hoặc đích khôi phục qua CRUD đều bị từ chối. Booking.ContactPhone đã lưu giữ nguyên. |
 
 ### 4.10. M10 – Báo cáo & Thống kê
 | ID | Yêu cầu | Ưu tiên | Tiêu chí nghiệm thu |
@@ -396,7 +412,7 @@ Các use case dưới đây có rủi ro nghiệp vụ cao nhất. Use case CRUD
 |---|---|
 | Actor | Guest (trở thành Admin/Manager/Staff/Customer) |
 | Tiền điều kiện | Tài khoản tồn tại, `IsActive = true`, không bị khóa tạm |
-| Luồng chính | 1) Nhập tên đăng nhập, mật khẩu. 2) Kiểm tra BCrypt. 3) Reset bộ đếm sai. 4) Tạo phiên chứa Id, Role, BranchId, CustomerId. 5) Chuyển trang đích theo vai trò (hoặc `returnUrl` nội bộ). |
+| Luồng chính | 1) Nhập định danh và mật khẩu, hoặc đi UC-36 nếu Customer. 2) Server resolve duy nhất theo R6, kiểm BCrypt/active/lockout. 3) Reset bộ đếm mật khẩu sai khi login local thành công. 4) Tạo cookie từ role/scope nội bộ. 5) Điều hướng đích hợp lệ theo vai trò. |
 | Luồng thay thế | Tài khoản bắt buộc đổi mật khẩu → chuyển trang đổi mật khẩu trước. |
 | Ngoại lệ | Sai thông tin: tăng bộ đếm, ghi audit, thông báo chung. Sai 5 lần: khóa 15 phút (`AUTH_LOCKED`). Tài khoản ngưng: thông báo chung (không nói "đã bị khóa"). |
 | Hậu điều kiện | Cookie phiên `HttpOnly; Secure; SameSite=Lax`. |
@@ -463,9 +479,19 @@ Các use case dưới đây có rủi ro nghiệp vụ cao nhất. Use case CRUD
 | Mục | Nội dung |
 |---|---|
 | Actor | Customer |
-| Luồng chính | 1) Chọn chi nhánh, ngày, giờ, thời lượng (UC-23). 2) Chọn sân trống, xem giá/cọc. 3) Xác nhận đặt và chọn phương thức cọc. 4) Hệ thống tạo đơn Pending hoặc Confirmed nếu cọc 0, `Channel = Online` trong giao dịch Serializable. 5a) Chọn chuyển khoản → UC-32. 5b) Chọn thanh toán tại quầy → trang xác nhận với mã đơn, số cọc, hạn chót. |
+| Luồng chính | 1) Chọn slot liên tục trên lưới UC-23, xem giá rồi Tiếp theo giữ draft. 2) Điền form, chọn thanh toán, dùng UC-40 nếu cập nhật phone và xác nhận. Server kiểm lại quyền, lịch/giá và tạo đơn trong Serializable. 3) Thanh toán VietQR UC-32 hoặc tại quầy, áp dụng R1/R4. 4) Trang kết quả hiển thị mã đơn, sân/lịch, liên hệ, giá/cọc và trạng thái. |
 | Ngoại lệ | Sân vừa bị đặt (quay lại danh sách, làm mới); đã đạt giới hạn Online Pending; hồ sơ bị khóa. |
 | Hậu điều kiện | Nếu quá hạn cọc: UC-29 tự hủy. |
+
+### UC-03, UC-36–UC-40 – Đăng ký, liên hệ và cập nhật số khi đặt sân
+| UC | Luồng và kết quả | Nhánh từ chối |
+|---|---|---|
+| UC-03 | Guest nhập họ tên và đăng ký local với email hoặc SĐT, xác nhận mật khẩu, xác thực ít nhất một liên hệ qua UC-37. Commit User/Customer Đồng, 0 điểm. Google đi UC-36. | Trùng liên hệ, challenge lỗi hoặc tạo thất bại thì không tạo tài khoản. |
+| UC-36 | Callback Google dùng subject đã xác minh. Identity đã liên kết vào tài khoản Customer hiện có; nếu mới, hoàn tất họ tên và ít nhất một liên hệ đã xác thực rồi commit cùng ExternalLogin. | Callback lỗi, tài khoản không hoạt động, subject trùng hoặc đích thuộc hồ sơ khác; không tự gắn hồ sơ. |
+| UC-37 | Guest giữ flow đăng ký. Customer đang đổi định danh xác thực lại, gửi/nhập/resend OTP đúng purpose và đích, chỉ thay giá trị khi commit. | Sai/quá hạn/đã dùng/sai ràng buộc/đạt giới hạn giữ liên hệ cũ. |
+| UC-38 | Yêu cầu reset qua liên hệ đã xác thực. Xác minh ResetPassword, nhận mật khẩu và xác nhận hợp lệ, consume và cập nhật stamp cùng transaction. | Phản hồi khởi tạo đồng nhất, mã sai scope không reset. |
+| UC-39 | Customer xác thực lại AeroZone rồi chứng minh Google identity trong cùng flow để gắn; khi gỡ phải còn phương thức dùng được. | Subject đã thuộc User khác, thiếu proof, stale flow hoặc gỡ phương thức cuối. |
+| UC-40 | Tùy chọn mặc định tắt. Khi bật và cần đổi số, lưu draft, xác thực lại và dùng SMS OTP ChangePhone. Chỉ sau xác nhận đặt sân thành công mới commit số, verified stamp và SecurityStamp. | Số đã thuộc hồ sơ khác, flow sai, OTP lỗi hoặc booking thất bại không sửa hồ sơ. |
 
 ### UC-08 – Cấu hình bảng giá
 | Mục | Nội dung |
@@ -520,11 +546,16 @@ Admin cấu hình theo R3/R4/D-17b, kiểm cặp BIN và số tài khoản chu�
 | BR-17 | Điều chỉnh điểm ròng | delta=target-sum ledger booking; chỉ ghi delta khác 0, TotalPoints>=0 | – |
 | BR-18 | Lịch cố định sinh 4 tuần, mỗi tuần kiểm BR-01..05 | – | `FIX_ALL_CONFLICT` |
 | BR-19 | Hủy lịch cố định: hủy đơn tương lai chưa chơi, giữ đơn quá khứ | – | – |
-| BR-20 | Phone duy nhất kể cả soft-delete | filtered unique PhoneNumber khác NULL; NULL chỉ khách lẻ | CUS_PHONE_DUP |
+| BR-20 | Email và SĐT chuẩn hóa duy nhất kể cả soft-delete | Filtered unique từng cột có giá trị. Có thể chỉ có một liên hệ; khách lẻ không có liên hệ. | CUS_PHONE_DUP / CUS_CONTACT_DUP |
 | BR-21 | Xóa mềm khách hàng | `IsActive = false`, cấm `DELETE` | – |
 | BR-22 | Hạn cọc Online Pending | now>=H hủy, hoàn toàn bộ; Counter/System Pending hủy tại Start theo R1 | – |
 | BR-23 | NoShow Confirmed chưa check-in | now>Start+snapshot grace hoặc now>=End; giữ tối đa cọc, hoàn dư | – |
 | BR-24 | Ghi nhận chuyển khoản tự động cho đơn online theo PayRef; số tiền và đơn **chỉ lấy từ thông báo đã xác thực** của nhà cung cấp | Bảng quyết định 6.4 | – |
+| BR-25 | Định danh đăng nhập phân giải duy nhất và liên kết hai phía | R6; giữ tối thiểu một phương thức; không nhận vai trò vận hành qua Google | AUTH_INVALID |
+| BR-26 | OTP scope, single-use, expiry, attempts, resend và giới hạn tích lũy | R6; 15 phút, 30 giây, 5 lần sai/challenge và 5 suất/giờ | AUTH_OTP_INVALID / AUTH_OTP_LIMIT |
+| BR-27 | Đổi liên hệ có proof đích mới, cập nhật stamp khi commit | R6; không ghi đè trước verify, duy trì liên hệ verified cuối | CUS_CONTACT_DUP |
+| BR-28 | Preview/draft không giữ sân, xác nhận tính lại server-side | R7 và R1 | BKG_OVERLAP |
+| BR-29 | Snapshot liên hệ, cập nhật phone tài khoản cùng Booking | R7; phone online bắt buộc, checkbox tắt không OTP | BKG_CONTACT_REQUIRED |
 
 ### 6.2. Máy trạng thái của đơn
 | Từ | Sang | Điều kiện |
@@ -590,7 +621,7 @@ Chi tiết R4, including gán tay, trạng thái Received và Resolved.
 |---|---|
 | DC-01 | `Users.Username` duy nhất (không phân biệt hoa thường). `BranchId` bắt buộc với Manager/Staff, `NULL` với Admin/Customer (CHECK). |
 | DC-02 | `Courts`: `UNIQUE(BranchId, Name)`. |
-| DC-03 | PhoneNumber unique khi không NULL; NULL chỉ walk-in singleton; UserId unique khi không NULL. |
+| DC-03 | PhoneNumber, Email và UserId unique khi khác NULL; khách lẻ singleton. Hồ sơ có UserId cần ít nhất một verified contact; verified timestamp phải có đích tương ứng. |
 | DC-04 | PriceRules: 360<=StartMinute<EndMinute<=1440, bội 30, giá >=0; coverage bằng service. |
 | DC-05 | `Bookings.BookingCode` duy nhất; `EndTime > StartTime`; `FinalAmount ≥ 0`, `0 ≤ DepositAmount ≤ FinalAmount`, `PaidAmount ≥ 0`; `PayRef` duy nhất khi khác NULL. |
 | DC-06 | `Status`, `BookingType`, `Channel`, `PaymentMethod`, `PaymentType`, `DayType`, `Role` chỉ nhận giá trị thuộc tập định nghĩa. |
@@ -599,9 +630,13 @@ Chi tiết R4, including gán tay, trạng thái Received và Resolved.
 | DC-09 | Không hard-delete nghiệp vụ; app account không DDL/DELETE bảng nghiệp vụ; Payments/PointTransactions/AuditLogs append-only (retention được quản lý riêng). |
 | DC-10 | Mọi khóa ngoại dùng `ON DELETE NO ACTION`. |
 | DC-11 | Unique Provider+ProviderTxnId; inbox durable trước xử lý; duplicate không ghi đè. BIN có thể NULL; đối soát tay và tự động dùng hai quan hệ riêng theo D-17b. |
+| DC-12 | PasswordHash nullable chỉ cho Customer; vai trò vận hành có hash. ExternalLogins unique theo Provider+Subject và UserId+Provider. Có phương thức đăng nhập khả dụng là bất biến liên bảng do service. |
+| DC-13 | VerificationChallenges có rowversion, binding, thời gian/attempt/terminal CHECK, filtered unique cho flow còn mở và index cửa sổ gửi. Atomic consume và quota là service/transaction. |
+| DC-14 | Booking có ContactName và ContactPhone snapshot; Online bắt buộc phone. Phone nếu có theo form chuẩn; snapshot không đổi theo profile. |
+| DC-15 | Đổi liên hệ đã xác thực, reset và link thực thi theo ownership và SecurityStamp. Với UC-40, consume/chuyển định danh/tạo Booking cùng transaction. |
 
 ### 7.2. Thực thể và dữ liệu vận hành web
-17 bảng, cột, nullability, PK/FK, index, CHECK, enum và settings được định nghĩa duy nhất tại [DATABASE_DESIGN.md](DATABASE_DESIGN.md). Các nhóm chính: booking policy/account/price revision; payment ledger và refund obligation; bank inbox + manual reconciliation; point ledger; audit lifecycle/receipt idempotency; user security stamp; DataProtection keys. Request key/hash lưu audit receipt, không là cột Payments.IdempotencyKey. Không thêm bảng slot riêng.
+19 bảng, cột, nullability, PK/FK, index, CHECK, enum và settings được định nghĩa duy nhất tại [DATABASE_DESIGN.md](DATABASE_DESIGN.md). Các nhóm chính: booking policy/account/price revision; payment ledger và refund obligation; bank inbox + manual reconciliation; point ledger; audit lifecycle/receipt idempotency; user security stamp, verified contacts, ExternalLogins và VerificationChallenges; DataProtection keys. Request key/hash lưu audit receipt, không là cột Payments.IdempotencyKey. Không thêm bảng slot riêng.
 
 ### 7.3. Lưu trữ, sao lưu, bảo vệ dữ liệu
 - **Quy mô seed**: ≈ 18 sân × 18 giờ/ngày; dưới 150.000 đơn/năm. SQL Server Express đủ dùng; khuyến nghị bản Standard khi chạy thật 3 chi nhánh.
@@ -616,7 +651,7 @@ Chi tiết R4, including gán tay, trạng thái Received và Resolved.
 |---|---|---|---|
 | Trang chủ, chi nhánh | `/` | Guest, tất cả | Công khai |
 | Bảng giá công khai | `/prices` | Guest, tất cả | Công khai |
-| Đăng nhập / Đăng ký | `/account/login`, `/account/register` | Guest | Giới hạn tần suất |
+| Đăng nhập / Đăng ký / Khôi phục | `/account/login`, `/account/register`, `/account/recovery` | Guest | Google cho Customer; chọn Email/SMS và resend/expiry. |
 | Đổi mật khẩu, hồ sơ | `/account/password`, `/account/profile` | Đã đăng nhập | – |
 | Lịch sân | `/ops/schedule` | Admin, Manager, Staff | Màn hình chính của lễ tân |
 | Danh sách đơn / chi tiết | `/ops/bookings`, `/ops/bookings/{id}` | Admin, Manager, Staff | Theo chi nhánh |
@@ -631,7 +666,7 @@ Chi tiết R4, including gán tay, trạng thái Received và Resolved.
 | Đối soát chuyển khoản | `/manage/bank-transactions` | Admin, Manager | Manager theo chi nhánh |
 | Nhật ký hoạt động | `/manage/audit-logs` | Admin | – |
 | Báo cáo | `/reports` | Admin, Manager | – |
-| Tìm sân trống | `/portal/search` | Customer | – |
+| Lưới trống / Form / Thanh toán / Kết quả | `/portal/search`, `/portal/booking/confirm`, chi tiết đơn | Customer | Các bước UC-24/40; form mobile giữ draft qua OTP. |
 | Đơn của tôi / Thanh toán | `/portal/bookings`, `/portal/bookings/{id}` (+ `/qr.png`, `/payment-status`) | Customer | Chống IDOR |
 | Điểm thưởng | `/portal/loyalty` | Customer | – |
 | Webhook ngân hàng | `/webhooks/bank/{provider}` | Nhà cung cấp (khóa API) | Không dùng cookie |
@@ -650,7 +685,7 @@ Chi tiết R4, including gán tay, trạng thái Received và Resolved.
 |---|---|
 | SQL Server | `Microsoft.Data.SqlClient`; tài khoản ứng dụng quyền tối thiểu (không DDL ở Production) |
 | Nhà cung cấp thông báo chuyển khoản | Gọi webhook HTTPS tới hệ thống; (tùy chọn) hệ thống gọi API liệt kê giao dịch để đối soát |
-| SMTP (tùy chọn) | Email nhắc cọc/đặt lại mật khẩu/cảnh báo đối soát; tắt được bằng cấu hình |
+| Google OIDC, Email/SMS OTP | Adapter riêng, fake Dev/test và real gate AZ-029; SMTP nhắc cọc/cảnh báo vẫn tùy chọn. |
 | Máy in | Gián tiếp qua hộp thoại in của trình duyệt |
 | Giao thức | HTTPS (TLS ≥ 1.2); WebSocket (SignalR) kèm tự dự phòng long polling |
 
@@ -684,11 +719,11 @@ Chi tiết R4, including gán tay, trạng thái Received và Resolved.
 | NFR-SEC-04 | Token chống CSRF cho mọi `POST/PUT/DELETE` có dùng cookie (kể cả AJAX). Webhook không dùng cookie nên xác thực bằng khóa/chữ ký. | A01 |
 | NFR-SEC-05 | Mã hóa đầu ra mặc định của Razor; cấm `Html.Raw` với dữ liệu người dùng; CSP chặn script ngoài danh sách cho phép. | A03 |
 | NFR-SEC-06 | Truy vấn tham số hóa; cấm nối chuỗi SQL. | A03 |
-| NFR-SEC-07 | Giới hạn tần suất: đăng nhập 10 lần/phút/IP; đăng ký 5 lần/giờ/IP; API đặt sân 30 lần/phút/người dùng; webhook có nhóm riêng. | A07, A04 |
+| NFR-SEC-07 | Login 10 lần/phút/IP, đăng ký 5 lần/giờ/IP, đặt sân 30 lần/phút/người dùng; webhook có nhóm riêng. OTP có giới hạn IP/tài khoản và cửa sổ gửi theo R6. | A07, A04 |
 | NFR-SEC-08 | Tiêu đề bảo mật: HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `frame-ancestors 'none'`. | A05 |
-| NFR-SEC-09 | Bí mật (chuỗi kết nối, khóa webhook, mật khẩu SMTP) nằm ngoài mã nguồn: biến môi trường/User Secrets/kho khóa. | A02, A05 |
+| NFR-SEC-09 | Bí mật (chuỗi kết nối, khóa webhook, mật khẩu SMTP, Google client secret, OTP HMAC keys, Email/SMS credentials) nằm ngoài mã nguồn: biến môi trường/User Secrets/kho khóa. | A02, A05 |
 | NFR-SEC-10 | Không dùng mật khẩu mặc định ở Production; dữ liệu mẫu và mật khẩu `123456` chỉ nạp ở Development/Staging. | A07 |
-| NFR-SEC-11 | Không ghi log mật khẩu, token, khóa webhook; che bớt SĐT/email và nội dung chuyển khoản. | A09 |
+| NFR-SEC-11 | Không ghi log mật khẩu, OTP, OAuth token, HMAC/khóa webhook; che bớt SĐT/email và nội dung chuyển khoản. | A09 |
 | NFR-SEC-12 | Thông báo lỗi không lộ chi tiết nội bộ; mã tương quan để tra log. | A05 |
 | NFR-SEC-13 | Quét lỗ hổng phụ thuộc định kỳ, ghim phiên bản thư viện JS, tự host thư viện giao diện. | A06 |
 | NFR-SEC-14 | Audit mọi hành động nhạy cảm (FR-SYS-01). | A09 |
@@ -739,23 +774,25 @@ Chi tiết R4, including gán tay, trạng thái Received và Resolved.
 | 14 | Báo cáo | ✔ | ✔ | ✖ | ✖ | Manager: chi nhánh mình |
 | 15 | Cấu hình tham số hệ thống | ✔ | ✖ | ✖ | ✖ | Toàn hệ thống |
 | 16 | Nhật ký hoạt động | ✔ | ✖ | ✖ | ✖ | Toàn hệ thống |
-| 17 | Quản lý hồ sơ khách hàng | ✔ | ✔ | ✔ | Chỉ hồ sơ mình | Theo R3; soft-delete chỉ Admin |
+| 17 | Quản lý hồ sơ khách hàng | ✔ | ✔ | ✔ | Chỉ hồ sơ mình | Theo R3/FR-CUS-03; soft-delete chỉ Admin. CRUD thường không sửa liên hệ tài khoản. |
 | 18 | Đối soát giao dịch ngân hàng | ✔ | ✔ | ✖ | ✖ | Manager: chi nhánh mình |
 | 19 | Cấu hình tài khoản nhận tiền | ✔ | ✖ | ✖ | ✖ | Toàn hệ thống |
+| 20 | Google login, liên kết/gỡ phương thức, thay liên hệ verified | ✖ | ✖ | ✖ | ✔ | Customer chỉ thao tác tài khoản mình; Guest chỉ khởi tạo luồng có ràng buộc phiên. |
+| 21 | Xác thực OTP và cập nhật phone từ Booking | ✖ | ✖ | ✖ | ✔ | Chỉ Customer chủ draft; mã không cấp quyền ngoài purpose. |
 
 Quy tắc chung: Manager không tạo/sửa/khóa Admin hoặc Manager khác; không ai tự nâng quyền cho mình; mọi từ chối quyền được ghi audit.
 
 ## 11. Ma trận truy vết yêu cầu (RTM)
 | Nhóm yêu cầu | Chức năng | Thiết kế (SDS) | Kiểm thử chính |
 |---|---|---|---|
-| Xác thực, tài khoản | FR-AUTH-01…12 | SDS 8.1–8.3 | `AuthFlowTests`, `LockoutTests` |
+| Xác thực, tài khoản, OTP | FR-AUTH-01…17, UC-03/36–39, BR-25–27, DC-12/13/15, UAT-31…35 | SDS 7.1, 8.1–8.3, 8.9, 15 | `AuthFlowTests`, `LockoutTests`, `GoogleAccountTests`, `VerificationChallengeTests`, `SqlServerModelTests` |
 | Chi nhánh, sân | FR-BC-01…06 | SDS 5, 6.4, 7.1 | `BranchCourtServiceTests` |
 | Nhân sự | FR-USR-01…06 | SDS 6.4, 8.4 | `UserScopeTests` |
 | Giá, hạng thẻ, cấu hình | FR-PRC, FR-TIER, FR-SET | SDS 6.3, 7.5 | `PricingAndTierServiceTests` |
 | Lịch sân | FR-SCH-01…11 | SDS 7.4, 10.2 | `ScheduleApiTests`, E2E |
 | Đặt sân, lịch cố định | FR-BKG, FR-FIX | SDS 6.2, 6.5, 9 | `BookingServiceTests`, `ConcurrencyTests` |
 | Vòng đời, thanh toán, hóa đơn | FR-LIF, FR-PAY, FR-INV | SDS 6.6, 9.4, 12 | `PaymentTests`, `IdempotencyTests` |
-| Cổng khách hàng | FR-POR-01…10 | SDS 7.6 | `CustomerAccessSecurityTests`, E2E |
+| Cổng khách hàng | FR-POR-01…13, FR-BKG-10, FR-CUS-03, UC-24/40, BR-28/29, DC-03/14/15, UAT-36…38 | SDS 6.2, 7.6, 9 | `BookingContactTests`, `CustomerAccessSecurityTests`, `SqlServerModelTests`, E2E |
 | Hội viên, khách hàng | FR-LOY, FR-CUS | SDS 6.7 | `LoyaltyTests` |
 | Báo cáo | FR-RPT-01…09 | SDS 11 | `ReportServiceTests` (đối soát SQL) |
 | Hệ thống | FR-SYS-01…06 | SDS 10, 13, 14 | Worker tests, chạy `--verify` trong CI |
@@ -792,12 +829,12 @@ Quy tắc chung: Manager không tạo/sửa/khóa Admin hoặc Manager khác; kh
 | UAT-22 | Hủy Completed/NoShow; chỉnh ledger Completed | Hủy bị từ chối, NoShow không điểm, delta điểm đúng. |
 
 ### 12.2. Định nghĩa hoàn thành (DoD)
-v1.0 đạt khi: (1) toàn bộ yêu cầu mức M được triển khai và có test; (2) 30 kịch bản UAT được đánh giá theo gate demo/real R5; UAT-21 conditional; (3) toàn bộ test nghiệp vụ hiện có và test mới xanh trong CI; (4) kiểm thử đồng thời NFR-REL-03 đạt trên SQL Server thật; (5) không còn lỗ hổng mức Cao/Nghiêm trọng theo quét tự động và rà soát OWASP Top 10; (6) đối với real release, đã chạy thử giao dịch thật số tiền nhỏ và runtime được hỗ trợ; (7) có tài liệu vận hành và chạy được `--seed-only`, `--verify` trên máy sạch.
+v1.0 đạt khi: (1) toàn bộ yêu cầu mức M được triển khai và có test; (2) toàn bộ UAT của baseline được đánh giá theo gate demo/real R5; UAT-21 conditional; (3) toàn bộ test nghiệp vụ hiện có và test mới xanh trong CI; (4) kiểm thử đồng thời NFR-REL-03 đạt trên SQL Server thật; (5) không còn lỗ hổng mức Cao/Nghiêm trọng theo quét tự động và rà soát OWASP Top 10; (6) đối với real release, đã chạy thử giao dịch thật số tiền nhỏ và runtime được hỗ trợ; (7) có tài liệu vận hành và chạy được `--seed-only`, `--verify` trên máy sạch.
 
 ## 13. Điểm cần chốt và rủi ro
 
 ### 13.1. Decision register
-D-01…D-19 và các quy tắc chi tiết R1–R5 nằm tại [DECISIONS.md](DECISIONS.md), là phần bổ sung bắt buộc của SRS v2.2.1. Không có bảng quyết định song song.
+D-01…D-22 và các quy tắc chi tiết R1–R7 nằm tại [DECISIONS.md](DECISIONS.md), là phần bổ sung bắt buộc của SRS v2.3. Không có bảng quyết định song song.
 
 ### 13.2. Rủi ro
 | Mã | Rủi ro | Khả năng | Tác động | Biện pháp |
@@ -834,15 +871,19 @@ D-01…D-19 và các quy tắc chi tiết R1–R5 nằm tại [DECISIONS.md](DEC
 | `PAY_INVALID_STATE` | Đơn ở trạng thái hiện tại không thể ghi nhận khoản thanh toán này. | BR-12, 13 |
 | `FIX_ALL_CONFLICT` | Cả 4 tuần đều xung đột, không tạo được lịch cố định. | BR-18 |
 | `CUS_PHONE_DUP` | Số điện thoại đã tồn tại trong hệ thống. | BR-20 |
-| `AUTH_INVALID` | Tên đăng nhập hoặc mật khẩu không đúng. | FR-AUTH-01 |
+| `AUTH_INVALID` | Định danh hoặc mật khẩu không đúng. | FR-AUTH-01 |
+| `AUTH_OTP_INVALID` | Mã xác thực không dùng được cho thao tác này. | BR-26 |
+| `AUTH_OTP_LIMIT` | Vượt giới hạn xác thực, vui lòng thử lại sau. | BR-26 |
+| `CUS_CONTACT_DUP` | Không thể sử dụng thông tin liên hệ này. | BR-20/27 |
+| `BKG_CONTACT_REQUIRED` | Nhập tên và số điện thoại liên hệ hợp lệ. | BR-29 |
 | `AUTH_LOCKED` | Tài khoản tạm khóa do đăng nhập sai nhiều lần. Thử lại sau {minutes} phút. | FR-AUTH-03 |
 | `RATE_LIMITED` | Bạn thao tác quá nhanh, vui lòng thử lại sau ít phút. | NFR-SEC-07 |
 | `BNK_UNMATCHED` | (Nội bộ) Giao dịch chưa khớp đơn nào, chờ đối soát. | BR-24 |
 | `VAL_REQUIRED`, `VAL_FORMAT` | Trường {field} là bắt buộc / không đúng định dạng. | Chung |
 | `IDEMPOTENCY_CONFLICT` | Khóa thao tác đã dùng cho nội dung khác; tạo yêu cầu mới sau khi kiểm tra. | FR-PAY-02 / DB §5 |
 
-## Phụ lục B. Quy tắc chi tiết v2.2.1
-Áp dụng [DECISIONS.md](DECISIONS.md) R1–R5 và D-17a/D-17b. AZ-R01…AZ-R12 của v2.1 được thay bằng các nhóm R1 (thời gian/trạng thái), R2 (tiền/điểm), R3 (quyền), R4 (ngân hàng), R5 (vận hành); mã FR/BR/UC/UAT giữ nguyên. Các quy tắc chi tiết là một phần của SRS; các ví dụ không được dùng thay công thức.
+## Phụ lục B. Quy tắc chi tiết v2.3
+Áp dụng [DECISIONS.md](DECISIONS.md) R1–R7, D-17a/D-17b và D-20–D-22. AZ-R01…AZ-R12 của v2.1 được thay bằng các nhóm R1 (thời gian/trạng thái), R2 (tiền/điểm), R3 (quyền), R4 (ngân hàng), R5 (vận hành), R6 (xác thực/liên hệ), R7 (đặt sân nhiều bước); mã FR/BR/UC/UAT giữ nguyên. Các quy tắc chi tiết là một phần của SRS; các ví dụ không được dùng thay công thức.
 
 ### UAT bổ sung
 | ID | Kịch bản | Kỳ vọng |
@@ -855,3 +896,11 @@ D-01…D-19 và các quy tắc chi tiết R1–R5 nằm tại [DECISIONS.md](DEC
 | UAT-28 | Đổi lịch tăng/giảm giá; đổi bảng giá | Trạng thái/hạn cọc đúng, snapshot lịch sử không đổi ngoài lần đổi lịch được audit |
 | UAT-29 | Đặt song song nhiều sân cùng khách; gửi lại tạo lịch cố định | Không vượt giới hạn, không sinh lịch trùng |
 | UAT-30 | Webhook lặp, hoàn tiền thừa chưa hạch toán | Một khoản thu; không trừ doanh thu sai |
+| UAT-31 | Login local qua username/email/SĐT verified; thử liên hệ chưa verified, định danh mơ hồ và dùng email/phone cho nhân sự | Chỉ đúng User đăng nhập; vai trò và Remember Me đúng; thất bại không lộ tài khoản |
+| UAT-32 | Đăng ký email-only ngoài gmail, phone-only và Google-only bằng fake OIDC; thử trùng hồ sơ quầy | User/Customer Đồng/0 điểm cùng commit, Google-only không cần hash; không tự gắn hồ sơ |
+| UAT-33 | OTP sai scope, sai 5 lần, biên 15 phút, resend trước 30 giây, vượt 5 suất/giờ và consume đồng thời | Từ chối đúng biên, mã cũ mất hiệu lực sau resend thành công, đúng một consume |
+| UAT-34 | Liên kết Google có/thiếu proof hai phía, thử gỡ phương thức cuối và callback bất hợp lệ | Chặn thiếu proof, replay, token sai và gỡ phương thức cuối |
+| UAT-35 | Xác thực/đổi liên hệ và reset qua từng kênh, thử OTP của mục đích khác | Không ghi đè trước verify; stamp đổi khi commit; phiên cũ mất hiệu lực |
+| UAT-36 | Chọn slot mobile, Tiếp theo, sửa giá/CustomerId từ client và tạo xung đột phút cuối | Chưa tạo đơn ở preview, server tính lại/chặn xung đột, draft giữ dữ liệu hợp lệ |
+| UAT-37 | Phone autofill/trống, checkbox tắt/bật, giữ số verified, OTP hết hạn, số trùng hoặc Booking rollback | Snapshot-only không OTP; OTP chỉ khi cần; profile và Booking cùng commit hoặc cùng rollback |
+| UAT-38 | Hoàn tất luồng quầy/VietQR rồi đổi liên hệ profile; đối chiếu walk-in khách lẻ | Hiển thị kết quả đúng, snapshot cũ giữ nguyên, walk-in không buộc phone |

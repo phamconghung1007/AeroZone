@@ -10,6 +10,8 @@ public sealed class Customer
     public string FullName { get; set; } = string.Empty;
     public string? PhoneNumber { get; set; }
     public string? Email { get; set; }
+    public DateTime? PhoneVerifiedAt { get; set; }
+    public DateTime? EmailVerifiedAt { get; set; }
     public int TotalPoints { get; set; }
     public bool IsActive { get; set; }
     public bool IsWalkIn { get; set; }

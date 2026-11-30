@@ -17,6 +17,11 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
                 OR ([Role] IN ('Admin', 'Customer') AND [BranchId] IS NULL)
                 """);
             table.HasCheckConstraint("CK_Users_FailedLoginCount", "[FailedLoginCount] >= 0");
+            table.HasCheckConstraint("CK_Users_PasswordHash",
+                """
+                ([PasswordHash] IS NULL AND [Role] = 'Customer' AND [MustChangePassword] = 0)
+                OR ([PasswordHash] IS NOT NULL AND LEN(LTRIM(RTRIM([PasswordHash]))) > 0)
+                """);
         });
         builder.HasKey(x => x.Id).HasName("PK_Users");
 
@@ -27,7 +32,7 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(x => x.Username)
             .HasColumnName(nameof(User.Username)).HasColumnType("varchar(30)").IsRequired().HasMaxLength(30).IsUnicode(false).UseCollation("Latin1_General_100_CI_AS");
         builder.Property(x => x.PasswordHash)
-            .HasColumnName(nameof(User.PasswordHash)).HasColumnType("nvarchar(100)").IsRequired().HasMaxLength(100).IsUnicode();
+            .HasColumnName(nameof(User.PasswordHash)).HasColumnType("nvarchar(100)").IsRequired(false).HasMaxLength(100).IsUnicode();
         builder.Property(x => x.FullName)
             .HasColumnName(nameof(User.FullName)).HasColumnType("nvarchar(100)").IsRequired().HasMaxLength(100).IsUnicode();
         builder.Property(x => x.Role)

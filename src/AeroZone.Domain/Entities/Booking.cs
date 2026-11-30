@@ -32,6 +32,8 @@ public sealed class Booking
     public DateTime? UpdatedAt { get; set; }
     public DateTime? CancelledAt { get; set; }
     public string? CancelReason { get; set; }
+    public string ContactName { get; set; } = string.Empty;
+    public string? ContactPhone { get; set; }
     public string? Notes { get; set; }
     public int PriceRevision { get; set; }
     public DateTime? DepositDeadlineAt { get; set; }

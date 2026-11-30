@@ -5,7 +5,7 @@ public sealed class User
     public int Id { get; set; }
     public int? BranchId { get; set; }
     public string Username { get; set; } = string.Empty;
-    public string PasswordHash { get; set; } = string.Empty;
+    public string? PasswordHash { get; set; }
     public string FullName { get; set; } = string.Empty;
     public Role Role { get; set; }
     public bool IsActive { get; set; }
