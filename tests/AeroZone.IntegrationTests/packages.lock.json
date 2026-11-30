@@ -836,6 +836,7 @@
         "dependencies": {
           "AeroZone.Application": "[1.0.0, )",
           "AeroZone.Domain": "[1.0.0, )",
+          "BCrypt.Net-Next": "[4.0.3, )",
           "Microsoft.AspNetCore.DataProtection.EntityFrameworkCore": "[8.0.30, )",
           "Microsoft.EntityFrameworkCore.SqlServer": "[8.0.30, )"
         }
@@ -847,6 +848,12 @@
           "AeroZone.Domain": "[1.0.0, )",
           "AeroZone.Infrastructure": "[1.0.0, )"
         }
+      },
+      "BCrypt.Net-Next": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.3, )",
+        "resolved": "4.0.3",
+        "contentHash": "W+U9WvmZQgi5cX6FS5GDtDoPzUCV4LkBLkywq/kRZhuDwcbavOzcDAr3LXJFqHUi952Yj3LEYoWW0jbEUQChsA=="
       },
       "Microsoft.AspNetCore.DataProtection.EntityFrameworkCore": {
         "type": "CentralTransitive",

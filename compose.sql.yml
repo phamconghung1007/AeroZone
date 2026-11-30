@@ -1,0 +1,30 @@
+name: aerozone
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    container_name: aerozone-sql
+    hostname: aerozone-sql
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Run scripts/db-start.ps1 first}
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "127.0.0.1:14330:1433"
+    volumes:
+      - sql-data:/var/opt/mssql
+    labels:
+      org.aerozone.scope: local-sql-dev
+    healthcheck:
+      test: ["CMD-SHELL", "SQLCMDPASSWORD=\"$$MSSQL_SA_PASSWORD\" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -l 5 -Q 'SET NOCOUNT ON; SELECT 1' >/dev/null"]
+      interval: 5s
+      timeout: 8s
+      retries: 20
+      start_period: 30s
+volumes:
+  sql-data:
+    name: aerozone-sql-data
+    labels:
+      org.aerozone.scope: local-sql-dev
