@@ -1,0 +1,110 @@
+using System.Security.Cryptography;
+using AeroZone.Infrastructure.Persistence;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Testcontainers.MsSql;
+using Xunit;
+
+namespace AeroZone.IntegrationTests;
+
+[CollectionDefinition(Name)]
+public sealed class SqlServerCollection : ICollectionFixture<SqlServerFixture>
+{
+    public const string Name = "Isolated SQL Server";
+}
+
+public sealed class SqlServerFixture : IAsyncLifetime
+{
+    private const string Image = "mcr.microsoft.com/mssql/server@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f";
+    private readonly string hostname = $"azt-{Guid.NewGuid():N}"[..15];
+    private readonly string runtimePassword = NewPassword();
+    private MsSqlContainer? container;
+
+    public async Task InitializeAsync()
+    {
+        container = new MsSqlBuilder(Image)
+            .WithDockerEndpoint(OperatingSystem.IsWindows()
+                ? "npipe://./pipe/docker_engine"
+                : "unix:///var/run/docker.sock")
+            .WithHostname(hostname)
+            .WithEnvironment("MSSQL_PID", "Developer")
+            .WithPassword(NewPassword())
+            .WithCreateParameterModifier(parameters => parameters.HostConfig!.PortBindings["1433/tcp"][0].HostIP = "127.0.0.1")
+            .Build();
+
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+            await container.StartAsync(deadline.Token);
+            Assert.NotEqual(14330, container.GetMappedPublicPort(1433));
+
+            await using var sql = new SqlConnection(Target("master").ConnectionString);
+            await sql.OpenAsync(deadline.Token);
+            await using var command = sql.CreateCommand();
+            command.CommandText = """
+                SELECT CONVERT(nvarchar(128), SERVERPROPERTY('MachineName')),
+                       CONVERT(int, SERVERPROPERTY('ProductMajorVersion')),
+                       CONVERT(nvarchar(128), SERVERPROPERTY('Edition')), @@VERSION, DB_ID(N'AeroZoneDb');
+                """;
+            await using (var reader = await command.ExecuteReaderAsync(deadline.Token))
+            {
+                Assert.True(await reader.ReadAsync(deadline.Token));
+                Assert.Equal(hostname, reader.GetString(0), ignoreCase: true);
+                Assert.Equal(16, reader.GetInt32(1));
+                Assert.Contains("Developer", reader.GetString(2));
+                Assert.Contains("Linux", reader.GetString(3));
+                Assert.True(reader.IsDBNull(4));
+            }
+
+            // The password contains only a fixed prefix and random hexadecimal characters.
+            command.CommandText = $"CREATE LOGIN [aerozone_app] WITH PASSWORD = N'{runtimePassword}', CHECK_POLICY = ON;";
+            await command.ExecuteNonQueryAsync(deadline.Token);
+        }
+        catch
+        {
+            await DisposeAsync();
+            throw;
+        }
+    }
+
+    public async Task WithDatabaseAsync(Func<AppDbContext, DbContextOptions<AppDbContext>, Task> test)
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlServer(Target($"AeroZoneDb_Test_{Guid.NewGuid():N}").ConnectionString).Options;
+        await using var db = new AppDbContext(options);
+        await db.Database.MigrateAsync();
+        await test(db, options);
+    }
+
+    public async Task<string> CreateRuntimeConnectionAsync(AppDbContext database)
+    {
+        await database.Database.ExecuteSqlRawAsync("""
+            CREATE USER [aerozone_app] FOR LOGIN [aerozone_app];
+            ALTER ROLE [db_datareader] ADD MEMBER [aerozone_app];
+            """);
+        var target = Target(database.Database.GetDbConnection().Database);
+        target.UserID = "aerozone_app";
+        target.Password = runtimePassword;
+        return target.ConnectionString;
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (container is null)
+            return;
+
+        await container.DisposeAsync();
+        container = null;
+    }
+
+    private SqlConnectionStringBuilder Target(string database) => new(container!.GetConnectionString())
+    {
+        DataSource = $"127.0.0.1,{container.GetMappedPublicPort(1433)}",
+        InitialCatalog = database,
+        Pooling = false,
+        ConnectTimeout = 5,
+        ConnectRetryCount = 0
+    };
+
+    private static string NewPassword() => "Az9_" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+}

@@ -3,6 +3,11 @@ param(
     [ValidateSet('ApplyMigration', 'Seed', 'Verify', 'VerifyFixtures', 'VerifyPermissions', 'Counts', 'SqlTests', 'AllTests', 'ListMigrations')]
     [string] $Action = 'Verify'
 )
+if ($Action -in @('SqlTests', 'AllTests')) {
+    $mode = if ($Action -eq 'SqlTests') { 'Sql' } else { 'Full' }
+    & "$PSScriptRoot/test.ps1" -Mode $mode
+    return
+}
 . "$PSScriptRoot/db-common.ps1"
 
 function Invoke-ContainerSql([string] $Statement) {
@@ -73,7 +78,6 @@ IF CONVERT(nvarchar(128), SERVERPROPERTY('MachineName')) <> N'aerozone-sql'
 $secrets = Read-DbSecrets
 $previousMaintenance = $env:ConnectionStrings__Maintenance
 $previousDefault = $env:ConnectionStrings__Default
-$previousTest = $env:AEROZONE_SQL_TEST_CONNECTION
 $previousEnvironment = $env:ASPNETCORE_ENVIRONMENT
 $previousDotnetEnvironment = $env:DOTNET_ENVIRONMENT
 $previousAllowSeed = $env:AeroZone__Database__AllowDemoSeed
@@ -153,21 +157,12 @@ EXEC sys.sp_executesql @sql;
             Invoke-Dotnet ef migrations list --project src/AeroZone.Infrastructure --startup-project src/AeroZone.Web --configuration Release --no-build
             Invoke-Dotnet ef migrations has-pending-model-changes --project src/AeroZone.Infrastructure --startup-project src/AeroZone.Web --configuration Release --no-build
         }
-        'SqlTests' {
-            $env:AEROZONE_SQL_TEST_CONNECTION = $env:ConnectionStrings__Maintenance
-            Invoke-Dotnet test tests/AeroZone.IntegrationTests --configuration Release --no-build --no-restore --filter 'Category=SqlServer'
-        }
-        'AllTests' {
-            $env:AEROZONE_SQL_TEST_CONNECTION = $env:ConnectionStrings__Maintenance
-            Invoke-Dotnet test AeroZone.sln --configuration Release --no-build --no-restore
-        }
     }
 }
 finally {
     Pop-Location
     $env:ConnectionStrings__Maintenance = $previousMaintenance
     $env:ConnectionStrings__Default = $previousDefault
-    $env:AEROZONE_SQL_TEST_CONNECTION = $previousTest
     $env:ASPNETCORE_ENVIRONMENT = $previousEnvironment
     $env:DOTNET_ENVIRONMENT = $previousDotnetEnvironment
     $env:AeroZone__Database__AllowDemoSeed = $previousAllowSeed

@@ -10,7 +10,7 @@ using Xunit;
 
 namespace AeroZone.IntegrationTests;
 
-public sealed class InitialDatabaseTests
+public sealed class DevelopmentDatabaseGuardTests
 {
     [Theory]
     [InlineData(false, true)]
@@ -25,14 +25,20 @@ public sealed class InitialDatabaseTests
     [InlineData("Server=localhost;Database=AeroZoneDb;Integrated Security=True;")]
     [InlineData("Server=127.0.0.1,14330;Database=master;User Id=example;Password=placeholder;Encrypt=True;")]
     [InlineData("Server=127.0.0.1,14330;Database=AeroZoneDb;User Id=example;Password=placeholder;Encrypt=False;")]
+    [InlineData("Server=127.0.0.1,14330;Database=AeroZoneDb_Test_0123456789abcdef0123456789abcdef;User Id=example;Password=placeholder;Encrypt=True;")]
     public void LocalGuardRejectsUnsafeTargetsBeforeOpeningSql(string connectionString)
     {
         Assert.Throws<InvalidOperationException>(() => DevelopmentDatabase.RequireLocalTarget(connectionString));
     }
+}
 
-    [SqlServerFact, Trait("Category", "SqlServer")]
+[Collection(SqlServerCollection.Name)]
+[Trait("Category", "SqlServer")]
+public sealed class InitialDatabaseTests(SqlServerFixture fixture)
+{
+    [Fact]
     public Task InitialCreateAndRepeatedSeedPreserveFixturesAndUserEdits() =>
-        InNewDatabaseAsync(async (db, _) =>
+        fixture.WithDatabaseAsync(async (db, _) =>
         {
             Assert.Single(await db.Database.GetAppliedMigrationsAsync());
             Assert.Empty(await db.Database.GetPendingMigrationsAsync());
@@ -97,9 +103,9 @@ public sealed class InitialDatabaseTests
             await verifier.VerifyAsync(db, TextWriter.Null, fixtures: false);
         });
 
-    [SqlServerFact, Trait("Category", "SqlServer")]
+    [Fact]
     public Task ConflictingFixtureContactRollsBackTheEntireSeed() =>
-        InNewDatabaseAsync(async (db, _) =>
+        fixture.WithDatabaseAsync(async (db, _) =>
         {
             var otherTier = new MembershipTier { Name = "Existing tier", MinPoints = 100, DiscountPercent = 0 };
             db.MembershipTiers.Add(otherTier);
@@ -122,9 +128,9 @@ public sealed class InitialDatabaseTests
             Assert.Equal(otherTier.Id, (await db.Customers.SingleAsync()).MembershipTierId);
         });
 
-    [SqlServerFact, Trait("Category", "SqlServer")]
+    [Fact]
     public Task ContractChecksAndFilteredUniquenessAreEnforcedBySqlServer() =>
-        InNewDatabaseAsync(async (db, _) =>
+        fixture.WithDatabaseAsync(async (db, _) =>
         {
             await SeedAsync(db);
             var branchId = await db.Branches.Select(x => x.Id).FirstAsync();
@@ -186,9 +192,9 @@ public sealed class InitialDatabaseTests
                 """), 2601, 2627);
         });
 
-    [SqlServerFact, Trait("Category", "SqlServer")]
+    [Fact]
     public Task BigintIdentitiesAndRowVersionWorkOnSqlServer() =>
-        InNewDatabaseAsync(async (db, options) =>
+        fixture.WithDatabaseAsync(async (db, options) =>
         {
             await SeedAsync(db);
             var branch = await db.Branches.FirstAsync();
@@ -234,36 +240,4 @@ public sealed class InitialDatabaseTests
         Assert.Contains(sql.Number, sqlErrors);
     }
 
-    private static async Task InNewDatabaseAsync(Func<AppDbContext, DbContextOptions<AppDbContext>, Task> test)
-    {
-        var template = DevelopmentDatabase.RequireLocalTarget(Environment.GetEnvironmentVariable("AEROZONE_SQL_TEST_CONNECTION"));
-        var name = $"AeroZoneDb_Test_{Guid.NewGuid():N}";
-        template.InitialCatalog = name;
-        var target = DevelopmentDatabase.RequireLocalTarget(template.ConnectionString, testDatabase: true);
-        target.Pooling = false;
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(target.ConnectionString).Options;
-        var admin = new SqlConnectionStringBuilder(target.ConnectionString) { InitialCatalog = "master", Pooling = false };
-        await using var connection = new SqlConnection(admin.ConnectionString);
-        await connection.OpenAsync();
-        await DevelopmentDatabase.CheckEngineAsync(connection);
-        await using var command = connection.CreateCommand();
-        // The name is generated locally and validated against the test-only database pattern above.
-        command.CommandText = $"CREATE DATABASE [{name}];";
-        await command.ExecuteNonQueryAsync();
-        command.CommandText = "SELECT database_id FROM sys.databases WHERE name=@name;";
-        command.Parameters.AddWithValue("@name", name);
-        var ownedId = (int)(await command.ExecuteScalarAsync())!;
-        try
-        {
-            await using var db = new AppDbContext(options);
-            await db.Database.MigrateAsync();
-            await test(db, options);
-        }
-        finally
-        {
-            command.Parameters.AddWithValue("@id", ownedId);
-            command.CommandText = $"IF DB_ID(@name)=@id DROP DATABASE [{name}];";
-            await command.ExecuteNonQueryAsync();
-        }
-    }
 }

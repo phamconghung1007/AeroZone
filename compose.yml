@@ -1,0 +1,30 @@
+name: aerozone
+include:
+  - compose.sql.yml
+services:
+  web:
+    platform: linux/amd64
+    build: .
+    image: aerozone-web:local
+    ports:
+      - "127.0.0.1:${AEROZONE_WEB_PORT:-8080}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Default: "Server=sql,1433;Database=AeroZoneDb;User Id=aerozone_app;Password=${AEROZONE_APP_DB_PASSWORD:?Run scripts/db-start.ps1 first};Encrypt=True;TrustServerCertificate=True;Connect Timeout=3;"
+    depends_on:
+      sql:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - /bin/bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8080
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          IFS= read -r status <&3
+          [[ "$$status" == "HTTP/1.1 200 "* ]]
+      interval: 5s
+      timeout: 6s
+      retries: 12
+      start_period: 10s

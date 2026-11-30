@@ -1,0 +1,87 @@
+#Requires -Version 7
+param([ValidateSet('Offline', 'Full', 'Sql')][string] $Mode = 'Offline')
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$requiredSqlTests = @(
+    'InitialDatabaseTests.InitialCreateAndRepeatedSeedPreserveFixturesAndUserEdits'
+    'InitialDatabaseTests.ConflictingFixtureContactRollsBackTheEntireSeed'
+    'InitialDatabaseTests.ContractChecksAndFilteredUniquenessAreEnforcedBySqlServer'
+    'InitialDatabaseTests.BigintIdentitiesAndRowVersionWorkOnSqlServer'
+    'SqlHealthTests.ReadinessUsesRuntimeLoginAndHidesDetailsWhenDatabaseIsUnavailable'
+)
+
+function Invoke-TestSuite([string] $Project, [string] $Suite, [string] $Filter, [string[]] $Required = @()) {
+    $suiteResults = Join-Path $results $Suite
+    $testArgs = @('test', "tests/AeroZone.$Project/AeroZone.$Project.csproj", '--configuration', 'Release',
+        '--no-build', '--no-restore', '--results-directory', $suiteResults, '--logger', "trx;LogFileName=$Suite.trx",
+        '--collect', 'XPlat Code Coverage')
+    if ($Filter) { $testArgs += @('--filter', $Filter) }
+    $testArgs += @('--', 'DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Include=[AeroZone.Application]*')
+    & dotnet @testArgs
+    $exit = $LASTEXITCODE
+
+    $report = Join-Path $suiteResults "$Suite.trx"
+    if (-not (Test-Path -LiteralPath $report)) { throw "$Suite did not produce a test report (exit $exit)." }
+    [xml] $trx = Get-Content -Raw -LiteralPath $report
+    $counts = $trx.TestRun.ResultSummary.Counters
+    $passed = [int] $counts.passed
+    $total = [int] $counts.total
+    $failed = [int] $counts.failed
+    $skipped = [int] $counts.notExecuted
+    $caseResults = @($trx.SelectNodes("//*[local-name()='Results']/*[local-name()='UnitTestResult']"))
+    $incomplete = @($caseResults | Where-Object { $_.GetAttribute('outcome') -ne 'Passed' })
+    Write-Host "$Suite finished: $passed passed, $failed failed, $skipped skipped (exit $exit)."
+    if ($exit -ne 0 -or $total -lt 1 -or $passed -ne $total -or $failed -ne 0 -or $skipped -ne 0 -or
+        $caseResults.Count -ne $total -or $incomplete.Count -ne 0) {
+        throw "$Suite requires all discovered tests to pass without skips."
+    }
+    $passedNames = @($caseResults | ForEach-Object { $_.GetAttribute('testName') })
+    foreach ($name in $Required) {
+        if ("AeroZone.IntegrationTests.$name" -cnotin $passedNames) {
+            throw "Required SQL test absent from the passed TRX results: $name"
+        }
+    }
+    if (@(Get-ChildItem -Path "$suiteResults/*/coverage.cobertura.xml" -File).Count -ne 1) {
+        throw "$Suite did not produce a coverage report."
+    }
+}
+
+function Assert-ApplicationCoverage {
+    $lines = @{}
+    foreach ($report in Get-ChildItem -Path "$results/*/*/coverage.cobertura.xml" -File) {
+        [xml] $coverage = Get-Content -LiteralPath $report.FullName -Raw
+        foreach ($line in $coverage.SelectNodes("//package[@name='AeroZone.Application']/classes/class/lines/line")) {
+            $key = "$($line.ParentNode.ParentNode.GetAttribute('filename')):$($line.GetAttribute('number'))"
+            $lines[$key] = $lines[$key] -or [long]$line.GetAttribute('hits') -gt 0
+        }
+    }
+    if ($lines.Count -eq 0) { throw 'Application coverage report contains no executable lines.' }
+    $covered = @($lines.Values | Where-Object { $_ }).Count
+    Write-Host ('Application line coverage: {0:P2} ({1}/{2}).' -f ($covered / $lines.Count), $covered, $lines.Count)
+    if ($covered * 100 -lt $lines.Count * 85) { throw 'Application line coverage must be at least 85%.' }
+}
+
+Push-Location (Split-Path -Parent $PSScriptRoot)
+try {
+    $results = Join-Path (Get-Location).Path "artifacts/test-results/$([Guid]::NewGuid().ToString('N'))"
+    if ($Mode -ne 'Offline') {
+        if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw 'Full SQL verification requires Docker.' }
+        $endpoint = if ($IsWindows) { 'npipe:////./pipe/docker_engine' } else { 'unix:///var/run/docker.sock' }
+        $engine = & docker --host $endpoint info --format '{{.OSType}}/{{.Architecture}}'
+        if ($LASTEXITCODE -ne 0 -or $engine -notin @('linux/x86_64', 'linux/amd64')) {
+            throw 'Full SQL verification requires a local Docker Linux amd64 engine.'
+        }
+    }
+    if ($Mode -ne 'Sql') {
+        Invoke-TestSuite UnitTests unit ''
+        Invoke-TestSuite IntegrationTests integration-offline 'Category!=SqlServer'
+    }
+    if ($Mode -ne 'Offline') {
+        Invoke-TestSuite IntegrationTests integration-sql 'Category=SqlServer' $requiredSqlTests
+    }
+    if ($Mode -eq 'Full') { Assert-ApplicationCoverage }
+}
+finally {
+    Pop-Location
+}

@@ -1,8 +1,11 @@
 using System.Net;
+using System.Security.Claims;
 using AeroZone.Application.Abstractions;
+using AeroZone.Domain;
 using AeroZone.Domain.Entities;
 using AeroZone.Infrastructure.Persistence;
 using AeroZone.Infrastructure.Time;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -42,6 +45,41 @@ public sealed class MvcSmokeTests(AeroZoneWebApplicationFactory factory)
         Assert.Equal(TimeSpan.FromHours(7), clock.Now.Offset);
         Assert.False(currentUser.IsAuthenticated);
         Assert.Null(currentUser.Identity);
+    }
+
+    [Theory]
+    [InlineData(Role.Staff, "branch", 23)]
+    [InlineData(Role.Customer, "customer", 31)]
+    public void CurrentUserMapsOnlyAuthenticatedIdentityWithCorrectScope(Role role, string scopeClaim, int scopeId)
+    {
+        using var scope = factory.Services.CreateScope();
+        var accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
+        var currentUser = scope.ServiceProvider.GetRequiredService<ICurrentUser>();
+        var previous = accessor.HttpContext;
+        var identity = new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, "17"),
+            new Claim(ClaimTypes.Name, "fixture-user"),
+            new Claim(ClaimTypes.Role, role.ToString()),
+            new Claim(scopeClaim, scopeId.ToString(System.Globalization.CultureInfo.InvariantCulture))
+        ], "test");
+        accessor.HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) };
+        try
+        {
+            var user = Assert.IsType<CurrentUserIdentity>(currentUser.Identity);
+            Assert.True(currentUser.IsAuthenticated);
+            Assert.Equal(17, user.Id);
+            Assert.Equal("fixture-user", user.Username);
+            Assert.Equal(role, user.Role);
+            Assert.Equal(scopeClaim == "branch" ? scopeId : null, user.BranchId);
+            Assert.Equal(scopeClaim == "customer" ? scopeId : null, user.CustomerId);
+
+            identity.AddClaim(new Claim(scopeClaim == "branch" ? "customer" : "branch", "32"));
+            Assert.False(currentUser.IsAuthenticated);
+        }
+        finally
+        {
+            accessor.HttpContext = previous;
+        }
     }
 
     [Fact]

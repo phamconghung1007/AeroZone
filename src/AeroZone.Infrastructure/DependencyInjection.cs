@@ -11,10 +11,9 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration, bool maintenance = false)
     {
-        var connectionString = configuration.GetConnectionString(maintenance ? "Maintenance" : "Default");
-
         // The provider can build the model even when no database is configured.
-        services.AddDbContextFactory<AppDbContext>(options => options.UseSqlServer(connectionString));
+        var connectionName = maintenance ? "Maintenance" : "Default";
+        services.AddDbContextFactory<AppDbContext>(options => options.UseSqlServer(configuration.GetConnectionString(connectionName)));
         services.AddSingleton<PasswordHasher>();
         services.AddScoped<DatabaseSeeder>();
         services.AddScoped<DatabaseVerifier>();

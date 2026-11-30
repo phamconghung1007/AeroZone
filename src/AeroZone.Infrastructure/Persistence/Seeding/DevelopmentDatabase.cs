@@ -1,11 +1,10 @@
 using System.Data;
-using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace AeroZone.Infrastructure.Persistence.Seeding;
 
-public static partial class DevelopmentDatabase
+public static class DevelopmentDatabase
 {
     public static void RequireDemoSeed(bool development, bool enabled)
     {
@@ -13,13 +12,10 @@ public static partial class DevelopmentDatabase
             throw new InvalidOperationException("Demo seeding requires Development and explicit AllowDemoSeed configuration.");
     }
 
-    public static SqlConnectionStringBuilder RequireLocalTarget(string? connectionString, bool testDatabase = false)
+    public static SqlConnectionStringBuilder RequireLocalTarget(string? connectionString)
     {
         var target = new SqlConnectionStringBuilder(connectionString ?? string.Empty);
-        var nameAllowed = testDatabase
-            ? TestDatabaseName().IsMatch(target.InitialCatalog)
-            : target.InitialCatalog == "AeroZoneDb";
-        if (target.DataSource != "127.0.0.1,14330" || !nameAllowed || target.IntegratedSecurity ||
+        if (target.DataSource != "127.0.0.1,14330" || target.InitialCatalog != "AeroZoneDb" || target.IntegratedSecurity ||
             target.UserID.Length == 0 || target.Password.Length == 0 || target.AttachDBFilename.Length != 0 ||
             target.FailoverPartner.Length != 0 || target.UserInstance || target.Encrypt == SqlConnectionEncryptOption.Optional)
         {
@@ -62,6 +58,4 @@ public static partial class DevelopmentDatabase
         }
     }
 
-    [GeneratedRegex("^AeroZoneDb_Test_[a-f0-9]{32}$", RegexOptions.CultureInvariant)]
-    private static partial Regex TestDatabaseName();
 }

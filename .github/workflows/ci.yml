@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Verify SDK and restore tools
+        run: |
+          dotnet --version
+          test "$(dotnet --version)" = "$(jq -r .sdk.version global.json)"
+          dotnet tool restore
+          dotnet ef --version
+      - name: Locked restore
+        run: dotnet restore AeroZone.sln --locked-mode --warnaserror
+      - name: Release build
+        run: dotnet build AeroZone.sln --configuration Release --no-restore --warnaserror
+      - name: Unit, integration and real SQL Server tests
+        shell: pwsh
+        run: ./scripts/test.ps1 -Mode Full
+      - name: Check migration and model consistency
+        run: >
+          dotnet ef migrations has-pending-model-changes
+          --project src/AeroZone.Infrastructure --startup-project src/AeroZone.Web
+          --configuration Release --no-build
+      - name: Audit direct and transitive NuGet dependencies
+        shell: pwsh
+        run: ./scripts/nuget-audit.ps1
+      - name: Build Web image
+        run: docker build --platform linux/amd64 --tag aerozone-web:ci .
+      - name: Verify Production startup rejects fake delivery
+        shell: bash
+        run: |
+          for channel in Email Sms; do
+            status=0
+            output=$(docker run --rm --network none -e ASPNETCORE_ENVIRONMENT=Production \
+              -e "Messaging__${channel}__Mode=Fake" aerozone-web:ci 2>&1) || status=$?
+            if [[ "$status" != 2 || "$output" != "AeroZone startup configuration rejected: Fake $channel delivery requires Development." ]]; then
+              echo "Unexpected Production guard result for $channel (exit $status)."
+              exit 1
+            fi
+            echo "Production rejected fake $channel (exit 2)."
+          done
+      - name: Upload test reports
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: |
+            artifacts/test-results/**/*.trx
+            artifacts/test-results/*/*/*/coverage.cobertura.xml
+          if-no-files-found: error
+          retention-days: 7
