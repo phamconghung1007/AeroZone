@@ -26,6 +26,7 @@ if (!maintenance)
         builder.Services.AddConfiguredDelivery(builder.Configuration, builder.Environment);
         _ = AuthenticationSetup.PublicOrigin(builder.Configuration);
         builder.Services.AddAccountAuthentication(builder.Configuration);
+        builder.Services.AddSingleton<AccountFlowCookies>();
         if (builder.Environment.IsDevelopment() && builder.Configuration["Authentication:DevelopmentKeyDirectory"] is { Length: > 0 } keyDirectory)
             builder.Services.AddDataProtection().SetApplicationName("AeroZone.Development")
                 .PersistKeysToFileSystem(new DirectoryInfo(keyDirectory));

@@ -52,21 +52,26 @@ IF (SELECT COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo')) <> 20
     OR EXISTS (
         SELECT 1
         FROM sys.tables AS t
-        CROSS APPLY (VALUES (N'SELECT', 1), (N'INSERT', CASE WHEN t.name = N'AuditLogs' THEN 1 ELSE 0 END), (N'UPDATE', 0), (N'DELETE', 0),
+        CROSS APPLY (VALUES (N'SELECT', 1),
+            (N'INSERT', CASE WHEN t.name IN (N'AuditLogs', N'Users', N'Customers', N'ExternalLogins', N'VerificationChallenges') THEN 1 ELSE 0 END),
+            (N'UPDATE', 0), (N'DELETE', CASE WHEN t.name = N'ExternalLogins' THEN 1 ELSE 0 END),
             (N'ALTER', 0), (N'CONTROL', 0), (N'TAKE OWNERSHIP', 0)) AS p(permission_name, expected)
         WHERE t.schema_id = SCHEMA_ID(N'dbo')
             AND COALESCE(HAS_PERMS_BY_NAME(N'dbo.' + QUOTENAME(t.name), N'OBJECT', p.permission_name), -1) <> p.expected
     )
-    THROW 51007, 'Runtime table permissions differ from AZ-006 policy.', 1;
+    THROW 51007, 'Runtime table permissions differ from AZ-007 policy.', 1;
 
 IF EXISTS (
     SELECT 1 FROM sys.tables AS t JOIN sys.columns AS c ON c.object_id = t.object_id
     WHERE t.schema_id = SCHEMA_ID(N'dbo') AND
       COALESCE(HAS_PERMS_BY_NAME(N'dbo.' + QUOTENAME(t.name), N'OBJECT', N'UPDATE', c.name, N'COLUMN'), -1)
-        <> CASE WHEN t.name = N'Users' AND c.name IN (N'FailedLoginCount', N'LockoutEnd', N'LastLoginAt', N'PasswordHash', N'SecurityStamp')
-                 OR t.name = N'ExternalLogins' AND c.name = N'LastLoginAt' THEN 1 ELSE 0 END
+        <> CASE WHEN t.name = N'Users' AND c.name IN (N'FailedLoginCount', N'LockoutEnd', N'LastLoginAt', N'PasswordHash', N'SecurityStamp', N'MustChangePassword')
+                 OR t.name = N'Customers' AND c.name IN (N'Email', N'EmailVerifiedAt', N'PhoneNumber', N'PhoneVerifiedAt')
+                 OR t.name = N'ExternalLogins' AND c.name = N'LastLoginAt'
+                 OR t.name = N'VerificationChallenges' AND c.name IN (N'SentAt', N'ExpiresAt', N'NextResendAt', N'FailedAttempts', N'ConsumedAt', N'InvalidatedAt')
+                 THEN 1 ELSE 0 END
 )
-    THROW 51008, 'Runtime column permissions differ from AZ-006 policy.', 1;
+    THROW 51008, 'Runtime column permissions differ from AZ-007 policy.', 1;
 
 SELECT 'aerozone_app permissions verified: read access and authentication writes only.', COUNT_BIG(*) AS Branches FROM dbo.Branches;
 GO

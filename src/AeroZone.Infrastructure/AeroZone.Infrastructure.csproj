@@ -10,6 +10,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="AeroZone.IntegrationTests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../AeroZone.Application/AeroZone.Application.csproj" />
     <ProjectReference Include="../AeroZone.Domain/AeroZone.Domain.csproj" />
   </ItemGroup>

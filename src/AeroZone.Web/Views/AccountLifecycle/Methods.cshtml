@@ -1,0 +1,42 @@
+@model AeroZone.Web.Controllers.AccountMethodsPage
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Phương thức đăng nhập · AeroZone</title>
+    <link rel="stylesheet" href="/css/account.css">
+</head>
+<body>
+<main class="account">
+    <a class="brand" href="/portal/search">AeroZone</a>
+    <h1>Phương thức đăng nhập</h1>
+    @if (TempData["AccountNotice"] is string notice)
+    {
+        <p role="status">@notice</p>
+    }
+    <p>Google: @(Model.Methods.Google ? "Đã liên kết" : "Chưa liên kết")</p>
+    @if (Model.Methods.LocalPassword)
+    {
+        <p><a href="/account/password">Đổi mật khẩu</a></p>
+        @if (Model.GoogleEnabled)
+        {
+            <form method="post" action="@(Model.Methods.Google ? "/account/methods/unlink" : "/account/methods/link")">
+                @Html.AntiForgeryToken()
+                <label for="current-password">Mật khẩu hiện tại</label>
+                <input id="current-password" type="password" name="CurrentPassword" autocomplete="current-password" maxlength="72" required>
+                <button type="submit" class="primary">@(Model.Methods.Google ? "Gỡ liên kết Google" : "Liên kết Google")</button>
+            </form>
+        }
+    }
+    else if (Model.GoogleEnabled && Model.Methods.Google)
+    {
+        <p>Đặt mật khẩu trước khi gỡ liên kết Google.</p>
+        <form method="post" action="/account/methods/password">
+            @Html.AntiForgeryToken()
+            <button type="submit" class="primary">Xác thực Google để thiết lập mật khẩu</button>
+        </form>
+    }
+</main>
+</body>
+</html>

@@ -2,6 +2,7 @@
 .vs
 .env
 .env.*
+.aerozone-otp.env
 **/.env
 **/.env.*
 **/bin

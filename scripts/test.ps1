@@ -15,6 +15,15 @@ $requiredSqlTests = @(
     'AuthenticationSqlTests.RuntimePermissionsRejectUnrelatedWritesAndDdl'
     'GoogleOidcTests.TrustedProviderValidatesCodeStateNonceAndTokenBeforeLinkedCustomerLogin'
     'GoogleOidcTests.DatabaseRejectsWrongCaseInactiveLockedAndOperationsEvenWithLinkedSubject'
+    'GoogleOidcTests.RegistrationLinkUnlinkAndPasswordSetupRequireValidatedGoogleAndOwnerProofs'
+    'AccountLifecycleSqlTests.SendResendExpiryBindingAndAttemptBoundaries'
+    'AccountLifecycleSqlTests.ReservationQuotaIncludesTimeoutAndCannotBeBypassedWithNewFlows'
+    'AccountLifecycleSqlTests.FailedVerificationBudgetSurvivesNewFlowsAndConcurrentRequests'
+    'AccountLifecycleSqlTests.SingleConsumeRegistrationAndConflictRollbackUseRuntimePermissions'
+    'AccountLifecycleSqlTests.RecoveryUsesVerifiedCustomerContactAndRotatesSessions'
+    'AccountLifecycleSqlTests.RequiredPasswordChangeAndContactVerificationEnforceOwnerAndStamp'
+    'AccountLifecycleSqlTests.GoogleBindingIsUniqueAndUnlinkRequiresUsableLocalMethod'
+    'AccountLifecycleSqlTests.MvcRegistrationPersistsOnlyVerifiedContactAndRejectsCrossBrowserProof'
 )
 
 function Invoke-TestSuite([string] $Project, [string] $Suite, [string] $Filter, [string[]] $Required = @()) {

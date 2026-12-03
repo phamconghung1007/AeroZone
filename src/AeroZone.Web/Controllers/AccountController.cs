@@ -65,9 +65,6 @@ public sealed class AccountController(
         return LocalRedirect("/");
     }
 
-    [Authorize(Policy = AuthenticationSetup.SessionPolicy), HttpGet("/account/password-required")]
-    public IActionResult PasswordRequired() => View("SessionPage", "Tài khoản cần đổi mật khẩu. Vui lòng liên hệ quản trị viên.");
-
     [Authorize(Policy = "Operations"), HttpGet("/ops/schedule")]
     public IActionResult Schedule() => View("SessionPage", "Khu vực vận hành. Lịch sân sẽ có ở mốc triển khai sau.");
 

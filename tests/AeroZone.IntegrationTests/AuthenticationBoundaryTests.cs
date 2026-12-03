@@ -12,6 +12,53 @@ namespace AeroZone.IntegrationTests;
 public sealed class AuthenticationBoundaryTests
 {
     [Fact]
+    public async Task RegistrationUsesAnIndependentHourlyIpBudget()
+    {
+        using var factory = new AeroZoneWebApplicationFactory();
+        using var client = AuthenticationSqlTests.NewClient(factory);
+        var token = await AuthenticationSqlTests.TokenAsync(client, "/account/register");
+        for (var index = 0; index < 6; index++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/account/register")
+            {
+                Content = new FormUrlEncodedContent([new("__RequestVerificationToken", token)])
+            };
+            request.Headers.Add("X-Forwarded-For", $"192.0.2.{index + 1}");
+            using var response = await client.SendAsync(request);
+            Assert.Equal(index == 5 ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK, response.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task LifecycleRoutesDeclareAuthorizationAndRejectPostsWithoutAntiforgery()
+    {
+        using var factory = new AeroZoneWebApplicationFactory();
+        using var client = AuthenticationSqlTests.NewClient(factory);
+        var endpoints = factory.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>().Endpoints;
+        foreach (var endpoint in endpoints.OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+                     .Where(x => x.RoutePattern.RawText?.StartsWith("/account/", StringComparison.Ordinal) == true))
+        {
+            Assert.True(endpoint.Metadata.GetMetadata<Microsoft.AspNetCore.Authorization.IAllowAnonymous>() is not null ||
+                endpoint.Metadata.GetOrderedMetadata<Microsoft.AspNetCore.Authorization.IAuthorizeData>().Any(x => x.Policy is not null));
+        }
+        var login = await client.GetStringAsync("/account/login");
+        foreach (var path in new[] { "/account/register", "/account/recovery" })
+        {
+            Assert.Contains($"href=\"{path}\"", login);
+            using var page = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            Assert.True(page.Headers.CacheControl!.NoStore);
+            using var post = await client.PostAsync(path + "/send", new FormUrlEncodedContent([]));
+            Assert.Equal(HttpStatusCode.BadRequest, post.StatusCode);
+        }
+        foreach (var path in new[] { "/account/password", "/account/password-required", "/account/methods" })
+        {
+            using var page = await client.GetAsync(path);
+            Assert.StartsWith("/account/login", AuthenticationSqlTests.RedirectPath(page));
+        }
+    }
+
+    [Fact]
     public async Task HttpLoginRedirectsGetAndRejectsCredentialPost()
     {
         using var factory = new AeroZoneWebApplicationFactory();

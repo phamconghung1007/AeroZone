@@ -25,6 +25,10 @@ public static class DependencyInjection
                 : throw new InvalidOperationException("Authentication password work factor must be between 11 and 16.");
         });
         services.AddScoped<IAccountAuthentication, SqlAuthenticationService>();
+        services.AddSingleton(new OtpCryptography(configuration));
+        services.AddScoped<SqlVerificationService>();
+        services.AddScoped<IVerificationService>(services => services.GetRequiredService<SqlVerificationService>());
+        services.AddScoped<IAccountLifecycle, SqlAccountLifecycle>();
         services.AddScoped<DatabaseSeeder>();
         services.AddScoped<DatabaseVerifier>();
         return services;

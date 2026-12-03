@@ -785,7 +785,7 @@ Quy tắc chung: Manager không tạo/sửa/khóa Admin hoặc Manager khác; kh
 ## 11. Ma trận truy vết yêu cầu (RTM)
 | Nhóm yêu cầu | Chức năng | Thiết kế (SDS) | Kiểm thử chính |
 |---|---|---|---|
-| Xác thực, tài khoản, OTP | FR-AUTH-01…17, UC-03/36–39, BR-25–27, DC-12/13/15, UAT-31…35 | SDS 7.1, 8.1–8.3, 8.9, 15 | `AuthFlowTests`, `LockoutTests`, `GoogleAccountTests`, `VerificationChallengeTests`, `SqlServerModelTests` |
+| Xác thực, tài khoản, OTP | FR-AUTH-01…17, UC-03/04/36–39, BR-25–27, DC-12/13/15, UAT-31…35 | SDS 7.1, 8.1–8.4, 8.9, 15 | `AuthenticationSqlTests`, `AuthenticationBoundaryTests`, `GoogleOidcTests`, `AccountLifecycleSqlTests`, `AccountLifecyclePolicyTests`, `OtpCryptographyTests`, `SqlServerModelTests` |
 | Chi nhánh, sân | FR-BC-01…06 | SDS 5, 6.4, 7.1 | `BranchCourtServiceTests` |
 | Nhân sự | FR-USR-01…06 | SDS 6.4, 8.4 | `UserScopeTests` |
 | Giá, hạng thẻ, cấu hình | FR-PRC, FR-TIER, FR-SET | SDS 6.3, 7.5 | `PricingAndTierServiceTests` |

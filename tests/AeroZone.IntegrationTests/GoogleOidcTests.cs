@@ -124,6 +124,96 @@ public sealed class GoogleOidcTests(SqlServerFixture fixture)
             Assert.True((await service.LoginWithGoogleAsync("Subject-customer3", Guid.NewGuid(), default)).IsSuccess);
         });
 
+    [Fact]
+    public Task RegistrationLinkUnlinkAndPasswordSetupRequireValidatedGoogleAndOwnerProofs() =>
+        fixture.WithDatabaseAsync(async (db, _) =>
+        {
+            await AuthenticationSqlTests.SeedAsync(db);
+            using var provider = new FakeProvider();
+            using var root = new AeroZoneWebApplicationFactory();
+            using var host = AuthenticationSqlTests.Configure(root,
+                await fixture.CreateRuntimeConnectionAsync(db, authenticationWrites: true), configure: builder =>
+                {
+                    builder.UseSetting("Authentication:Google:Enabled", "true")
+                        .UseSetting("Authentication:Google:ClientId", FakeProvider.ClientId)
+                        .UseSetting("Authentication:Google:ClientSecret", "fixture-only-secret");
+                    builder.ConfigureServices(services => services.Configure<OpenIdConnectOptions>("Google", options =>
+                    {
+                        options.Authority = FakeProvider.Issuer;
+                        options.Backchannel = new HttpClient(provider, disposeHandler: false);
+                        options.TokenValidationParameters.ValidIssuers = [FakeProvider.Issuer];
+                    }));
+                });
+            using var client = AuthenticationSqlTests.NewClient(host);
+            const string register = "/account/register";
+            async Task<Dictionary<string, Microsoft.Extensions.Primitives.StringValues>> Challenge(
+                string path, string tokenPath, params KeyValuePair<string, string>[] fields)
+            {
+                using var challenge = await AuthenticationSqlTests.PostAsync(client, path,
+                    await AuthenticationSqlTests.TokenAsync(client, tokenPath), fields);
+                var query = QueryHelpers.ParseQuery(Assert.IsType<Uri>(challenge.Headers.Location).Query);
+                Assert.Equal("S256", query["code_challenge_method"].ToString());
+                return query;
+            }
+
+            var start = await Challenge(register + "/google", register);
+            Assert.Equal("openid email", start["scope"].ToString());
+            using var callback = await CallbackAsync(client, start, "signup");
+            Assert.Equal(register, AuthenticationSqlTests.RedirectPath(callback));
+            using var replay = await CallbackAsync(client, start, "signup");
+            Assert.Equal("/account/login?googleError=1", AuthenticationSqlTests.RedirectPath(replay));
+            using var joined = await AuthenticationSqlTests.PostAsync(client, register,
+                await AuthenticationSqlTests.TokenAsync(client, register), [new("FullName", "Google fixture"), new("Role", "Admin")]);
+            Assert.Equal("/account/login", AuthenticationSqlTests.RedirectPath(joined));
+            var link = await db.ExternalLogins.AsNoTracking().SingleAsync();
+            var guest = await db.Users.AsNoTracking().SingleAsync(x => x.Id == link.UserId);
+            Assert.Equal(Role.Customer, guest.Role);
+            Assert.Null(guest.PasswordHash);
+            var profile = await db.Customers.AsNoTracking().SingleAsync(x => x.UserId == guest.Id);
+            Assert.Equal("signup-fixture@gmail.com", profile.Email);
+            Assert.NotNull(profile.EmailVerifiedAt);
+            Assert.Null(profile.PhoneNumber);
+            Assert.Equal(0, await db.VerificationChallenges.CountAsync());
+
+            using var existing = await CallbackAsync(client, await Challenge(register + "/google", register), "signup");
+            Assert.Equal("/portal/search", AuthenticationSqlTests.RedirectPath(existing));
+            const string methods = "/account/methods";
+            var proof = await Challenge(methods + "/password", methods);
+            Assert.Equal("select_account", proof["prompt"].ToString());
+            Assert.Contains("auth_time", proof["claims"].ToString());
+            using var stale = await CallbackAsync(client, proof, "stale");
+            Assert.Equal("/account/login?googleError=1", AuthenticationSqlTests.RedirectPath(stale));
+            using var missingTime = await CallbackAsync(client, await Challenge(methods + "/password", methods), "missing-auth-time");
+            Assert.Equal("/account/login?googleError=1", AuthenticationSqlTests.RedirectPath(missingTime));
+            using var wrongOwner = await CallbackAsync(client, await Challenge(methods + "/password", methods), "fresh");
+            Assert.Equal("/account/login?googleError=1", AuthenticationSqlTests.RedirectPath(wrongOwner));
+            using var fresh = await CallbackAsync(client, await Challenge(methods + "/password", methods), "signup");
+            Assert.Equal("/account/password", AuthenticationSqlTests.RedirectPath(fresh));
+            const string password = "GoogleOnly9Password";
+            using var changed = await AuthenticationSqlTests.PostAsync(client, "/account/password",
+                await AuthenticationSqlTests.TokenAsync(client, "/account/password"), [new("Password", password), new("Confirmation", password)]);
+            Assert.Equal("/account/login", AuthenticationSqlTests.RedirectPath(changed));
+
+            using var login = await AuthenticationSqlTests.PostAsync(client, "/account/login",
+                await AuthenticationSqlTests.TokenAsync(client), [new("Identifier", profile.Email!), new("Password", password)]);
+            Assert.Equal("/portal/search", AuthenticationSqlTests.RedirectPath(login));
+            using var missing = await AuthenticationSqlTests.PostAsync(client, methods + "/unlink",
+                await AuthenticationSqlTests.TokenAsync(client, methods), [new("CurrentPassword", "incorrect")]);
+            Assert.Equal(methods, AuthenticationSqlTests.RedirectPath(missing));
+            using var unlink = await CallbackAsync(client, await Challenge(methods + "/unlink", methods,
+                new KeyValuePair<string, string>("CurrentPassword", password)), "signup");
+            Assert.Equal("/account/login", AuthenticationSqlTests.RedirectPath(unlink));
+            Assert.Empty(await db.ExternalLogins.ToListAsync());
+
+            using var relogin = await AuthenticationSqlTests.PostAsync(client, "/account/login",
+                await AuthenticationSqlTests.TokenAsync(client), [new("Identifier", profile.Email!), new("Password", password)]);
+            Assert.Equal("/portal/search", AuthenticationSqlTests.RedirectPath(relogin));
+            using var linked = await CallbackAsync(client, await Challenge(methods + "/link", methods,
+                new KeyValuePair<string, string>("CurrentPassword", password)), "fresh");
+            Assert.Equal("/account/login", AuthenticationSqlTests.RedirectPath(linked));
+            Assert.Equal(guest.Id, (await db.ExternalLogins.AsNoTracking().SingleAsync()).UserId);
+        });
+
     private static async Task<Dictionary<string, Microsoft.Extensions.Primitives.StringValues>> StartAsync(HttpClient http, bool remember = false)
     {
         using var challenge = await AuthenticationSqlTests.PostAsync(http, "/account/google",
@@ -187,12 +277,24 @@ public sealed class GoogleOidcTests(SqlServerFixture fixture)
                     Assert.Equal(parts[2], Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(body["code_verifier"].ToString()))));
                     var mode = parts[0];
                     var now = DateTime.UtcNow;
+                    var subject = mode switch
+                    {
+                        "unlinked" => "UnknownSubject",
+                        "signup" or "stale" or "missing-auth-time" => "SignUpSubject",
+                        "fresh" => "FreshSubject",
+                        _ => "LinkedSubject"
+                    };
+                    Claim[] claims = [
+                         new Claim("sub", subject),
+                         new Claim("nonce", mode == "nonce" ? "wrong-nonce" : parts[1]),
+                         new Claim("email", mode == "signup" ? "signup-fixture@gmail.com" : "customer1@example.invalid"),
+                         new Claim("email_verified", "true", ClaimValueTypes.Boolean), new Claim("role", "Admin"),
+                         new Claim("auth_time", EpochTime.GetIntDate(mode == "stale" ? now.AddMinutes(-8) : now)
+                             .ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64),
+                         new Claim("iat", EpochTime.GetIntDate(now.AddMinutes(-11)).ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64)];
                     var token = new JwtSecurityToken(mode == "issuer" ? Issuer + "/wrong" : Issuer,
                         mode == "audience" ? "wrong-audience" : ClientId,
-                        [new Claim("sub", mode == "unlinked" ? "UnknownSubject" : "LinkedSubject"),
-                         new Claim("nonce", mode == "nonce" ? "wrong-nonce" : parts[1]),
-                         new Claim("email", "customer1@example.invalid"), new Claim("role", "Admin"),
-                         new Claim("iat", EpochTime.GetIntDate(now.AddMinutes(-11)).ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64)],
+                        claims.Where(claim => mode != "missing-auth-time" || claim.Type != "auth_time"),
                         now.AddMinutes(-30), mode == "expired" ? now.AddMinutes(-10) : now.AddMinutes(5),
                         new SigningCredentials(new RsaSecurityKey(mode == "signature" ? wrong : signing) { KeyId = "fixture" }, SecurityAlgorithms.RsaSha256));
                     return Json(new { id_token = new JwtSecurityTokenHandler().WriteToken(token), access_token = "fixture-access", token_type = "Bearer", expires_in = 300 });

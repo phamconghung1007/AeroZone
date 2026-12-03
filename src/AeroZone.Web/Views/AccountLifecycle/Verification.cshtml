@@ -1,0 +1,86 @@
+@model AeroZone.Web.Controllers.AccountOtpPage
+@{
+    var title = Model.Recovery ? "Đặt lại mật khẩu" : "Đăng ký";
+    var path = Model.Recovery ? "/account/recovery" : "/account/register";
+}
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>@title · AeroZone</title>
+    <link rel="stylesheet" href="/css/account.css">
+    <script src="/js/verification.js" defer></script>
+</head>
+<body>
+<main class="account">
+    <a class="brand" href="/">AeroZone</a>
+    <h1>@title</h1>
+    @if (Model.Error is { } error)
+    {
+        <p role="alert">@error</p>
+    }
+    @if (TempData["AccountNotice"] is string notice)
+    {
+        <p role="status">@notice</p>
+    }
+    @if (Model.Notice is { } message)
+    {
+        <p role="status">@message</p>
+    }
+    @if (Model.Masked is { } masked)
+    {
+        <p>Đích xác minh: @masked</p>
+    }
+    @if (Model.Otp || Model.Google && Model.Masked is not null)
+    {
+        <form method="post" action="@path">
+            @Html.AntiForgeryToken()
+            @if (!Model.Recovery)
+            {
+                <label for="name">Họ và tên</label>
+                <input id="name" name="FullName" autocomplete="name" maxlength="100" required>
+            }
+            @if (Model.Otp)
+            {
+                <label for="code">Mã xác minh (6 chữ số)</label>
+                <input id="code" name="Code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
+                @if (Model.ExpiresAt is { } expires)
+                {
+                    <p class="muted" data-expires="@expires.ToUnixTimeSeconds()">Mã có hiệu lực tối đa 15 phút.</p>
+                }
+            }
+            @if (!Model.Google || Model.Recovery)
+            {
+                <partial name="_NewPassword" />
+            }
+            <button class="primary" type="submit">@title</button>
+        </form>
+    }
+    @if (Model.Otp)
+    {
+        <form method="post" action="@path/send">
+            @Html.AntiForgeryToken()
+            <button class="secondary" type="submit" name="action" value="resend" disabled="@Model.ResendDisabled" data-resend="@Model.RetryAt?.ToUnixTimeSeconds()">Gửi lại mã</button>
+        </form>
+    }
+    @if (!Model.Otp || Model.Masked is not null)
+    {
+        <form method="post" action="@path/send">
+            @Html.AntiForgeryToken()
+            <label for="destination">@(Model.Otp ? "Dùng email hoặc số điện thoại khác" : "Email hoặc số điện thoại")</label>
+            <input id="destination" name="Destination" autocomplete="username" maxlength="254" required>
+            <button class="secondary" type="submit">Gửi mã xác minh</button>
+        </form>
+    }
+    @if (Model.GoogleEnabled && !Model.Google)
+    {
+        <form method="post" action="/account/register/google">
+            @Html.AntiForgeryToken()
+            <button class="secondary" type="submit">Đăng ký bằng Google</button>
+        </form>
+    }
+    <p><a href="/account/login">Về trang đăng nhập</a></p>
+</main>
+</body>
+</html>

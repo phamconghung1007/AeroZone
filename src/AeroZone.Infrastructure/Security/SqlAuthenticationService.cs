@@ -154,7 +154,7 @@ internal sealed class SqlAuthenticationService(
         return await users.Union(contacts).OrderBy(x => x).Take(2).ToArrayAsync(cancellationToken);
     }
 
-    private static async Task<AccountSession?> ReadSessionAsync(AppDbContext db, User user, CancellationToken cancellationToken)
+    internal static async Task<AccountSession?> ReadSessionAsync(AppDbContext db, User user, CancellationToken cancellationToken)
     {
         if (!user.IsActive || string.IsNullOrWhiteSpace(user.SecurityStamp))
             return null;
@@ -172,7 +172,7 @@ internal sealed class SqlAuthenticationService(
             user.SecurityStamp, user.MustChangePassword);
     }
 
-    private static async Task<User?> LockUserAsync(AppDbContext db, int? id, CancellationToken cancellationToken)
+    internal static async Task<User?> LockUserAsync(AppDbContext db, int? id, CancellationToken cancellationToken)
     {
         if (id is not int userId)
             return null;
@@ -180,19 +180,19 @@ internal sealed class SqlAuthenticationService(
         return await db.Users.SingleOrDefaultAsync(user => user.Id == userId, cancellationToken);
     }
 
-    private static IEnumerable<string> IdentityKeys(LoginIdentifier id)
+    internal static IEnumerable<string> IdentityKeys(LoginIdentifier id)
     {
         if (id.Username is not null) yield return IdentityKey("Username", id.Username);
         if (id.Email is not null) yield return IdentityKey("Email", id.Email);
         if (id.Phone is not null) yield return IdentityKey("Phone", id.Phone);
     }
 
-    private static string IdentityKey(string kind, string value) =>
+    internal static string IdentityKey(string kind, string value) =>
         $"AeroZone:Identity:{kind}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))}";
 
-    private static async Task LockAsync(AppDbContext db, IEnumerable<string> keys, CancellationToken cancellationToken)
+    internal static async Task LockAsync(AppDbContext db, IEnumerable<string> keys, CancellationToken cancellationToken)
     {
-        foreach (var key in keys.Order(StringComparer.Ordinal))
+        foreach (var key in keys.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 DECLARE @result int;
@@ -203,7 +203,7 @@ internal sealed class SqlAuthenticationService(
         }
     }
 
-    private static async Task<T> RetryAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken)
+    internal static async Task<T> RetryAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -227,7 +227,7 @@ internal sealed class SqlAuthenticationService(
         user.FailedLoginCount = 0;
     }
 
-    private static void Audit(AppDbContext db, string action, AuditOutcome outcome, Guid correlation, DateTime now, User? user = null) =>
+    internal static void Audit(AppDbContext db, string action, AuditOutcome outcome, Guid correlation, DateTime now, User? user = null) =>
         db.AuditLogs.Add(new AuditLog
         {
             UserId = user?.Id, Username = user is null ? "Guest" : "AuthenticatedAccount",

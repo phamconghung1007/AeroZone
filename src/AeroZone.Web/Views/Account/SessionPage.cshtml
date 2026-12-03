@@ -12,6 +12,11 @@
     <a class="brand" href="/">AeroZone</a>
     <h1>Tài khoản</h1>
     <p>@Model</p>
+    <p><a href="/account/password">Đổi mật khẩu</a></p>
+    @if (User.IsInRole("Customer"))
+    {
+        <p><a href="/account/methods">Phương thức đăng nhập</a></p>
+    }
     <form method="post" action="/account/logout">
         @Html.AntiForgeryToken()
         <button type="submit" class="primary">Đăng xuất</button>

@@ -13,6 +13,10 @@
 <main class="account">
     <a class="brand" href="/">AeroZone</a>
     <h1>Đăng nhập</h1>
+    @if (TempData["AccountNotice"] is string notice)
+    {
+        <p role="status">@notice</p>
+    }
     <form method="post" action="/account/login" data-login-form>
         @Html.AntiForgeryToken()
         <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl">
@@ -27,6 +31,7 @@
         <label class="remember"><input id="remember" name="RememberMe" type="checkbox" value="true" checked="@Model.RememberMe"> Ghi nhớ đăng nhập (chỉ dành cho khách hàng)</label>
         <button type="submit" class="primary">Đăng nhập</button>
     </form>
+    <p><a href="/account/recovery">Quên mật khẩu?</a> · <a href="/account/register">Đăng ký ngay</a></p>
     @if (ViewData["GoogleEnabled"] is true)
     {
         <form method="post" action="/account/google" data-google-form>

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
+using AeroZone.Web.Controllers;
 using AeroZone.Application.Abstractions;
 using AeroZone.Domain;
 using AeroZone.Web.Operations;
@@ -17,6 +18,11 @@ internal static class AuthenticationSetup
     public const string Cookie = CookieAuthenticationDefaults.AuthenticationScheme;
     public const string Google = "Google";
     public const string GoogleRemember = "aerozone:remember";
+    internal const string GoogleMode = "aerozone:google-mode";
+    internal const string GoogleBrowser = "aerozone:google-browser";
+    private const string GoogleOwner = "aerozone:google-owner";
+    private const string GoogleStamp = "aerozone:google-stamp";
+    private const string GoogleStarted = "aerozone:google-started";
     public const string SessionPolicy = "AccountSession";
     private const string Restricted = "password-change-required";
     private static readonly object Validated = new();
@@ -71,6 +77,16 @@ internal static class AuthenticationSetup
                 options.Events.OnRedirectToIdentityProvider = context =>
                 {
                     context.ProtocolMessage.RedirectUri = PublicOrigin(config).GetLeftPart(UriPartial.Authority) + "/signin-google";
+                    if (context.Properties.Items.TryGetValue(GoogleMode, out var mode))
+                    {
+                        if (mode == "Register")
+                            context.ProtocolMessage.Scope = "openid email";
+                        else
+                        {
+                            context.ProtocolMessage.Prompt = "select_account";
+                            context.ProtocolMessage.SetParameter("claims", """{"id_token":{"auth_time":{"essential":true}}}""");
+                        }
+                    }
                     return Task.CompletedTask;
                 };
                 options.Events.OnTicketReceived = CompleteGoogleAsync;
@@ -102,13 +118,24 @@ internal static class AuthenticationSetup
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             options.AddPolicy("login", ByConnectionIp);
+            options.AddPolicy("account-flow", ByConnectionIp);
+            options.AddPolicy("account-send", ByConnectionIp);
+            options.AddPolicy("account-verify", ByConnectionIp);
+            options.AddPolicy("registration", context => RateLimitPartition.GetSlidingWindowLimiter(ConnectionIp(context),
+                _ => new SlidingWindowRateLimiterOptions
+                {
+                    PermitLimit = 5, Window = TimeSpan.FromHours(1), SegmentsPerWindow = 60
+                }));
             options.AddPolicy("google-callback", ByConnectionIp);
         });
     }
 
     private static RateLimitPartition<string> ByConnectionIp(HttpContext context) =>
-        RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.MapToIPv6().ToString() ?? "unknown",
+        RateLimitPartition.GetFixedWindowLimiter(ConnectionIp(context),
             _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) });
+
+    private static string ConnectionIp(HttpContext context) =>
+        context.Connection.RemoteIpAddress?.MapToIPv6().ToString() ?? "unknown";
 
     internal static Guid Correlation(HttpContext context)
     {
@@ -198,6 +225,20 @@ internal static class AuthenticationSetup
         entry is AccountSession session && (allowRestricted || !session.MustChangePassword) &&
         http.RequestServices.GetRequiredService<ICurrentUser>().Identity == session.Identity;
 
+    internal static AccountOwner? Owner(HttpContext http) =>
+        http.Items.TryGetValue(Validated, out var entry) && entry is AccountSession session
+            ? new AccountOwner(session.Identity.Id, session.SecurityStamp) : null;
+
+    internal static void WriteGoogleState(AuthenticationProperties state, GoogleAccountOperation mode,
+        AccountOwner owner, string browser, DateTimeOffset now)
+    {
+        state.Items[GoogleMode] = mode.ToString();
+        state.Items[GoogleBrowser] = browser;
+        state.Items[GoogleOwner] = owner.Id.ToString(CultureInfo.InvariantCulture);
+        state.Items[GoogleStamp] = owner.SecurityStamp;
+        state.Items[GoogleStarted] = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+    }
+
     private static void AddRolePolicy(AuthorizationOptions options, string name, params Role[] roles) =>
         options.AddPolicy(name, policy => policy.RequireAuthenticatedUser()
             .RequireAssertion(context => HasSession(context, allowRestricted: false) &&
@@ -209,6 +250,15 @@ internal static class AuthenticationSetup
         var http = context.HttpContext;
         var service = http.RequestServices.GetRequiredService<IAccountAuthentication>();
         var subject = context.Principal?.FindAll("sub").Select(claim => claim.Value).ToArray() ?? [];
+        if (context.Properties?.Items.TryGetValue(GoogleMode, out var mode) == true)
+        {
+            if (!await HandleLifecycleGoogleAsync(context, mode, subject.Length == 1 ? subject[0] : null))
+            {
+                await service.RecordGoogleFailureAsync(Correlation(http), http.RequestAborted);
+                http.Response.Redirect("/account/login?googleError=1");
+            }
+            return;
+        }
         var login = await service.LoginWithGoogleAsync(subject.Length == 1 ? subject[0] : string.Empty,
             Correlation(http), http.RequestAborted);
         if (!login.IsSuccess)
@@ -220,5 +270,75 @@ internal static class AuthenticationSetup
         var remember = context.Properties?.Items.TryGetValue(GoogleRemember, out var value) == true && value == "1";
         await SignInAsync(http, session, remember);
         http.Response.Redirect(Destination(session, context.ReturnUri));
+    }
+
+    private static async Task<bool> HandleLifecycleGoogleAsync(TicketReceivedContext context, string? mode, string? subject)
+    {
+        if (!GoogleRegistration.ValidSubject(subject) || context.Properties is null)
+            return false;
+        var http = context.HttpContext;
+        var state = context.Properties.Items;
+        var flows = http.RequestServices.GetRequiredService<AccountFlowCookies>();
+        if (!state.TryGetValue(GoogleBrowser, out var browser) || !flows.MatchesBrowser(http, browser))
+            return false;
+
+        var lifecycle = http.RequestServices.GetRequiredService<IAccountLifecycle>();
+        if (mode == "Register")
+        {
+            if (await lifecycle.HasGoogleOwnerAsync(subject!, http.RequestAborted))
+            {
+                var authentication = http.RequestServices.GetRequiredService<IAccountAuthentication>();
+                var login = await authentication.LoginWithGoogleAsync(subject!, Correlation(http), http.RequestAborted);
+                if (!login.IsSuccess)
+                    return false;
+                await SignInAsync(http, login.Data!, rememberMe: false);
+                http.Response.Redirect(Destination(login.Data!, null));
+                return true;
+            }
+            var trusted = GoogleRegistration.GetTrustedEmail(SingleClaim(context.Principal, "email"),
+                SingleClaim(context.Principal, "email_verified"), SingleClaim(context.Principal, "hd"));
+            AccountFlowCookies.Clear(http, AccountLifecycleController.RegisterFlow);
+            flows.Write(http, AccountLifecycleController.GoogleFlow,
+                new AccountGoogleFlow(browser!, new GoogleRegistration(subject!, trusted)), TimeSpan.FromMinutes(20));
+            http.Response.Redirect("/account/register");
+            return true;
+        }
+
+        // The remote handler runs before the normal cookie middleware populates HttpContext.User.
+        var local = await http.AuthenticateAsync(Cookie);
+        var owner = Owner(http);
+        var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds();
+        if (!local.Succeeded || owner is null || local.Principal?.IsInRole(nameof(Role.Customer)) != true ||
+            !Enum.TryParse<GoogleAccountOperation>(mode, out var operation) || !Enum.IsDefined(operation) ||
+            !state.TryGetValue(GoogleOwner, out var ownerId) || ownerId != owner.Id.ToString(CultureInfo.InvariantCulture) ||
+            !state.TryGetValue(GoogleStamp, out var stamp) || stamp != owner.SecurityStamp ||
+            !state.TryGetValue(GoogleStarted, out var startTime) ||
+            !long.TryParse(startTime, NumberStyles.None, CultureInfo.InvariantCulture, out var started) ||
+            started < now - 300 || started > now ||
+            !long.TryParse(SingleClaim(context.Principal, "auth_time"), NumberStyles.None, CultureInfo.InvariantCulture, out var authenticated) ||
+            authenticated < started - 5 || authenticated > now + 5)
+            return false;
+
+        if (operation == GoogleAccountOperation.SetPassword)
+        {
+            if (!await lifecycle.HasGoogleOwnerAsync(subject!, http.RequestAborted, owner.Id))
+                return false;
+            flows.Write(http, AccountLifecycleController.PasswordFlow,
+                new GooglePasswordFlow(browser!, owner, subject!), TimeSpan.FromMinutes(5));
+            http.Response.Redirect("/account/password");
+            return true;
+        }
+        var changed = await lifecycle.ChangeGoogleAsync(owner, operation, subject!, Correlation(http), http.RequestAborted);
+        if (!changed.IsSuccess)
+            return false;
+        await http.SignOutAsync(Cookie);
+        http.Response.Redirect("/account/login");
+        return true;
+    }
+
+    private static string? SingleClaim(ClaimsPrincipal? principal, string name)
+    {
+        var claims = principal?.FindAll(name).Take(2).ToArray();
+        return claims is { Length: 1 } ? claims[0].Value : null;
     }
 }

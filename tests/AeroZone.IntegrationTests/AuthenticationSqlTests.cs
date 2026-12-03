@@ -204,14 +204,24 @@ public sealed class AuthenticationSqlTests(SqlServerFixture fixture)
             await using var sql = new SqlConnection(target);
             await sql.OpenAsync();
             await using var command = sql.CreateCommand();
-            command.CommandText = "UPDATE dbo.Users SET FailedLoginCount=0 WHERE 1=0; UPDATE dbo.ExternalLogins SET LastLoginAt=NULL WHERE 1=0;";
+            command.CommandText = """
+                UPDATE dbo.Users SET FailedLoginCount=0, MustChangePassword=0 WHERE 1=0;
+                UPDATE dbo.ExternalLogins SET LastLoginAt=NULL WHERE 1=0;
+                UPDATE dbo.VerificationChallenges SET FailedAttempts=0 WHERE 1=0;
+                UPDATE dbo.Customers SET EmailVerifiedAt=NULL WHERE 1=0;
+                DELETE FROM dbo.ExternalLogins WHERE 1=0;
+                """;
             await command.ExecuteNonQueryAsync();
             foreach (var denied in new[]
             {
                 "UPDATE dbo.Users SET IsActive=0 WHERE 1=0",
                 "UPDATE dbo.ExternalLogins SET ProviderSubject='x' WHERE 1=0",
                 "UPDATE dbo.Bookings SET PriceRevision=0 WHERE 1=0",
-                "UPDATE dbo.VerificationChallenges SET FailedAttempts=0 WHERE 1=0",
+                "UPDATE dbo.VerificationChallenges SET CodeHash=REPLICATE('A',64) WHERE 1=0",
+                "UPDATE dbo.Customers SET TotalPoints=0 WHERE 1=0",
+                "DELETE FROM dbo.VerificationChallenges WHERE 1=0",
+                "DELETE FROM dbo.Customers WHERE 1=0",
+                "DELETE FROM dbo.__EFMigrationsHistory WHERE 1=0",
                 "DELETE FROM dbo.AuditLogs WHERE 1=0",
                 "CREATE TABLE dbo.ForbiddenProbe (Id int)"
             })
