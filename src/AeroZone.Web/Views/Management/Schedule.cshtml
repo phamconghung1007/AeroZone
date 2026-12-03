@@ -1,0 +1,14 @@
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Tổng quan vận hành";
+}
+<section class="panel">
+    <p>Lịch sân sẽ có ở mốc triển khai sau.</p>
+    @if (User.IsInRole("Admin") || User.IsInRole("Manager"))
+    {
+        <div class="actions">
+            <a class="button" href="/manage/courts">Quản lý sân</a>
+            <a class="button quiet" href="/manage/users">Quản lý tài khoản</a>
+        </div>
+    }
+</section>

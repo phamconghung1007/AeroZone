@@ -1,0 +1,36 @@
+@using AeroZone.Application.Abstractions
+@using AeroZone.Web.Controllers
+@model ManagementList<UserRow>
+@inject IClock Clock
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Tài khoản";
+    var now = Clock.Now.DateTime;
+}
+<section class="panel">
+    <div class="actions"><a class="button" href="/manage/users/create">Thêm tài khoản nhân sự</a></div>
+    @await Html.PartialAsync("~/Views/Management/_Filters.cshtml", (Model.Filter, Model.Path, Model.Data.Branches))
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th scope="col">Tài khoản</th><th scope="col">Vai trò</th><th scope="col">Chi nhánh</th>
+                <th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
+            <tbody>
+                @foreach (var row in Model.Data.Rows)
+                {
+                    <tr>
+                        <td><strong>@row.Username</strong><small>@row.FullName</small></td>
+                        <td>@row.Role</td><td>@(row.BranchName ?? "—")</td>
+                        <td>
+                            <span class="state @(row.IsActive ? "active" : "")">@(row.IsActive ? "Hoạt động" : "Bị vô hiệu")</span>
+                            @if (row.LockoutEnd > now) { <small>Đang bị khóa tạm</small> }
+                            @if (row.MustChangePassword) { <small>Bắt buộc đổi mật khẩu</small> }
+                        </td>
+                        <td><a href="/manage/users/@row.Id">Chi tiết</a></td>
+                    </tr>
+                }
+                @if (Model.Data.Rows.Count == 0) { <tr><td colspan="5">Không tìm thấy tài khoản.</td></tr> }
+            </tbody>
+        </table>
+    </div>
+    @await Html.PartialAsync("~/Views/Management/_Pager.cshtml", (Model.Filter, Model.Path, Model.Data.Page, Model.Data.Pages, Model.Data.Total))
+</section>

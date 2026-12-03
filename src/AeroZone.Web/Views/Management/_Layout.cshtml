@@ -1,0 +1,67 @@
+@using System.Security.Claims
+@{
+    var title = ViewData["Title"] as string ?? "Vận hành";
+    var admin = User.IsInRole("Admin");
+    var manager = User.IsInRole("Manager");
+    var branch = User.FindFirst("branch")?.Value;
+    var role = admin ? "Quản trị viên" : manager ? "Quản lý" : "Nhân viên";
+}
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>@title · AeroZone</title>
+    <link rel="stylesheet" href="/css/management.css">
+    <script src="/js/management.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Đến nội dung chính</a>
+<div class="shell">
+    <aside>
+        <a class="brand" href="/ops/schedule">Aero<span>Zone</span></a>
+        <nav aria-label="Vận hành">
+            <a href="/ops/schedule">Tổng quan vận hành</a>
+            @if (admin)
+            {
+                <a href="/manage/branches">Chi nhánh</a>
+            }
+            @if (admin || manager)
+            {
+                <a href="/manage/courts">Sân cầu lông</a>
+                <a href="/manage/users">Tài khoản</a>
+            }
+        </nav>
+    </aside>
+    <div>
+        <header class="topbar">
+            <div><strong>@User.Identity?.Name</strong><small>@role · @(branch is null ? "Toàn hệ thống" : $"Chi nhánh #{branch}")</small></div>
+            <div class="actions">
+                <a href="/account/password">Đổi mật khẩu</a>
+                <form action="/account/logout" method="post">
+                    @Html.AntiForgeryToken()
+                    <button class="quiet" type="submit">Đăng xuất</button>
+                </form>
+            </div>
+        </header>
+        <main id="main">
+            <p class="breadcrumb"><a href="/ops/schedule">Vận hành</a> <span aria-hidden="true">/</span> @title</p>
+            <h1>@title</h1>
+            @if (TempData["ManagementNotice"] is string notice)
+            {
+                <p class="notice" role="status">@notice</p>
+            }
+            @RenderBody()
+        </main>
+    </div>
+</div>
+<dialog aria-labelledby="confirm-title" id="manage-confirm">
+    <h2 id="confirm-title">Xác nhận thao tác</h2>
+    <p id="confirm-message"></p>
+    <form method="dialog" class="actions">
+        <button class="quiet" value="cancel" autofocus>Hủy</button>
+        <button value="confirm">Xác nhận</button>
+    </form>
+</dialog>
+</body>
+</html>

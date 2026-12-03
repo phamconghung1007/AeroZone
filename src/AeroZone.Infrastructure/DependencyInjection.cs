@@ -29,6 +29,13 @@ public static class DependencyInjection
         services.AddScoped<SqlVerificationService>();
         services.AddScoped<IVerificationService>(services => services.GetRequiredService<SqlVerificationService>());
         services.AddScoped<IAccountLifecycle, SqlAccountLifecycle>();
+        services.AddScoped<Management.ManagementStore>();
+        services.AddScoped<IManagementFailureAudit>(provider => provider.GetRequiredService<Management.ManagementStore>());
+        services.AddScoped<IBranchManagement, Management.BranchManagement>();
+        services.AddScoped<Management.CourtManagement>();
+        services.AddScoped<ICourtManagement>(provider => provider.GetRequiredService<Management.CourtManagement>());
+        services.AddScoped<IAvailableCourts>(provider => provider.GetRequiredService<Management.CourtManagement>());
+        services.AddScoped<IUserAdministration, Management.UserAdministration>();
         services.AddScoped<DatabaseSeeder>();
         services.AddScoped<DatabaseVerifier>();
         return services;

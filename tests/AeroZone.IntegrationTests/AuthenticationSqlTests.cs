@@ -214,7 +214,12 @@ public sealed class AuthenticationSqlTests(SqlServerFixture fixture)
             await command.ExecuteNonQueryAsync();
             foreach (var denied in new[]
             {
-                "UPDATE dbo.Users SET IsActive=0 WHERE 1=0",
+                "UPDATE dbo.Users SET CreatedAt=CreatedAt WHERE 1=0",
+                "UPDATE dbo.Courts SET BranchId=BranchId WHERE 1=0",
+                "UPDATE dbo.Branches SET CreatedAt=CreatedAt WHERE 1=0",
+                "DELETE FROM dbo.Branches WHERE 1=0",
+                "DELETE FROM dbo.Courts WHERE 1=0",
+                "DELETE FROM dbo.Users WHERE 1=0",
                 "UPDATE dbo.ExternalLogins SET ProviderSubject='x' WHERE 1=0",
                 "UPDATE dbo.Bookings SET PriceRevision=0 WHERE 1=0",
                 "UPDATE dbo.VerificationChallenges SET CodeHash=REPLICATE('A',64) WHERE 1=0",

@@ -66,7 +66,7 @@ public sealed class AccountController(
     }
 
     [Authorize(Policy = "Operations"), HttpGet("/ops/schedule")]
-    public IActionResult Schedule() => View("SessionPage", "Khu vực vận hành. Lịch sân sẽ có ở mốc triển khai sau.");
+    public IActionResult Schedule() => View("~/Views/Management/Schedule.cshtml");
 
     [Authorize(Policy = "Customer"), HttpGet("/portal/search")]
     public IActionResult Portal() => View("SessionPage", "Khu vực khách hàng. Tìm sân sẽ có ở mốc triển khai sau.");

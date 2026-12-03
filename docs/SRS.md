@@ -786,8 +786,8 @@ Quy tắc chung: Manager không tạo/sửa/khóa Admin hoặc Manager khác; kh
 | Nhóm yêu cầu | Chức năng | Thiết kế (SDS) | Kiểm thử chính |
 |---|---|---|---|
 | Xác thực, tài khoản, OTP | FR-AUTH-01…17, UC-03/04/36–39, BR-25–27, DC-12/13/15, UAT-31…35 | SDS 7.1, 8.1–8.4, 8.9, 15 | `AuthenticationSqlTests`, `AuthenticationBoundaryTests`, `GoogleOidcTests`, `AccountLifecycleSqlTests`, `AccountLifecyclePolicyTests`, `OtpCryptographyTests`, `SqlServerModelTests` |
-| Chi nhánh, sân | FR-BC-01…06 | SDS 5, 6.4, 7.1 | `BranchCourtServiceTests` |
-| Nhân sự | FR-USR-01…06 | SDS 6.4, 8.4 | `UserScopeTests` |
+| Chi nhánh, sân | FR-BC-01…06, FR-BNK-14, UC-05/06/35 | SDS 5, 6.4, 7.1 | `ManagementSqlTests` (lifecycle, ownership, pagination, scope) |
+| Nhân sự | FR-USR-01…06, FR-AUTH-03/04/09, UC-07 | SDS 6.4, 8.4 | `ManagementSqlTests`, `AuthenticationSqlTests` (scope, reset, unlock, SQL permissions) |
 | Giá, hạng thẻ, cấu hình | FR-PRC, FR-TIER, FR-SET | SDS 6.3, 7.5 | `PricingAndTierServiceTests` |
 | Lịch sân | FR-SCH-01…11 | SDS 7.4, 10.2 | `ScheduleApiTests`, E2E |
 | Đặt sân, lịch cố định | FR-BKG, FR-FIX | SDS 6.2, 6.5, 9 | `BookingServiceTests`, `ConcurrencyTests` |

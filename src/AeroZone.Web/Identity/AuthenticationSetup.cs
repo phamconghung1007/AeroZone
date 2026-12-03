@@ -44,8 +44,12 @@ internal static class AuthenticationSetup
             options.Events.OnValidatePrincipal = ValidateAsync;
             options.Events.OnRedirectToAccessDenied = context =>
             {
-                context.Response.Redirect(context.HttpContext.Items.TryGetValue(Validated, out var entry) &&
-                    entry is AccountSession { MustChangePassword: true } ? "/account/password-required" : "/error/403");
+                if (context.HttpContext.Items.TryGetValue(Validated, out var entry) && entry is AccountSession { MustChangePassword: true })
+                    context.Response.Redirect("/account/password-required");
+                else if (context.Request.Path.StartsWithSegments("/manage"))
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                else
+                    context.Response.Redirect("/error/403");
                 return Task.CompletedTask;
             };
         });

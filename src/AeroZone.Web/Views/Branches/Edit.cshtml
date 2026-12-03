@@ -1,0 +1,45 @@
+@using AeroZone.Application.Abstractions
+@model BranchRow?
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = Model is null ? "Thêm chi nhánh" : "Sửa chi nhánh";
+    var path = Model is null ? "/manage/branches/create" : $"/manage/branches/{Model.Id}";
+}
+<section class="panel">
+    <form action="@path" method="post" class="editor" data-mutation>
+        @Html.AntiForgeryToken()
+        @if (Model is not null) { <input type="hidden" name="version" value="@Convert.ToBase64String(Model.Version)"> }
+        <label>Tên chi nhánh <input name="Name" value="@Model?.Name" maxlength="100" required></label>
+        <label>Địa chỉ <input name="Address" value="@Model?.Address" maxlength="250" required></label>
+        <label>Hotline <input name="Phone" type="tel" value="@Model?.Phone" maxlength="20" required></label>
+        <label class="checkbox"><input name="IsActive" type="checkbox" value="true" checked="@(Model?.IsActive ?? true)"> Hoạt động</label>
+        <input name="IsActive" type="hidden" value="false">
+        <div class="actions"><button type="submit">Lưu chi nhánh</button><a href="/manage/branches">Về danh sách</a></div>
+    </form>
+</section>
+@if (Model is not null)
+{
+    <section class="panel">
+        <h2>Tài khoản nhận tiền</h2>
+        <p>@(Model.AccountLastFour is null ? "Chưa cấu hình" : $"{Model.BankName} · ••••{Model.AccountLastFour}")</p>
+        <form action="@path/bank" method="post" class="editor" autocomplete="off" data-mutation
+              data-confirm="Lưu tài khoản nhận tiền cho chi nhánh này?">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="version" value="@Convert.ToBase64String(Model.Version)">
+            <label>Ngân hàng <input name="Name" maxlength="50" required></label>
+            <label>BIN (6 chữ số) <input name="Bin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+            <label>Số tài khoản <input name="Number" inputmode="numeric" maxlength="30" required></label>
+            <label>Tên chủ tài khoản <input name="AccountName" maxlength="100" required></label>
+            <div><button type="submit">Lưu tài khoản nhận</button></div>
+        </form>
+        @if (Model.AccountLastFour is not null)
+        {
+            <form action="@path/bank" method="post" data-mutation data-confirm="Gỡ tài khoản nhận tiền của chi nhánh?">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="version" value="@Convert.ToBase64String(Model.Version)">
+                <input type="hidden" name="Clear" value="true">
+                <button type="submit" class="quiet">Gỡ cấu hình nhận tiền</button>
+            </form>
+        }
+    </section>
+}

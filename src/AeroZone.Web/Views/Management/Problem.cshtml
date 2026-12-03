@@ -1,0 +1,7 @@
+@model string
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Không thể thực hiện";
+}
+<p class="notice error" role="alert">@Model</p>
+<a class="button quiet" href="/ops/schedule">Về khu vực vận hành</a>

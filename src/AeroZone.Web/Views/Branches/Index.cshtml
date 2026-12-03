@@ -1,0 +1,40 @@
+@using AeroZone.Application.Abstractions
+@using AeroZone.Web.Controllers
+@model ManagementList<BranchRow>
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Chi nhánh";
+}
+<section class="panel">
+    <div class="actions"><a class="button" href="/manage/branches/create">Thêm chi nhánh</a></div>
+    @await Html.PartialAsync("~/Views/Management/_Filters.cshtml", (Model.Filter, Model.Path, Model.Data.Branches))
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th scope="col">Chi nhánh</th><th scope="col">Hotline</th><th scope="col">Sân</th>
+                <th scope="col">Tài khoản nhận</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
+            <tbody>
+                @foreach (var row in Model.Data.Rows)
+                {
+                    <tr>
+                        <td><strong>@row.Name</strong><small>@row.Address</small></td>
+                        <td>@row.Phone</td><td>@row.Courts</td>
+                        <td>@(row.AccountLastFour is null ? "Chưa cấu hình" : $"{row.BankName} · ••••{row.AccountLastFour}")</td>
+                        <td><span class="state @(row.IsActive ? "active" : "")">@(row.IsActive ? "Hoạt động" : "Tạm ngưng")</span></td>
+                        <td><div class="actions">
+                            <a href="/manage/branches/@row.Id">Chi tiết</a>
+                            <form action="/manage/branches/@row.Id/status" method="post" data-mutation
+                                  data-confirm="@(row.IsActive ? "Tạm ngưng chi nhánh này?" : "Kích hoạt chi nhánh này?")">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="version" value="@Convert.ToBase64String(row.Version)">
+                                <input type="hidden" name="active" value="@(!row.IsActive ? "true" : "false")">
+                                <button class="quiet" type="submit">@(row.IsActive ? "Tạm ngưng" : "Kích hoạt")</button>
+                            </form>
+                        </div></td>
+                    </tr>
+                }
+                @if (Model.Data.Rows.Count == 0) { <tr><td colspan="6">Không tìm thấy chi nhánh.</td></tr> }
+            </tbody>
+        </table>
+    </div>
+    @await Html.PartialAsync("~/Views/Management/_Pager.cshtml", (Model.Filter, Model.Path, Model.Data.Page, Model.Data.Pages, Model.Data.Total))
+</section>

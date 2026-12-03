@@ -24,6 +24,13 @@ $requiredSqlTests = @(
     'AccountLifecycleSqlTests.RequiredPasswordChangeAndContactVerificationEnforceOwnerAndStamp'
     'AccountLifecycleSqlTests.GoogleBindingIsUniqueAndUnlinkRequiresUsableLocalMethod'
     'AccountLifecycleSqlTests.MvcRegistrationPersistsOnlyVerifiedContactAndRejectsCrossBrowserProof'
+    'ManagementSqlTests.BranchAndCourtLifecycleUseRowVersionAndBlockOpenDependencies'
+    'ManagementSqlTests.BankOwnershipSurvivesClearAndOpenMoneyBlocksChanges'
+    'ManagementSqlTests.BankSnapshotsAndOnlinePendingPayRefBlockChanges'
+    'ManagementSqlTests.EditCannotBypassPendingConfirmedOrCheckedInDeactivationGuards'
+    'ManagementSqlTests.AdministrativeUnlockAndConcurrentCredentialsPreserveScopeAndState'
+    'ManagementSqlTests.PagingUsesStableTwentyRowSqlPagesWithThousandRecordFixture'
+    'ManagementSqlTests.ManagementPagesEnforceScopeAndTemporaryPasswordIsOneTime'
 )
 
 function Invoke-TestSuite([string] $Project, [string] $Suite, [string] $Filter, [string[]] $Required = @()) {

@@ -1,0 +1,16 @@
+@using AeroZone.Application.Abstractions
+@using Microsoft.AspNetCore.WebUtilities
+@model (ManagementFilter Filter, string Path, int Page, int Pages, int Total)
+@{
+    string Link(int page) => QueryHelpers.AddQueryString(Model.Path, new Dictionary<string, string?>
+    {
+        ["page"] = page.ToString(), ["search"] = Model.Filter.Search, ["branchId"] = Model.Filter.BranchId?.ToString(),
+        ["active"] = Model.Filter.Active?.ToString(), ["courtType"] = Model.Filter.CourtType?.ToString(),
+        ["role"] = Model.Filter.Role?.ToString(), ["locked"] = Model.Filter.Locked?.ToString(), ["sort"] = Model.Filter.Sort
+    });
+}
+<nav class="pager" aria-label="Phân trang">
+    <span>@Model.Total bản ghi · Trang @Model.Page / @Model.Pages</span>
+    @if (Model.Page > 1) { <a href="@Link(Model.Page - 1)">Trang trước</a> }
+    @if (Model.Page < Model.Pages) { <a href="@Link(Model.Page + 1)">Trang sau</a> }
+</nav>

@@ -103,6 +103,11 @@ app.UseStaticFiles();
 app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();
+app.Use((context, next) =>
+{
+    ManagementAuditBoundary.Observe(context);
+    return next(context);
+});
 app.UseAuthorization();
 app.MapControllers();
 app.MapMethods("/signin-google", ["GET", "POST"], () => Results.NotFound())

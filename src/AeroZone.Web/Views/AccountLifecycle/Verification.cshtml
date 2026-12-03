@@ -52,7 +52,7 @@
             }
             @if (!Model.Google || Model.Recovery)
             {
-                <partial name="_NewPassword" />
+                @await Html.PartialAsync("_NewPassword")
             }
             <button class="primary" type="submit">@title</button>
         </form>

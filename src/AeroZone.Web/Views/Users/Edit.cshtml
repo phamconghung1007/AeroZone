@@ -1,0 +1,79 @@
+@using AeroZone.Domain
+@model AeroZone.Web.Controllers.UserForm
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    var row = Model.Row;
+    var admin = User.IsInRole("Admin");
+    var canEdit = row is null || row.Role is Role.Manager or Role.Staff;
+    ViewData["Title"] = row is null ? "Thêm tài khoản nhân sự" : "Chi tiết tài khoản";
+    var path = row is null ? "/manage/users/create" : $"/manage/users/{row.Id}";
+    var version = row is null ? null : Convert.ToBase64String(row.Version);
+}
+<section class="panel">
+    @if (canEdit)
+    {
+        <form action="@path" method="post" class="editor" data-mutation>
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="version" value="@version">
+            <input type="hidden" name="submission" value="@Model.Submission">
+            <label>Tên đăng nhập <input name="Username" value="@row?.Username" minlength="4" maxlength="30"
+                  pattern="[A-Za-z0-9._]{4,30}" autocomplete="off" required></label>
+            <label>Họ và tên <input name="FullName" value="@row?.FullName" maxlength="100" required></label>
+            <label>Vai trò
+                <select name="Role" required>
+                    <option value="Staff" selected="@(row?.Role == Role.Staff)">Nhân viên</option>
+                    @if (admin) { <option value="Manager" selected="@(row?.Role == Role.Manager)">Quản lý</option> }
+                </select>
+            </label>
+            <label>Chi nhánh
+                <select name="BranchId" required>
+                    @foreach (var branch in Model.Branches.Where(x => x.IsActive || x.Id == row?.BranchId))
+                    {
+                        <option value="@branch.Id" selected="@(row?.BranchId == branch.Id)">@branch.Name</option>
+                    }
+                </select>
+            </label>
+            <div class="actions"><button type="submit">@(row is null ? "Tạo và cấp mật khẩu tạm" : "Lưu thay đổi")</button>
+                <a href="/manage/users">Về danh sách</a></div>
+        </form>
+    }
+    else if (row is not null)
+    {
+        <p><strong>@row.Username</strong> · @row.Role</p>
+        <p>@(row.IsActive ? "Đang hoạt động" : "Bị vô hiệu")</p>
+        <a href="/manage/users">Về danh sách</a>
+    }
+</section>
+@if (row is not null)
+{
+    <section class="panel">
+        <h2>Trạng thái và bảo mật</h2>
+        <p>@(row.IsActive ? "Đang hoạt động" : "Bị vô hiệu"). @(row.MustChangePassword ? "Bắt buộc đổi mật khẩu." : "")</p>
+        @if (row.LockoutEnd is DateTime lockout) { <p>Mốc hết khóa tạm @lockout.ToString("HH:mm dd/MM/yyyy").</p> }
+        <div class="actions">
+            @if (canEdit)
+            {
+                <form method="post" action="@path/status" data-mutation data-confirm="Thay đổi trạng thái tài khoản này?">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="version" value="@version">
+                    <input type="hidden" name="active" value="@(!row.IsActive ? "true" : "false")">
+                    <button type="submit" class="quiet">@(row.IsActive ? "Vô hiệu tài khoản" : "Kích hoạt")</button>
+                </form>
+                <form method="post" action="@path/reset" data-mutation data-confirm="Cấp mật khẩu tạm mới? Phiên hiện có sẽ mất hiệu lực.">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="version" value="@version">
+                    <input type="hidden" name="submission" value="@Model.Submission">
+                    <button type="submit" class="quiet">Cấp lại mật khẩu tạm</button>
+                </form>
+            }
+            @if (admin && row.LockoutEnd is not null)
+            {
+                <form method="post" action="@path/unlock" data-mutation data-confirm="Mở khóa tạm cho tài khoản này?">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="version" value="@version">
+                    <button type="submit" class="quiet">Mở khóa tạm</button>
+                </form>
+            }
+        </div>
+    </section>
+}

@@ -1,0 +1,70 @@
+@using AeroZone.Application.Abstractions
+@using AeroZone.Domain
+@model (ManagementFilter Filter, string Path, IReadOnlyList<BranchChoice> Branches)
+@{
+    var userList = Model.Path == "/manage/users";
+    var courtList = Model.Path == "/manage/courts";
+}
+<form class="filters" action="@Model.Path" method="get">
+    <label>@(userList ? "Tên đăng nhập" : "Tìm theo tên")
+        <input name="search" value="@Model.Filter.Search" maxlength="100">
+    </label>
+    @if (Model.Branches.Count > 0)
+    {
+        <label>Chi nhánh
+            <select name="branchId">
+                <option value="">Tất cả trong phạm vi</option>
+                @foreach (var branch in Model.Branches)
+                {
+                    <option value="@branch.Id" selected="@(branch.Id == Model.Filter.BranchId)">@branch.Name</option>
+                }
+            </select>
+        </label>
+    }
+    @if (courtList)
+    {
+        <label>Loại sân
+            <select name="courtType">
+                <option value="">Tất cả</option>
+                <option value="Standard" selected="@(Model.Filter.CourtType == CourtType.Standard)">Tiêu chuẩn</option>
+                <option value="VIP" selected="@(Model.Filter.CourtType == CourtType.VIP)">VIP</option>
+            </select>
+        </label>
+    }
+    @if (userList)
+    {
+        <label>Vai trò
+            <select name="role">
+                <option value="">Tất cả trong phạm vi</option>
+                @foreach (var role in User.IsInRole("Admin") ? Enum.GetValues<Role>() : new[] { Role.Staff })
+                {
+                    <option value="@role" selected="@(Model.Filter.Role == role)">@role</option>
+                }
+            </select>
+        </label>
+        <label>Khóa tạm
+            <select name="locked">
+                <option value="">Tất cả</option>
+                <option value="true" selected="@(Model.Filter.Locked == true)">Đang khóa</option>
+                <option value="false" selected="@(Model.Filter.Locked == false)">Không khóa</option>
+            </select>
+        </label>
+    }
+    <label>Trạng thái
+        <select name="active">
+            <option value="">Tất cả</option>
+            <option value="true" selected="@(Model.Filter.Active == true)">Đang hoạt động</option>
+            <option value="false" selected="@(Model.Filter.Active == false)">Tạm ngưng</option>
+        </select>
+    </label>
+    <label>Sắp xếp
+        <select name="sort">
+            <option value="name" selected="@(Model.Filter.Sort == "name")">Tên tăng dần</option>
+            <option value="name-desc" selected="@(Model.Filter.Sort == "name-desc")">Tên giảm dần</option>
+            @if (courtList) { <option value="branch" selected="@(Model.Filter.Sort == "branch")">Chi nhánh</option> }
+            @if (userList) { <option value="role" selected="@(Model.Filter.Sort == "role")">Vai trò</option> }
+        </select>
+    </label>
+    <button type="submit">Áp dụng</button>
+    <a href="@Model.Path">Đặt lại</a>
+</form>

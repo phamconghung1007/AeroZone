@@ -1,0 +1,40 @@
+@using AeroZone.Domain
+@model AeroZone.Web.Controllers.CourtForm
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    var row = Model.Row;
+    ViewData["Title"] = row is null ? "Thêm sân" : "Sửa sân";
+    var path = row is null ? "/manage/courts/create" : $"/manage/courts/{row.Id}";
+}
+<section class="panel">
+    <form action="@path" method="post" class="editor" data-mutation>
+        @Html.AntiForgeryToken()
+        @if (row is null)
+        {
+            <label>Chi nhánh
+                <select name="BranchId" required>
+                    @foreach (var branch in Model.Branches.Where(x => x.IsActive))
+                    {
+                        <option value="@branch.Id">@branch.Name</option>
+                    }
+                </select>
+            </label>
+        }
+        else
+        {
+            <p>Chi nhánh <strong>@row.BranchName</strong></p>
+            <input type="hidden" name="BranchId" value="@row.BranchId">
+            <input type="hidden" name="version" value="@Convert.ToBase64String(row.Version)">
+        }
+        <label>Tên sân <input name="Name" value="@row?.Name" maxlength="80" required></label>
+        <label>Loại sân
+            <select name="Type" required>
+                <option value="Standard" selected="@(row?.Type == CourtType.Standard)">Tiêu chuẩn</option>
+                <option value="VIP" selected="@(row?.Type == CourtType.VIP)">VIP</option>
+            </select>
+        </label>
+        <label class="checkbox"><input name="IsActive" type="checkbox" value="true" checked="@(row?.IsActive ?? true)"> Hoạt động</label>
+        <input name="IsActive" type="hidden" value="false">
+        <div class="actions"><button type="submit">Lưu sân</button><a href="/manage/courts">Về danh sách</a></div>
+    </form>
+</section>

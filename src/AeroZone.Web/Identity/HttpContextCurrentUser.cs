@@ -8,6 +8,17 @@ namespace AeroZone.Web.Identity;
 internal sealed class HttpContextCurrentUser(IHttpContextAccessor contextAccessor) : ICurrentUser
 {
     public CurrentUserIdentity? Identity => ReadIdentity(contextAccessor.HttpContext?.User);
+    public string? SecurityStamp => contextAccessor.HttpContext is { } context
+        ? AuthenticationSetup.Owner(context)?.SecurityStamp : null;
+    public string? IpAddress
+    {
+        get
+        {
+            var address = contextAccessor.HttpContext?.Connection.RemoteIpAddress;
+            return address?.IsIPv4MappedToIPv6 == true ? address.MapToIPv4().ToString()
+                : address is null ? null : new System.Net.IPAddress(address.GetAddressBytes()).ToString();
+        }
+    }
 
     internal static CurrentUserIdentity? ReadIdentity(ClaimsPrincipal? principal)
     {

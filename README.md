@@ -48,7 +48,7 @@ dotnet ef migrations script --idempotent @efProjects --configuration Release --n
 
 `ApplyMigration` dùng `sa` cho bootstrap local, kiểm danh tính engine và lịch sử database trước khi apply. Runtime đọc `ConnectionStrings:Default`. CLI đọc `ConnectionStrings:Maintenance`, chạy rồi thoát. Script cấu hình các biến môi trường theo từng thao tác rồi khôi phục giá trị cũ. `Seed` gọi `--seed-only` trong Development với `AeroZone__Database__AllowDemoSeed=true`. Ứng dụng Web không tự migrate khi khởi động.
 
-Với database development đã có, chạy `./scripts/db-verify.ps1 -Action GrantAuthentication` để áp dụng quyền AZ-007. Lệnh có thể chạy lại và tự kiểm bằng runtime login. `aerozone_app` được thêm hàng vào `Users`, `Customers`, `ExternalLogins`, `VerificationChallenges` và `AuditLogs`. Quyền cập nhật chỉ bao gồm cột credential/lockout/stamp của `Users`, liên hệ và thời điểm xác minh của `Customers`, `ExternalLogins.LastLoginAt` và cột vòng đời OTP. Thao tác gỡ liên kết UC-39 chỉ xóa hàng liên kết tương ứng trong `ExternalLogins` sau khi kiểm hai bằng chứng. `VerifyPermissions` kiểm quyền theo từng bảng và cột. Migration history, Data Protection keys và các bảng giao dịch giữ quyền đọc. Dọn OTP theo retention cần quyền bảo trì riêng.
+Với database development đã có, chạy `./scripts/db-verify.ps1 -Action GrantAuthentication` để áp dụng quyền runtime của checkout hiện tại. Lệnh có thể chạy lại và tự kiểm bằng runtime login. Quyền xác thực của AZ-007 gồm thêm hàng vào `Users`, `Customers`, `ExternalLogins`, `VerificationChallenges` và `AuditLogs`, cùng cập nhật cột credential/lockout/stamp, liên hệ đã xác minh, `ExternalLogins.LastLoginAt` và vòng đời OTP. UC-39 xóa hàng liên kết tương ứng trong `ExternalLogins` sau khi kiểm hai bằng chứng. Phần AZ-008 bên dưới mô tả quyền quản trị bổ sung. Migration history, Data Protection keys và các bảng giao dịch giữ quyền đọc. Dọn OTP theo retention cần quyền bảo trì riêng.
 
 `Verify` gọi `--verify` chỉ đọc, kiểm schema và toàn vẹn chung. `VerifyFixtures` gọi `--verify --fixtures` để kiểm số lượng và giá trị mẫu trên database vừa seed. Chạy `Verify` nếu dữ liệu đã được sử dụng hoặc chỉnh sửa. Hai lệnh kiểm tra trả mã khác 0 khi phát hiện lỗi.
 
@@ -153,6 +153,26 @@ dotnet user-secrets set 'Messaging:Sms:Mode' 'Fake' --project src/AeroZone.Web
 ```
 
 Fake chỉ chấp nhận khi có opt-in ở Development. Cấu hình không hợp lệ dừng startup với mã 2 và thông báo đã loại bỏ giá trị cấu hình. Test có thể truyền bộ thu riêng để kiểm tra nội dung và mô phỏng `Rejected` hoặc `Uncertain`. Web chạy bình thường không lưu nội dung fake, không có endpoint đọc và không ghi OTP hoặc đích nhận vào log.
+
+### Quản trị chi nhánh, sân và nhân sự (AZ-008)
+
+Khởi động HTTPS bằng `./scripts/web-start.ps1` với chứng chỉ development hiện có. Từ [Tổng quan vận hành](https://localhost:18443/ops/schedule), dùng các trang sau theo quyền của tài khoản.
+
+| Trang | Phạm vi |
+|---|---|
+| [Chi nhánh](https://localhost:18443/manage/branches) | Admin toàn hệ thống. Tài khoản nhận tiền có form riêng, chỉ hiển thị số đã che. |
+| [Sân cầu lông](https://localhost:18443/manage/courts) | Admin toàn hệ thống, Manager chi nhánh mình. Chi nhánh của sân được cố định khi tạo. |
+| [Tài khoản](https://localhost:18443/manage/users) | Admin quản lý Manager/Staff và có quyền mở khóa tạm. Manager chỉ quản lý Staff chi nhánh mình. |
+
+Khi tạo hoặc cấp lại mật khẩu nhân sự, Web hiển thị mật khẩu tạm một lần trong phản hồi POST `no-store`. Chuyển mật khẩu cho đúng nhân sự qua kênh riêng. Nếu mất mật khẩu tạm, cấp lại để tạo mật khẩu mới và audit. Người nhận đổi mật khẩu ở lần đăng nhập đầu. Cấp lại mật khẩu và mở khóa là hai thao tác riêng. Mở khóa tạm xóa bộ đếm và thời điểm hết khóa, đổi stamp, giữ nguyên mật khẩu và trạng thái hoạt động.
+
+Chuyển trạng thái chi nhánh/sân giữ nguyên dữ liệu lịch sử. Thao tác tạm ngưng kiểm tra đơn mở, lịch cố định đang hoạt động và nghĩa vụ tài chính liên quan đến chi nhánh. Cấu hình tài khoản nhận theo BIN và số chuẩn hóa kiểm tra quyền sở hữu hiện tại, snapshot booking/payment và audit lịch sử. Khi có đơn PayRef đang mở, giao dịch chưa xử lý hoặc yêu cầu hoàn đang mở, hệ thống giữ cấu hình hiện có.
+
+Với DB development đã có, chạy `./scripts/db-verify.ps1 -Action GrantAuthentication` để áp dụng thêm quyền quản trị và `./scripts/db-verify.ps1 -Action VerifyPermissions` để kiểm tra. Script cấp quyền có thể chạy lại. Runtime chỉ thêm/sửa các bảng và cột được chỉ định. `Courts.BranchId`, DDL và quyền xóa bảng nghiệp vụ nằm ngoài quyền runtime. Role và phạm vi chi nhánh được kiểm ở service.
+
+`./scripts/test.ps1 -Mode Offline` chạy test không cần Docker. `./scripts/test.ps1 -Mode Full` chạy cả test quản trị, kiểm quyền, race, rowversion và đo phân trang 1.000 bản ghi bằng SQL Server Testcontainers cô lập.
+
+Phép đo FR-BC-06 dùng 1.000 bản ghi khớp cho từng danh sách chi nhánh và sân, sau khi làm nóng truy vấn. Kết quả gồm thời gian của service và SQL cho năm trang 20 dòng. Độ trễ toàn trang trên trình duyệt và tải production cần phép đo riêng.
 
 Nếu cần đọc log SQL, che giá trị local trước khi chia sẻ:
 
