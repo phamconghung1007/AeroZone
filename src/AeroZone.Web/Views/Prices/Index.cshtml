@@ -1,0 +1,46 @@
+@using System.Globalization
+@using AeroZone.Application.Abstractions
+@using AeroZone.Domain
+@using AeroZone.Web.Controllers
+@model IReadOnlyList<PriceBand>
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Bảng giá · AeroZone</title>
+    <link rel="stylesheet" href="/css/management.css">
+    <link rel="stylesheet" href="/css/prices.css">
+</head>
+<body>
+    <main class="public-prices">
+        <nav class="actions" aria-label="Điều hướng"><a href="/">AeroZone</a><a href="/account/login">Đăng nhập</a></nav>
+        <h1>Bảng giá sân</h1>
+        @if (Model is null)
+        {
+            <p class="notice error" role="status">Bảng giá hiện chưa sẵn sàng. Vui lòng quay lại sau.</p>
+        }
+        else
+        {
+            <div class="public-day-prices">
+                @foreach (var day in Enum.GetValues<DayType>())
+                {
+                    <section class="panel">
+                        <h2>@(day == DayType.Weekday ? "Ngày thường (T2–T6)" : "Cuối tuần (T7–CN)")</h2>
+                        <table>
+                            <thead><tr><th scope="col">Khung giờ</th><th scope="col">Giá theo giờ (VNĐ)</th></tr></thead>
+                            <tbody>
+                                @foreach (var band in Model.Where(band => band.DayType == day))
+                                {
+                                    <tr><td>@PriceEditor.Time(band.StartMinute)–@PriceEditor.Time(band.EndMinute)</td>
+                                        <td>@band.PricePerHour.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) ₫/giờ</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </section>
+                }
+            </div>
+        }
+    </main>
+</body>
+</html>

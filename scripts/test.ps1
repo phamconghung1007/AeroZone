@@ -39,6 +39,11 @@ $requiredSqlTests = @(
     'CustomerConfigurationSqlTests.CounterAndDeactivationProtectLinksWalkInAndOpenFinancialSources'
     'CustomerConfigurationSqlTests.TierAndSettingsWritesUseScopedPermissionsVersionsAndCurrentLoginPolicy'
     'CustomerConfigurationSqlTests.InFlightPreviewCannotPublishStaleSettingsAfterSave'
+    'PriceRuleSqlTests.EditorEnforcesRolesCsrfAndUatGapWhilePublicPageShowsOnlyCommittedPrices'
+    'PriceRuleSqlTests.ReplacementUsesSerializableLockAndRejectsConcurrentStaleAndAbaVersions'
+    'PriceRuleSqlTests.PriceLockTimeoutRetriesWithFreshTransactionAndPreservesCommittedSetWhileWaiting'
+    'PriceRuleSqlTests.FailuresAfterDeactivateOrInsertRollbackAndReadersWaitForCommittedSet'
+    'PriceRuleSqlTests.ReplacementAndSeedPreserveHistoricalBookingAndPriceRowsWithNarrowRuntimeGrants'
 )
 
 function Invoke-TestSuite([string] $Project, [string] $Suite, [string] $Filter, [string[]] $Required = @()) {

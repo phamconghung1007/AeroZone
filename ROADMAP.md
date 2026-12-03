@@ -26,6 +26,10 @@ AZ-009 was accepted on 2026-12-03. Implementation commit `ddece74fb4a898fd5a1e76
 
 Local Compose and trusted HTTPS passed. Chrome verified the final image at 1280, 820 and 390 px. The development SQL container, volumes, InitialCreate and business data were preserved. Runtime permission verification and general database verification passed. Final smoke added four demo login audits, one authorization denial and one antiforgery failure. Real provider integration, full UAT and the booking runtime remain in their scheduled gates.
 
+AZ-010 passed local final review on 2026-12-03 and awaits remote CI. The Admin price editor validates one full DayType draft and replaces it in a Serializable transaction, with a read-back check of both active sets before auditing and committing. Public prices read both committed active sets. SQL tests verified rollback after deactivation and insertion, lock-timeout retry in a fresh transaction, concurrent and ABA conflicts, historical price and booking snapshot preservation, seed rerun and runtime grants. Chrome verified UAT-10 on the final image at 1280, 820 and 390 px. Moving the 17:00 start to 18:00 showed the gap and disabled save. An isolated SQL-backed MVC test rejected the direct POST without changing the set or writing a success audit.
+
+Release build passed with 0 warnings and 0 errors. Offline passed 143 tests and Full passed 183 (43 unit, 100 offline integration, 40 real SQL Server), with 0 failed and 0 skipped. Application line coverage was 95.05% (192/202). All 36 shared coverage vectors passed in .NET and in Node 24.22.3. EF reported no model change and NuGet reported no direct or transitive vulnerabilities. Compose, trusted HTTPS and SQL general and permissions verification passed. All six development PriceRules remained identical to baseline. The final browser smoke added one Admin login audit. v0.2.0 is pending verified remote CI and annotated tag verification.
+
 | Day / Issue | Work package | Requirements / acceptance gate |
 |---|---|---|
 | 01 AZ-001 **Completed 2026-11-30** | Create private GitHub repo, clone, commit docs, open Codex local, review decisions and environment | Docs present, approved scope recorded, git clean; no features |
@@ -39,7 +43,7 @@ Local Compose and trusted HTTPS passed. Chrome verified the final image at 1280,
 | 07 AZ-007 **Completed 2026-12-03** | Email/phone/Google first signup, OTP/resend, linking, recovery, password change and RBAC | Local and remote Full passed 160 tests, including 20 real SQL Server tests. See verification above. UC-03/04/36–39 and FR-AUTH-03/04/06–10/14–17. |
 | 08 AZ-008 **Completed 2026-12-03** | Branch, court and operational account administration, unlock, temporary credentials and management layout | FR-BC-01…06, FR-USR-01…06, FR-AUTH-03/04/09, FR-SYS-01, UC-05/06/07. Local and remote Full passed 167 tests, including 27 real SQL Server tests. |
 | 09 AZ-009 **Completed 2026-12-03** | Customer operations, owner profile with email/phone reauthentication and OTP, tier and settings administration | FR-CUS-01…03, FR-POR-08, FR-TIER-01/02, FR-SET-01/02. Local and remote Full passed 177 tests, including 35 on SQL Server. |
-| 10 AZ-010 | Price rule sets, coverage editor, audit | FR-PRC, BR-10, atomic replace; v0.2.0 |
+| 10 AZ-010 **Awaiting remote CI** | Price rule sets, coverage editor, audit and public prices | FR-PRC-01…05, BR-10, UC-08, DC-04. Local Full passed 183 tests, including 40 on SQL Server. UAT-10 editor and direct POST verified. v0.2.0 pending. |
 | 11 AZ-011 | Pure time, overlap/gap, pricing rules | BR-01..05/07..11 boundary tests before booking UI |
 | 12 AZ-012 | Availability/Create booking service, sequence, price and contact snapshots | FR-BKG, FR-POR-01, FR-BKG-10; validate contact at service, preserve snapshots, pricing example SRS 6.3 |
 | 13 AZ-013 | Serializable retry, booking idempotency, customer pending limit | BR-06 real SQL, 50/1000 same-slot tests and multi-court limit |

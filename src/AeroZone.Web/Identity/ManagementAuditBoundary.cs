@@ -33,10 +33,12 @@ internal static class ManagementAuditBoundary
                 "Customers" or "Profile" => "Customer",
                 "Tiers" => "MembershipTier",
                 "Settings" => "SystemSettings",
+                "PriceRules" => "PriceRule",
                 _ => "Management"
             };
             var operation = endpoint.ActionName switch
             {
+                "Save" when endpoint.ControllerName == "PriceRules" => "Replaced",
                 "Save" => id is null ? "Created" : "Updated",
                 "Create" when HttpMethods.IsPost(context.Request.Method) => "Created",
                 "Reset" => "PasswordReset",

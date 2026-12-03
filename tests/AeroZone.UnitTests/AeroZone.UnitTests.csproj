@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <None Include="../price-coverage-vectors.json" Link="price-coverage-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/AeroZone.Application/AeroZone.Application.csproj" />
     <ProjectReference Include="../../src/AeroZone.Domain/AeroZone.Domain.csproj" />
   </ItemGroup>

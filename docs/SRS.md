@@ -789,7 +789,8 @@ Quy tắc chung: Manager không tạo/sửa/khóa Admin hoặc Manager khác; kh
 | Chi nhánh, sân | FR-BC-01…06, FR-BNK-14, UC-05/06/35 | SDS 5, 6.4, 7.1 | `ManagementSqlTests` (lifecycle, ownership, pagination, scope) |
 | Nhân sự | FR-USR-01…06, FR-AUTH-03/04/09, UC-07 | SDS 6.4, 8.4 | `ManagementSqlTests`, `AuthenticationSqlTests` (scope, reset, unlock, SQL permissions) |
 | Hạng thành viên, cấu hình | FR-TIER-01/02, FR-SET-01/02, UC-09/10 | SDS 6.3, 6.7, 7.5 | AZ-009: `CustomerConfigurationSqlTests.TierAndSettingsWritesUseScopedPermissionsVersionsAndCurrentLoginPolicy`, `CustomerConfigurationSqlTests.InFlightPreviewCannotPublishStaleSettingsAfterSave`, `SystemSettingRulesTests`. Tính giá/hạng theo điểm thuộc AZ-010/011/017. |
-| Luật giá | FR-PRC | SDS 6.3, 7.5 | Dự kiến AZ-010/011: `PricingAndTierServiceTests`. |
+| Quản lý và công bố bảng giá | FR-PRC-01…05, FR-SYS-01, BR-10, UC-08, DC-04/09/10, UAT-10 | SDS 6.3, 7.5, 8.4, 9 | AZ-010: `PriceCoverageTests.SharedVectorsMatchCoverageAndStructuredDiagnostics`, `price-coverage.test.mjs`, `PriceRuleSqlTests.EditorEnforcesRolesCsrfAndUatGapWhilePublicPageShowsOnlyCommittedPrices`, `ReplacementUsesSerializableLockAndRejectsConcurrentStaleAndAbaVersions`, `PriceLockTimeoutRetriesWithFreshTransactionAndPreservesCommittedSetWhileWaiting`, `FailuresAfterDeactivateOrInsertRollbackAndReadersWaitForCommittedSet`, `ReplacementAndSeedPreserveHistoricalBookingAndPriceRowsWithNarrowRuntimeGrants`. |
+| Tính giá booking | BR-07…09, BR-11 | SDS 6.3, 9 | Dự kiến AZ-011: giá theo block, chiết khấu và quy tắc làm tròn. |
 | Lịch sân | FR-SCH-01…11 | SDS 7.4, 10.2 | `ScheduleApiTests`, E2E |
 | Đặt sân, lịch cố định | FR-BKG, FR-FIX | SDS 6.2, 6.5, 9 | `BookingServiceTests`, `ConcurrencyTests` |
 | Vòng đời, thanh toán, hóa đơn | FR-LIF, FR-PAY, FR-INV | SDS 6.6, 9.4, 12 | `PaymentTests`, `IdempotencyTests` |

@@ -6,6 +6,7 @@ using AeroZone.Application.Abstractions;
 using AeroZone.Domain;
 using AeroZone.Domain.Entities;
 using AeroZone.Infrastructure.Security;
+using AeroZone.Infrastructure.Management;
 using Microsoft.EntityFrameworkCore;
 
 namespace AeroZone.Infrastructure.Persistence.Seeding;
@@ -22,6 +23,7 @@ public sealed class DatabaseSeeder(IClock clock, PasswordHasher hasher)
                 @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 30000;
             IF @result < 0 THROW 51000, 'Could not lock the AeroZone fixture.', 1;
             """, cancellationToken);
+        await SqlAuthenticationService.LockAsync(db, [SystemConfigurationLocks.Prices], cancellationToken);
 
         var local = clock.Now.DateTime;
         var now = new DateTime(local.Ticks - local.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Unspecified);

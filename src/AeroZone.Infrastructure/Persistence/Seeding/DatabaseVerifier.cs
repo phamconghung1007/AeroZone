@@ -4,6 +4,7 @@ using AeroZone.Domain;
 using AeroZone.Domain.Entities;
 using AeroZone.Infrastructure.Persistence.Migrations;
 using AeroZone.Infrastructure.Security;
+using AeroZone.Infrastructure.Management;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -88,23 +89,7 @@ public sealed class DatabaseVerifier(PasswordHasher hasher)
         return applied[0];
     }
 
-    internal static bool HasPriceCoverage(IEnumerable<PriceRule> prices)
-    {
-        foreach (var day in Enum.GetValues<DayType>())
-        {
-            var end = 360;
-            foreach (var rule in prices.Where(x => x.IsActive && x.DayType == day).OrderBy(x => x.StartMinute))
-            {
-                if (rule.StartMinute != end || rule.EndMinute <= end || rule.EndMinute > 1440 ||
-                    rule.EndMinute % 30 != 0 || rule.PricePerHour is < 0 or > 100000000)
-                    return false;
-                end = rule.EndMinute;
-            }
-            if (end != 1440)
-                return false;
-        }
-        return true;
-    }
+    internal static bool HasPriceCoverage(IEnumerable<PriceRule> prices) => PriceRuleAdministration.HasCoverage(prices);
 
     private async Task VerifyFixturesAsync(AppDbContext db, IReadOnlyDictionary<string, long> counts,
         List<MembershipTier> tiers, List<PriceRule> prices, Dictionary<string, SystemSetting> settings,

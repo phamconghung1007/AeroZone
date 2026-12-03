@@ -1,0 +1,73 @@
+@using AeroZone.Domain
+@using AeroZone.Application.Abstractions
+@using AeroZone.Web.Controllers
+@model PriceEditor
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Bảng giá";
+}
+<section class="panel price-panel">
+    <nav class="actions" aria-label="Loại ngày">
+        <a class="button quiet" data-price-leave href="/manage/price-rules?day=Weekday"
+           aria-current="@(Model.Day == DayType.Weekday ? "page" : null)">Ngày thường (T2–T6)</a>
+        <a class="button quiet" data-price-leave href="/manage/price-rules?day=Weekend"
+           aria-current="@(Model.Day == DayType.Weekend ? "page" : null)">Cuối tuần (T7–CN)</a>
+        <a href="/prices">Xem bảng giá công khai</a>
+    </nav>
+    <p>Thay đổi bảng giá chỉ áp dụng cho đơn đặt mới hoặc đổi lịch sau khi lưu. Giá của đơn cũ không thay đổi.</p>
+    @if (Model.Error is not null)
+    {
+        <p class="notice error" role="alert">@Model.Error</p>
+    }
+    <form method="post" action="/manage/price-rules" data-price-editor data-mutation data-price-unsaved="@(Model.Error is null ? "false" : "true")">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="day" value="@Model.Day">
+        <input type="hidden" name="version" value="@Model.Version">
+        <div class="table-wrap">
+            <table class="price-table">
+                <thead><tr><th scope="col">Bắt đầu</th><th scope="col">Kết thúc</th>
+                    <th scope="col">Giá/giờ (VNĐ)</th><th scope="col">Thao tác</th></tr></thead>
+                <tbody data-price-rows>
+                    @foreach (var row in Model.Rows)
+                    {
+                        @await Html.PartialAsync("_DraftRow", row)
+                    }
+                </tbody>
+            </table>
+        </div>
+        <button type="button" class="quiet" data-price-add>Thêm khung giá</button>
+        <div aria-live="polite" aria-atomic="true">
+            <p class="notice @(Model.Coverage.Valid ? "" : "error")" data-price-state>
+                @(Model.Coverage.Valid ? "Hợp lệ · Phủ kín 06:00–24:00" : "Bộ giá chưa hợp lệ")
+            </p>
+            <ul data-price-issues>
+                @foreach (var issue in Model.Coverage.Issues)
+                {
+                    <li>
+                        @if (issue.Row is int row) { <span>Khung @(row + 1) · </span> }
+                        @issue.Message
+                        @if (issue.StartMinute is int start && issue.EndMinute is int end)
+                        { <span>@PriceEditor.Time(start)–@PriceEditor.Time(end)</span> }
+                    </li>
+                }
+            </ul>
+        </div>
+        <div class="actions">
+            <button type="submit" data-price-save disabled="@(!Model.Coverage.Valid)">Lưu bộ giá</button>
+            <a href="/manage/price-rules?day=@Model.Day" data-price-leave>Mở lại bảng giá hiện tại</a>
+        </div>
+    </form>
+    <template data-price-template>
+        @await Html.PartialAsync("_DraftRow", new PriceDraftRow(Model.Day.ToString(), "360", "390", ""))
+    </template>
+</section>
+<dialog data-price-discard aria-labelledby="price-discard-title">
+    <h2 id="price-discard-title">Bỏ bản nháp bảng giá?</h2>
+    <p>Các chỉnh sửa chưa lưu sẽ bị bỏ.</p>
+    <form method="dialog" class="actions">
+        <button value="stay" class="quiet" autofocus>Tiếp tục chỉnh sửa</button>
+        <button value="leave">Bỏ bản nháp</button>
+    </form>
+</dialog>
+<link rel="stylesheet" href="/css/prices.css">
+<script type="module" src="/js/price-editor.js"></script>

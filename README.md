@@ -193,6 +193,20 @@ Hồ sơ khách lẻ được bảo vệ. Chỉ Admin ngừng hoạt động h�
 
 Quyền bổ sung cho `aerozone_app` nằm trong `scripts/auth-permissions.sql`. Các cột mới được cập nhật gồm `Customers.FullName`, `Customers.IsActive`, `MembershipTiers.Name`, `MinPoints`, `DiscountPercent`, `Description` và `SystemSettings.Value`. Runtime được thêm hạng và xóa hạng ở đúng bảng `MembershipTiers`. Điều kiện hạng gốc và hạng đang được sử dụng do service kiểm trong transaction, cùng FK bảo vệ tham chiếu. Chạy `./scripts/db-verify.ps1 -Action GrantAuthentication` và `./scripts/db-verify.ps1 -Action VerifyPermissions` cho development. `./scripts/test.ps1 -Mode Offline` chạy các test không cần Docker, còn `-Mode Full` chạy thêm các test nghiệp vụ và quyền runtime trên SQL Server cô lập.
 
+### Quản lý bảng giá và bảng giá công khai (AZ-010)
+
+Admin mở [Quản lý bảng giá](https://localhost:18443/manage/price-rules) và chọn Ngày thường hoặc Cuối tuần. Mỗi loại ngày có một bộ giá áp dụng chung cho mọi chi nhánh và sân. Thêm, sửa và xóa khung chỉ thay đổi bản nháp. Editor kiểm đủ 36 ô nửa giờ từ 06:00 đến 24:00, liệt kê từng khoảng hở hoặc chồng lấn và khóa nút lưu khi còn lỗi. Đơn giá chấp nhận số nguyên từ 0 đến 100.000.000 ₫/giờ. Khi chuyển loại ngày hoặc mở lại bảng giá hiện tại, biểu mẫu hỏi trước nếu bản nháp có chỉnh sửa.
+
+Lưu thay thế toàn bộ bộ giá được chọn trong transaction Serializable. Bộ cũ chuyển sang inactive và giữ nguyên đơn giá cùng các khung giờ. SHA-256 của dữ liệu đã sắp xếp, gồm cả ID các dòng active, bảo vệ bản nháp khỏi ghi đè thay đổi đồng thời. Khi có conflict, editor giữ nội dung vừa nhập và yêu cầu mở lại bộ giá đã commit trước khi lưu lại. Gửi lại request với fingerprint cũ trả HTTP 409. Nếu mở phiên bản mới rồi lưu cùng giá trị, hệ thống tạo một bộ mới và ghi audit cho lần thay thế đó.
+
+[Bảng giá công khai](https://localhost:18443/prices) dùng dữ liệu active đã commit từ SQL và mở cho mọi người. Khi một bộ thiếu coverage, trang hiển thị thông báo chưa sẵn sàng. Seeder giữ các bộ hợp lệ đã chỉnh và từ chối tự sửa bộ bị hỏng. `VerifyFixtures` dành cho seed nguyên bản, còn `Verify` dùng để kiểm dữ liệu đang hoạt động và lịch sử thay thế.
+
+Quyền runtime bổ sung chỉ gồm `INSERT PriceRules` và `UPDATE PriceRules.IsActive`. Áp dụng bằng `./scripts/db-verify.ps1 -Action GrantAuthentication` và kiểm bằng `-Action VerifyPermissions`. `./scripts/test.ps1 -Mode Full` chạy SQL Server Testcontainers cho rollback, cạnh tranh lưu, audit, lịch sử và snapshot. Chạy `node --test tests/price-coverage.test.mjs` bằng Node 24.22.3 trong `.node-version` để đối chiếu cùng vectors của C#. CI cấu hình chạy cả hai kiểm tra.
+
+AZ-010 quản lý và hiển thị đơn giá hiện hành. Tính giá booking, tính chiết khấu và quy tắc làm tròn thuộc AZ-011 trở đi. Milestone v0.2.0 cần owner final review và CI remote. Google, Email và SMS thật vẫn chờ xác minh. Proof store dùng một tiến trình, lưu khóa Data Protection trong SQL và mã hóa khóa còn deferred. .NET 8 chỉ dùng cho PRN212/demo cô lập.
+
+Thao tác thay bảng giá dùng khóa Exclusive `AeroZone:Configuration:PriceRules`. Đọc nhất quán dùng Shared trên cùng tài nguyên. Khi cần cả tier, giá và settings, dùng thứ tự ordinal của helper hiện có: `AeroZone:Configuration:MembershipTiers`, `AeroZone:Configuration:PriceRules`, `AeroZone:Configuration:SystemSettings`. Lấy nhóm khóa cấu hình trước định danh/OTP, User, Branch, Customer, Court, FixedSchedule, Booking, BankTransaction, RefundRequest và BookingCodeSequence. Seeder lấy `AeroZone:Configuration:DemoSeed` trước khóa giá. Khóa thuộc transaction, chờ tối đa 3 giây mỗi lần. Khi gặp timeout hoặc deadlock, luồng quản lý giá thử lại tối đa ba lần bằng context và transaction mới. AZ-012 cần lấy khóa Shared và đọc giá trong chính transaction tạo hoặc đổi booking.
+
 Nếu cần đọc log SQL, che giá trị local trước khi chia sẻ:
 
 ```powershell

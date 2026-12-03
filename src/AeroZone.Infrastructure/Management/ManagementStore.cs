@@ -1,3 +1,4 @@
+using System.Data;
 using System.Globalization;
 using System.Text.Json;
 using AeroZone.Application.Abstractions;
@@ -19,6 +20,7 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
     internal static readonly Error Conflict = new("MANAGE_STALE", "Bản ghi đã thay đổi. Hãy mở lại biểu mẫu.");
     internal static readonly Error Duplicate = new("MANAGE_DUPLICATE", "Định danh đã được sử dụng.");
     internal static readonly Error Repeated = new("MANAGE_REPEATED", "Yêu cầu đã được xử lý. Hãy mở lại trang.");
+    internal static readonly Error WriteUnavailable = new("MANAGE_WRITE_UNAVAILABLE", "Chưa lưu được thay đổi. Vui lòng thử lại.");
 
     internal DateTime Now => clock.Now.DateTime;
     internal Task<AppDbContext> OpenAsync(CancellationToken ct) => contexts.CreateDbContextAsync(ct);
@@ -47,11 +49,11 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
         await RecordFailureAsync(db, action, target, correlation, denied ? Forbidden : Invalid, ct);
     }
 
-    internal async Task<Result<T>> RejectInvalidAsync<T>(string action, int? target, Guid correlation, CancellationToken ct)
+    internal async Task<Result<T>> RejectInvalidAsync<T>(string action, int? target, Guid correlation, CancellationToken ct, Error? error = null)
     {
         await using var db = await OpenAsync(ct);
-        await RecordFailureAsync(db, action, target, correlation, Invalid, ct);
-        return Result<T>.Fail(Invalid);
+        await RecordFailureAsync(db, action, target, correlation, error ?? Invalid, ct);
+        return Result<T>.Fail(error ?? Invalid);
     }
 
     private async Task RecordFailureAsync(AppDbContext db, string action, int? target, Guid correlation, Error error, CancellationToken ct)
@@ -65,7 +67,8 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
 
     internal async Task<Result<T>> ChangeAsync<T>(string action, int? target, Guid correlation, bool adminOnly,
         IEnumerable<string> leadingLocks, int? targetUserId, Func<AppDbContext, User, User?, Task<Result<T>>> useCase,
-        CancellationToken ct, Role? additionalRole = null, string? sharedConfiguration = null)
+        CancellationToken ct, Role? additionalRole = null, string? sharedConfiguration = null,
+        IsolationLevel isolation = IsolationLevel.ReadCommitted, bool handleWriteFailure = false)
     {
         User? auditActor = null;
         Result<T> result;
@@ -74,7 +77,7 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
             result = await RetryAsync(async () =>
             {
                 await using var db = await OpenAsync(ct);
-                await using var transaction = await db.Database.BeginTransactionAsync(ct);
+                await using var transaction = await db.Database.BeginTransactionAsync(isolation, ct);
                 if (sharedConfiguration is not null)
                     await LockAsync(db, [sharedConfiguration], ct, shared: true);
                 await LockAsync(db, leadingLocks, ct);
@@ -101,6 +104,10 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
         catch (DbUpdateException error) when (error.InnerException is SqlException { Number: 2601 or 2627 })
         {
             result = Result<T>.Fail(Duplicate);
+        }
+        catch (Exception error) when (handleWriteFailure && error is DbUpdateException or SqlException)
+        {
+            result = Result<T>.Fail(WriteUnavailable);
         }
         if (!result.IsSuccess)
         {

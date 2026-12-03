@@ -1,0 +1,31 @@
+@using System.Globalization
+@using AeroZone.Application.Abstractions
+@using AeroZone.Web.Controllers
+@model PriceDraftRow
+<tr data-price-row>
+    <td><input type="hidden" name="rowDayType" value="@Model.DayType">
+        <select name="startMinute" aria-label="Giờ bắt đầu" required>
+            @if (!Enumerable.Range(12, 36).Any(i => (i * 30).ToString(CultureInfo.InvariantCulture) == Model.StartMinute))
+            {
+                <option value="@Model.StartMinute" selected>Chọn giờ bắt đầu</option>
+            }
+            @for (var start = 360; start < 1440; start += 30)
+            {
+                <option value="@start" selected="@(Model.StartMinute == start.ToString(CultureInfo.InvariantCulture))">@PriceEditor.Time(start)</option>
+            }
+        </select>
+    </td>
+    <td><select name="endMinute" aria-label="Giờ kết thúc" required>
+        @if (!Enumerable.Range(13, 36).Any(i => (i * 30).ToString(CultureInfo.InvariantCulture) == Model.EndMinute))
+        {
+            <option value="@Model.EndMinute" selected>Chọn giờ kết thúc</option>
+        }
+        @for (var end = 390; end <= 1440; end += 30)
+        {
+            <option value="@end" selected="@(Model.EndMinute == end.ToString(CultureInfo.InvariantCulture))">@PriceEditor.Time(end)</option>
+        }
+    </select></td>
+    <td><input name="pricePerHour" aria-label="Giá theo giờ, đơn vị đồng" inputmode="numeric" value="@Model.PricePerHour"
+               maxlength="9" pattern="0|[1-9][0-9]{0,8}" required></td>
+    <td><button type="button" data-price-remove class="quiet">Xóa khung</button></td>
+</tr>

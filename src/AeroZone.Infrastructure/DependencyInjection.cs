@@ -44,6 +44,9 @@ public static class DependencyInjection
         services.AddScoped<Management.SettingsAdministration>();
         services.AddScoped<ISettingsAdministration>(provider => provider.GetRequiredService<Management.SettingsAdministration>());
         services.AddScoped<ISettingsPreview>(provider => provider.GetRequiredService<Management.SettingsAdministration>());
+        services.AddScoped<Management.PriceRuleAdministration>();
+        services.AddScoped<IPriceRuleAdministration>(provider => provider.GetRequiredService<Management.PriceRuleAdministration>());
+        services.AddScoped<ICurrentPrices>(provider => provider.GetRequiredService<Management.PriceRuleAdministration>());
         services.AddScoped<DatabaseSeeder>();
         services.AddScoped<DatabaseVerifier>();
         return services;

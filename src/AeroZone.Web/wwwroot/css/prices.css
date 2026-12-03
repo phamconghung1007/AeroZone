@@ -1,0 +1,7 @@
+.public-prices { max-width: 66rem; margin-inline: auto; padding: 1.25rem; }
+.public-day-prices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); gap: 1rem; }
+.price-panel { min-width: 0; }
+.price-table select { min-width: 5rem; }
+.price-table input[inputmode="numeric"] { width: 9rem; max-width: 100%; }
+.price-panel [aria-current="page"] { font-weight: 700; text-decoration: underline; }
+.price-panel [aria-invalid="true"] { border-color: #a12622; }
