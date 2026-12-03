@@ -216,3 +216,26 @@ docker logs --tail 80 aerozone-sql 2>&1 | ForEach-Object {
     ([string]$_).Replace($secrets.MSSQL_SA_PASSWORD, '[redacted]').Replace($secrets.AEROZONE_APP_DB_PASSWORD, '[redacted]')
 }
 ```
+### Quy tắc thời gian và tính giá đặt sân (AZ-011)
+
+`BookingTimeRules`, `BookingOccupancyRules` và `PricingCalculator` nằm trong Application. Caller truyền thời điểm từ `IClock`, cấu hình có kiểu, lịch hiện có của sân, bộ giá đang hoạt động và chính sách giá của khách. Kết quả là `Result<T>`. Các hàm chỉ tính toán trên đầu vào.
+
+- Giờ chơi là `DateTimeKind.Unspecified` theo giờ Việt Nam UTC+07:00, tương thích `datetime2(0)`. Giờ kết thúc của khoảng nửa mở `[Start, End)` có thể là 24:00, biểu diễn bằng 00:00 hôm sau. Ngày vận hành và loại ngày tính giá theo `Start`. Mở cửa 06:00, các mốc cách nhau 30 phút, thời lượng tối thiểu 60 phút và tối đa theo settings.
+- `now` được đổi sang UTC+07:00 và cắt phần lẻ dưới giây. Quầy và hệ thống yêu cầu `Start >= now`. Online, kể cả đổi lịch, yêu cầu `Start >= now + MinOnlineLeadMinutes`. Thiếu lead trả `BKG_PAST` kèm thông báo thời gian đặt trước. Walk-in lấy `Start` bằng cách làm tròn xuống slot hiện tại, yêu cầu đang trong giờ mở cửa và `End > now`. API walk-in chỉ nhận giờ kết thúc, còn ngày chơi và giờ bắt đầu do hàm suy ra.
+- Với đặt thường, kiểm kênh/cấu hình, khung giờ, căn mốc, thời lượng rồi đến quá khứ/lead. Walk-in kiểm giờ mở cửa và `End > now` trước khi dùng chung kiểm khoảng. Khoảng trong ngày có `End <= Start` trả `BKG_DURATION_MIN`. Ngoài giờ trả `BKG_OUTSIDE_HOURS` trước lỗi căn mốc. Cấu hình sai hoặc instant không biểu diễn được ở giờ Việt Nam trả `VAL_FORMAT`. `BookingInterval` có constructor riêng và các thuộc tính chỉ đọc. Khoảng walk-in giữ dấu hiệu đã được chuẩn hóa từ `now`; calculator kiểm dấu hiệu này với loại booking.
+- Khi tạo hoặc đổi lịch, `BookingOccupancyRules.Validate` kiểm tính hợp lệ của dữ liệu được cung cấp, sau đó kiểm overlap trước khi xét hai khoảng trống sát đơn mới. Thiếu lịch kề thì lấy 06:00 và 24:00. Chỉ khoảng trống đúng 30 phút bị từ chối. Trên cùng sân, mọi trạng thái hợp lệ trừ `Cancelled` đều được xét, kể cả `Pending` chưa được hủy, `Completed` và `NoShow`. Khoảng sai hoặc trạng thái ngoài enum trả `VAL_FORMAT`. Caller đã xác thực quyền đổi lịch mới được truyền ID chính xác cần loại trừ. Luồng tạo luôn để trống ID loại trừ. Gap Rule chỉ áp dụng khi tạo hoặc đổi lịch.
+- `PricingCalculator.Calculate` nhận khoảng đã hợp lệ, các `PriceBand` đang hoạt động và `BookingPricingPolicy` do server xác định. Validator AZ-010 kiểm toàn bộ bộ giá của loại ngày đang tính. Dữ liệu sai định dạng được trả trước lỗi phủ giá. Nếu vừa thiếu khung vừa chồng lấn, lỗi của slot sai sớm nhất theo giờ local được trả về, với mã `PRC_NOT_COVERED` hoặc `PRC_OVERLAP`. Báo giá và các block chỉ đọc, với danh sách block riêng của báo giá. `DepositPercentSnapshot` luôn giữ tỷ lệ cấu hình đầu vào, kể cả walk-in có `DepositAmount = 0`.
+- Mỗi block lấy `PricePerHour / 2m` và giữ phần lẻ 0,5 ₫ theo `decimal(18,1)`. Cộng rồi làm tròn Original đến đồng, AwayFromZero. Final làm tròn tương tự sau khi áp chiết khấu lên Original đã làm tròn. Cọc lấy `min(Final, ceil(Final × tỷ lệ / 100 / 1000) × 1000)`. Walk-in có cọc 0, khách lẻ không hưởng chiết khấu và khách hội viên nhận sân walk-in vẫn có thể hưởng hạng.
+- Ví dụ SRS thứ Tư 16:30–18:30 với bốn block 40.000 + 60.000 + 60.000 + 60.000 ₫, giảm 10%, cọc 30% cho kết quả 220.000 → 198.000 → 60.000 ₫. Ví dụ R2 với block 40.000,5 + 60.000 ₫ cho kết quả 100.001 → 90.001 → 28.000 ₫.
+
+AZ-012 cần dùng cùng các hàm cho preview và mutation. Preview chỉ ước tính và chỉ đọc. Mutation kiểm quyền, lấy Shared locks theo thứ tự `AeroZone:Configuration:MembershipTiers` → `AeroZone:Configuration:PriceRules` → `AeroZone:Configuration:SystemSettings` trước các khóa authorization/resource theo DB §5. Sau khi lấy khóa cần đọc lại sân, khách, settings, tier, giá và lịch đã commit, lấy giờ mới từ `IClock`, rồi kiểm lại và lưu atomically. Cấu hình dùng Exclusive locks tương thích. Truy vấn occupancy phải lấy toàn bộ lịch chặn trên sân/ngày hoặc đủ các dòng overlap cùng hai lịch kề gần nhất. Tập chỉ có các dòng giao với ứng viên sẽ bỏ sót Gap Rule. Service lưu `Booking`, block giá và snapshot cấu hình trong transaction. Ánh xạ theo SDS §7.8 dùng HTTP 409 cho `BKG_OVERLAP` và 422 cho `VAL_*`, các lỗi thời gian, Gap Rule và `PRC_*`. Test AZ-011 xác nhận phép tính UAT-01 và Gap Rule UAT-03. Transaction, cạnh tranh BR-06, endpoint và UI cần kiểm ở các mốc triển khai tương ứng.
+
+```powershell
+dotnet restore AeroZone.sln --locked-mode
+dotnet build AeroZone.sln --configuration Release --no-restore --warnaserror
+./scripts/test.ps1 -Mode Offline
+./scripts/test.ps1 -Mode Full
+node --test tests/price-coverage.test.mjs
+```
+
+Final review AZ-011 chạy Offline 224 test và Full 264 test (124 unit, 100 integration offline, 40 SQL Server cô lập). Tất cả đều pass, Application line coverage 96,84% (368/380) và C#/Node pass 36/36 vector giá.

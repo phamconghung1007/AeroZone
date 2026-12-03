@@ -32,7 +32,11 @@ Local and remote Release builds passed with 0 warnings and 0 errors. Offline pas
 
 Chrome verified UAT-10 on the final image at 1280, 820 and 390 px. Moving the 17:00 start to 18:00 showed the gap and disabled save. The isolated SQL-backed MVC test rejected the direct POST with the old set intact and zero success audits. Compose, trusted HTTPS and SQL general and permissions verification passed. All six development PriceRules remained identical to baseline. The final browser smoke added one Admin login audit.
 
-v0.2.0 is a development milestone for isolated PRN212 demos on .NET 8. Live Google, Email and SMS, full UAT and booking, payment, bank and reporting runtime remain deferred. The profile proof store is in-process, and SQL Data Protection key persistence and encryption are deferred. Pricing calculation belongs to AZ-011 and transactional price reads for booking belong to AZ-012.
+v0.2.0 is a development milestone for isolated PRN212 demos on .NET 8. Live Google, Email and SMS, full UAT and booking, payment, bank and reporting runtime remain deferred. The profile proof store is in-process, and SQL Data Protection key persistence and encryption are deferred.
+
+AZ-011 passed local final review on 2026-12-03 and awaits implementation CI verification. Application validates booking time, online lead, walk-in normalization, overlap and the 30-minute Gap Rule, and calculates price blocks, discount and deposit from supplied inputs. Final review strengthened typed input validation, immutable price results and the deposit policy snapshot. Offline passed 224 tests. Full passed 264 (124 unit, 100 offline integration, 40 real SQL Server), with 0 failed and 0 skipped. Application line coverage was 96.84% (368/380). The 36 shared price coverage vectors passed in both runtimes. Locked restore, Release build (0 warnings and 0 errors), NuGet audit, pending-model check, Docker build, Production delivery/OTP guards, Compose and trusted HTTPS smoke passed.
+
+AZ-011 verifies the UAT-01 calculation and the UAT-03 Gap Rule case. AZ-012 owns service orchestration, transactional reads, snapshots and writes. AZ-013 owns concurrent booking evidence. The development database retains InitialCreate and the existing runtime SQL grants.
 
 | Day / Issue | Work package | Requirements / acceptance gate |
 |---|---|---|
@@ -48,7 +52,7 @@ v0.2.0 is a development milestone for isolated PRN212 demos on .NET 8. Live Goog
 | 08 AZ-008 **Completed 2026-12-03** | Branch, court and operational account administration, unlock, temporary credentials and management layout | FR-BC-01…06, FR-USR-01…06, FR-AUTH-03/04/09, FR-SYS-01, UC-05/06/07. Local and remote Full passed 167 tests, including 27 real SQL Server tests. |
 | 09 AZ-009 **Completed 2026-12-03** | Customer operations, owner profile with email/phone reauthentication and OTP, tier and settings administration | FR-CUS-01…03, FR-POR-08, FR-TIER-01/02, FR-SET-01/02. Local and remote Full passed 177 tests, including 35 on SQL Server. |
 | 10 AZ-010 **Completed 2026-12-03** | Price rule sets, coverage editor, audit and public prices | FR-PRC-01…05, BR-10, UC-08, DC-04. Local and remote Full passed 183 tests, including 40 on SQL Server. UAT-10 verified. Annotated `v0.2.0` points to `fc653ba`. |
-| 11 AZ-011 | Pure time, overlap/gap, pricing rules | BR-01..05/07..11 boundary tests before booking UI |
+| 11 AZ-011 **Awaiting implementation CI** | Pure time, overlap/gap, pricing rules | BR-01…05/07…11 boundary tests. Offline 224, Full 264 including 40 SQL Server tests, Application coverage 96.84%. UAT-01 calculation and UAT-03 Gap Rule verified. |
 | 12 AZ-012 | Availability/Create booking service, sequence, price and contact snapshots | FR-BKG, FR-POR-01, FR-BKG-10; validate contact at service, preserve snapshots, pricing example SRS 6.3 |
 | 13 AZ-013 | Serializable retry, booking idempotency, customer pending limit | BR-06 real SQL, 50/1000 same-slot tests and multi-court limit |
 | 14 AZ-014 | Schedule API and 36-slot CSS grid | FR-SCH, role filter, keyboard and tablet |

@@ -28,6 +28,9 @@ public sealed record SettingsSnapshot(decimal DepositPercent, int MinDurationMin
 
 public sealed record SettingRule(string Key, int Min, int Max, int Step = 1, bool Decimal = false, bool ReadOnly = false)
 {
+    internal bool Accepts(decimal value) => value >= Min && value <= Max &&
+        (Decimal ? decimal.Round(value, 2) == value : value % Step == 0);
+
     public bool TryParse(string? input, out decimal value)
     {
         value = default;
@@ -37,17 +40,22 @@ public sealed record SettingRule(string Key, int Min, int Max, int Step = 1, boo
         if (dot >= 0 && (!Decimal || dot == 0 || input.Length - dot is < 2 or > 3 || input.LastIndexOf('.') != dot))
             return false;
         return decimal.TryParse(input, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value) &&
-            value >= Min && value <= Max && (Decimal || value % Step == 0);
+            Accepts(value);
     }
 }
 
 public static class SystemSettingRules
 {
+    internal static readonly SettingRule Deposit = new("DepositPercent", 0, 100, Decimal: true);
+    internal static readonly SettingRule MinDuration = new("MinDurationMinutes", 60, 60, ReadOnly: true);
+    internal static readonly SettingRule MaxDuration = new("MaxDurationMinutes", 60, 1080, 30);
+    internal static readonly SettingRule OnlineLead = new("MinOnlineLeadMinutes", 30, 1440, 30);
+
     public static IReadOnlyList<SettingRule> All { get; } = Array.AsReadOnly<SettingRule>(
     [
-        new("DepositPercent", 0, 100, Decimal: true),
-        new("MinDurationMinutes", 60, 60, ReadOnly: true),
-        new("MaxDurationMinutes", 60, 1080, 30),
+        Deposit,
+        MinDuration,
+        MaxDuration,
         new("DepositDeadlineHours", 1, 24),
         new("FreeCancelHours", 1, 168),
         new("NoShowGraceMinutes", 0, 120),
@@ -55,7 +63,7 @@ public static class SystemSettingRules
         new("LoginMaxAttempts", 3, 10),
         new("LoginLockoutMinutes", 1, 120),
         new("BankTransferGraceMinutes", 0, 60),
-        new("MinOnlineLeadMinutes", 30, 1440, 30)
+        OnlineLead
     ]);
 
     public static SettingsSnapshot? Parse(IReadOnlyDictionary<string, string> values)
