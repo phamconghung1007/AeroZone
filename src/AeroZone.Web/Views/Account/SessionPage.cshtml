@@ -16,6 +16,7 @@
     @if (User.IsInRole("Customer"))
     {
         <p><a href="/account/methods">Phương thức đăng nhập</a></p>
+        <p><a href="/account/profile">Hồ sơ của tôi</a></p>
     }
     <form method="post" action="/account/logout">
         @Html.AntiForgeryToken()

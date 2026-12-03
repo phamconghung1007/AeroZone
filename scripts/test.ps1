@@ -16,6 +16,7 @@ $requiredSqlTests = @(
     'GoogleOidcTests.TrustedProviderValidatesCodeStateNonceAndTokenBeforeLinkedCustomerLogin'
     'GoogleOidcTests.DatabaseRejectsWrongCaseInactiveLockedAndOperationsEvenWithLinkedSubject'
     'GoogleOidcTests.RegistrationLinkUnlinkAndPasswordSetupRequireValidatedGoogleAndOwnerProofs'
+    'GoogleOidcTests.GoogleOnlyProfileRequiresFreshProofFromItsLinkedSubject'
     'AccountLifecycleSqlTests.SendResendExpiryBindingAndAttemptBoundaries'
     'AccountLifecycleSqlTests.ReservationQuotaIncludesTimeoutAndCannotBeBypassedWithNewFlows'
     'AccountLifecycleSqlTests.FailedVerificationBudgetSurvivesNewFlowsAndConcurrentRequests'
@@ -31,6 +32,13 @@ $requiredSqlTests = @(
     'ManagementSqlTests.AdministrativeUnlockAndConcurrentCredentialsPreserveScopeAndState'
     'ManagementSqlTests.PagingUsesStableTwentyRowSqlPagesWithThousandRecordFixture'
     'ManagementSqlTests.ManagementPagesEnforceScopeAndTemporaryPasswordIsOneTime'
+    'AccountLifecycleSqlTests.ProfileBindsOtpToOwnerAndVersionAndInvalidatesBothSessions'
+    'AccountLifecycleSqlTests.CounterCreationAndRegistrationCompeteForTheSameNormalizedContact'
+    'AccountLifecycleSqlTests.ContactChangeAndRecoveryCannotBothConsumeProofForTheSameStamp'
+    'CustomerConfigurationSqlTests.OperationsScopeIsAppliedBeforePagingAndExactLookupDoesNotGrantDetail'
+    'CustomerConfigurationSqlTests.CounterAndDeactivationProtectLinksWalkInAndOpenFinancialSources'
+    'CustomerConfigurationSqlTests.TierAndSettingsWritesUseScopedPermissionsVersionsAndCurrentLoginPolicy'
+    'CustomerConfigurationSqlTests.InFlightPreviewCannotPublishStaleSettingsAfterSave'
 )
 
 function Invoke-TestSuite([string] $Project, [string] $Suite, [string] $Filter, [string[]] $Required = @()) {

@@ -1,0 +1,14 @@
+@model AeroZone.Application.Abstractions.CustomerLookup
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Kết quả tra cứu";
+}
+<section class="panel">
+    <dl>
+        <dt>Mã khách hàng</dt><dd>@Model.Id</dd>
+        <dt>Tên đã che</dt><dd>@Model.MaskedName</dd>
+        <dt>Trạng thái</dt><dd>@(Model.Active ? "Hoạt động" : "Ngừng hoạt động")</dd>
+        <dt>Hạng</dt><dd>@Model.Tier</dd>
+    </dl>
+    <a href="/ops/customers">Về danh sách</a>
+</section>

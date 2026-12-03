@@ -1,0 +1,22 @@
+@using System.Globalization
+@model AeroZone.Application.Abstractions.TierRow?
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = Model is null ? "Thêm hạng" : "Sửa hạng";
+    var path = Model is null ? "/manage/tiers/create" : $"/manage/tiers/{Model.Id}";
+}
+<section class="panel">
+    <form method="post" action="@path" class="editor" data-mutation>
+        @Html.AntiForgeryToken()
+        @if (Model is not null)
+        {
+            <input type="hidden" name="version" value="@Convert.ToBase64String(Model.Version)">
+        }
+        <label>Tên hạng <input name="name" value="@Model?.Name" maxlength="50" required></label>
+        <label>Điểm tối thiểu <input name="minPoints" type="number" min="0" value="@Model?.MinPoints" readonly="@(Model?.MinPoints == 0)" required></label>
+        <label>Giảm giá (%) <input name="discountPercent" inputmode="decimal" maxlength="6"
+            value="@Model?.DiscountPercent.ToString("0.##", CultureInfo.InvariantCulture)" required></label>
+        <label>Mô tả <input name="description" maxlength="250" value="@Model?.Description"></label>
+        <div class="actions"><button type="submit">Lưu hạng</button><a href="/manage/tiers">Về danh sách</a></div>
+    </form>
+</section>

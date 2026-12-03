@@ -1,0 +1,38 @@
+@using AeroZone.Application.Abstractions
+@model IReadOnlyList<TierRow>
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Hạng thành viên";
+}
+<section class="panel">
+    <a class="button" href="/manage/tiers/create">Thêm hạng</a>
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th scope="col">Hạng</th><th scope="col">Điểm tối thiểu</th>
+                <th scope="col">Giảm giá</th><th scope="col">Thao tác</th></tr></thead>
+            <tbody>
+                @foreach (var row in Model)
+                {
+                    <tr>
+                        <td><strong>@row.Name</strong> @if (row.MinPoints == 0) { <small>Hạng gốc</small> }
+                            @if (row.Referenced) { <small>Đang được sử dụng</small> }
+                            @if (row.Description is not null) { <p>@row.Description</p> }
+                        </td>
+                        <td>@row.MinPoints</td><td>@row.DiscountPercent.ToString("0.##")%</td>
+                        <td><div class="actions">
+                            <a href="/manage/tiers/@row.Id">Chỉnh sửa</a>
+                            @if (row is { MinPoints: > 0, Referenced: false })
+                            {
+                                <form method="post" action="/manage/tiers/@row.Id/delete" data-mutation data-confirm="Xóa hạng này?">
+                                    @Html.AntiForgeryToken()
+                                    <input type="hidden" name="version" value="@Convert.ToBase64String(row.Version)">
+                                    <button type="submit" class="quiet">Xóa</button>
+                                </form>
+                            }
+                        </div></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>

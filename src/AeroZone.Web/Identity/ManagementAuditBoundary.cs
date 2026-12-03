@@ -20,7 +20,7 @@ internal static class ManagementAuditBoundary
                 status == StatusCodes.Status302Found &&
                 context.Response.Headers.Location == "/account/password-required";
             if (!denied && status is not (StatusCodes.Status400BadRequest or StatusCodes.Status404NotFound or
-                    StatusCodes.Status409Conflict or StatusCodes.Status413PayloadTooLarge))
+                    StatusCodes.Status409Conflict or StatusCodes.Status413PayloadTooLarge or StatusCodes.Status429TooManyRequests))
                 return;
 
             var id = int.TryParse(Convert.ToString(context.Request.RouteValues["id"], CultureInfo.InvariantCulture),
@@ -30,6 +30,9 @@ internal static class ManagementAuditBoundary
                 "Branches" => "Branch",
                 "Courts" => "Court",
                 "Users" => "User",
+                "Customers" or "Profile" => "Customer",
+                "Tiers" => "MembershipTier",
+                "Settings" => "SystemSettings",
                 _ => "Management"
             };
             var operation = endpoint.ActionName switch

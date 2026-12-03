@@ -1,0 +1,42 @@
+@using AeroZone.Application.Abstractions
+@model IReadOnlyList<SettingRow>
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Cấu hình hệ thống";
+    string[] labels =
+    [
+        "Tỷ lệ đặt cọc (%)", "Thời lượng tối thiểu (phút)", "Thời lượng tối đa (phút)",
+        "Hạn đặt cọc (giờ)", "Mốc hủy miễn phí (giờ)", "Thời gian chờ khách đến (phút)",
+        "Số đơn chờ tối đa mỗi khách", "Số lần đăng nhập sai tối đa", "Thời gian khóa đăng nhập (phút)",
+        "Thời gian chờ chuyển khoản (phút)", "Đặt sân online trước tối thiểu (phút)"
+    ];
+    (string Title, int[] Indices)[] groups =
+    [
+        ("Đặt sân", [1, 2, 4, 5, 6, 10]),
+        ("Thanh toán và đặt cọc", [0, 3, 9]),
+        ("Bảo mật đăng nhập", [7, 8])
+    ];
+}
+<section class="panel">
+    <form method="post" action="/manage/settings" class="editor" data-mutation>
+        @Html.AntiForgeryToken()
+        @foreach (var group in groups)
+        {
+            <fieldset class="editor">
+                <legend>@group.Title</legend>
+                @foreach (var i in group.Indices)
+                {
+                    var rule = SystemSettingRules.All[i];
+                    var row = Model.Single(x => x.Key == rule.Key);
+                    <input type="hidden" name="version.@rule.Key" value="@Convert.ToBase64String(row.Version)">
+                    <label>@labels[i]
+                        <input name="@rule.Key" value="@row.Value" maxlength="7" inputmode="@(rule.Decimal ? "decimal" : "numeric")"
+                               readonly="@rule.ReadOnly" required>
+                        <small>@(rule.ReadOnly ? "Giá trị cố định" : $"Từ {rule.Min} đến {rule.Max}") @if (rule.Step > 1) { <span>· bội số của @rule.Step</span> }</small>
+                    </label>
+                }
+            </fieldset>
+        }
+        <button type="submit">Lưu cấu hình</button>
+    </form>
+</section>

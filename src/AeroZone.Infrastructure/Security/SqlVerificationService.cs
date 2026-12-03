@@ -165,7 +165,8 @@ internal sealed class SqlVerificationService(IDbContextFactory<AppDbContext> con
     // Callers may supply additional identity locks and perform their mutation in this same transaction.
     // A future booking workflow can acquire its later locks and write the booking in the callback.
     internal Task<Result<T>> ConsumeAsync<T>(VerificationScope scope, string code, IEnumerable<string> identityKeys,
-        Func<AppDbContext, User?, DateTime, CancellationToken, Task<Result<T>>> mutate, CancellationToken ct)
+        Func<AppDbContext, User?, DateTime, CancellationToken, Task<Result<T>>> mutate, CancellationToken ct,
+        string? sharedConfiguration = null)
     {
         if (!Valid(scope) || !OtpCryptography.IsCode(code))
             return Task.FromResult(Result<T>.Fail(Invalid));
@@ -173,6 +174,8 @@ internal sealed class SqlVerificationService(IDbContextFactory<AppDbContext> con
         {
             await using var db = await contexts.CreateDbContextAsync(ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            if (sharedConfiguration is not null)
+                await LockAsync(db, [sharedConfiguration], ct, shared: true);
             await LockAsync(db, Keys(scope).Concat(identityKeys), ct);
             var owner = await LockUserAsync(db, scope.UserId, ct);
             var now = Now;

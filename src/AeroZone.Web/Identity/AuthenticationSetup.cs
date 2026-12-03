@@ -46,7 +46,9 @@ internal static class AuthenticationSetup
             {
                 if (context.HttpContext.Items.TryGetValue(Validated, out var entry) && entry is AccountSession { MustChangePassword: true })
                     context.Response.Redirect("/account/password-required");
-                else if (context.Request.Path.StartsWithSegments("/manage"))
+                else if (context.Request.Path.StartsWithSegments("/manage") ||
+                    context.Request.Path.StartsWithSegments("/ops/customers") ||
+                    context.Request.Path.StartsWithSegments("/account/profile"))
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 else
                     context.Response.Redirect("/error/403");
@@ -125,6 +127,7 @@ internal static class AuthenticationSetup
             options.AddPolicy("account-flow", ByConnectionIp);
             options.AddPolicy("account-send", ByConnectionIp);
             options.AddPolicy("account-verify", ByConnectionIp);
+            options.AddPolicy("customer-lookup", ByConnectionIp);
             options.AddPolicy("registration", context => RateLimitPartition.GetSlidingWindowLimiter(ConnectionIp(context),
                 _ => new SlidingWindowRateLimiterOptions
                 {
@@ -188,7 +191,8 @@ internal static class AuthenticationSetup
         {
             new(ClaimTypes.NameIdentifier, identity.Id.ToString(CultureInfo.InvariantCulture)),
             new(ClaimTypes.Name, identity.Username), new(ClaimTypes.Role, identity.Role.ToString()),
-            new("stamp", session.SecurityStamp), new(Restricted, session.MustChangePassword ? "1" : "0")
+            new("stamp", session.SecurityStamp), new(Restricted, session.MustChangePassword ? "1" : "0"),
+            new("aerozone:session", AccountFlowCookies.Nonce())
         };
         if (identity.BranchId is int branch) claims.Add(new("branch", branch.ToString(CultureInfo.InvariantCulture)));
         if (identity.CustomerId is int customer) claims.Add(new("customer", customer.ToString(CultureInfo.InvariantCulture)));
@@ -232,6 +236,8 @@ internal static class AuthenticationSetup
     internal static AccountOwner? Owner(HttpContext http) =>
         http.Items.TryGetValue(Validated, out var entry) && entry is AccountSession session
             ? new AccountOwner(session.Identity.Id, session.SecurityStamp) : null;
+
+    internal static string? SessionBinding(ClaimsPrincipal? principal) => SingleClaim(principal, "aerozone:session");
 
     internal static void WriteGoogleState(AuthenticationProperties state, GoogleAccountOperation mode,
         AccountOwner owner, string browser, DateTimeOffset now)
@@ -323,13 +329,20 @@ internal static class AuthenticationSetup
             authenticated < started - 5 || authenticated > now + 5)
             return false;
 
-        if (operation == GoogleAccountOperation.SetPassword)
+        if (operation is GoogleAccountOperation.SetPassword or GoogleAccountOperation.Contact)
         {
+            var contact = operation == GoogleAccountOperation.Contact;
+            var session = SessionBinding(local.Principal);
+            if (contact && (session is null || !state.TryGetValue(ProfileController.GoogleSessionKey, out var prior) || session != prior))
+                return false;
             if (!await lifecycle.HasGoogleOwnerAsync(subject!, http.RequestAborted, owner.Id))
                 return false;
-            flows.Write(http, AccountLifecycleController.PasswordFlow,
-                new GooglePasswordFlow(browser!, owner, subject!), TimeSpan.FromMinutes(5));
-            http.Response.Redirect("/account/password");
+            var proof = new GooglePasswordFlow(browser!, owner, subject!);
+            if (contact)
+                flows.WriteServerState(http, ProfileController.GoogleFlow, new ProfileGoogleProof(proof, session!), TimeSpan.FromMinutes(5));
+            else
+                flows.Write(http, AccountLifecycleController.PasswordFlow, proof, TimeSpan.FromMinutes(5));
+            http.Response.Redirect(contact ? "/account/profile" : "/account/password");
             return true;
         }
         var changed = await lifecycle.ChangeGoogleAsync(owner, operation, subject!, Correlation(http), http.RequestAborted);

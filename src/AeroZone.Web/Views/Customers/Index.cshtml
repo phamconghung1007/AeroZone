@@ -1,0 +1,62 @@
+@using AeroZone.Web.Controllers
+@using Microsoft.AspNetCore.WebUtilities
+@model CustomerListPage
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Khách hàng";
+    var page = Model.Data.Page;
+    var filter = Model.Filter;
+    string PageUrl(int number) => QueryHelpers.AddQueryString("/ops/customers", new Dictionary<string, string?>
+    {
+        ["Page"] = number.ToString(), ["Search"] = filter.Search, ["Active"] = filter.Active?.ToString(),
+        ["TierId"] = filter.TierId?.ToString(), ["Descending"] = filter.Descending.ToString()
+    });
+}
+<section class="panel">
+    <a class="button" href="/ops/customers/create">Thêm khách tại quầy</a>
+    <form method="get" action="/ops/customers" class="filters">
+        <label>Tên hoặc số điện thoại <input name="Search" value="@filter.Search" maxlength="100"></label>
+        <label>Trạng thái <select name="Active">
+            <option value="">Tất cả</option><option value="true" selected="@(filter.Active == true)">Hoạt động</option>
+            <option value="false" selected="@(filter.Active == false)">Ngừng hoạt động</option>
+        </select></label>
+        <label>Hạng <select name="TierId">
+            <option value="">Tất cả</option>
+            @foreach (var tier in Model.Data.Tiers)
+            {
+                <option value="@tier.Id" selected="@(filter.TierId == tier.Id)">@tier.Name</option>
+            }
+        </select></label>
+        <label>Sắp xếp <select name="Descending">
+            <option value="false">Tên A–Z</option><option value="true" selected="@filter.Descending">Tên Z–A</option>
+        </select></label>
+        <button type="submit">Lọc</button>
+    </form>
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th scope="col">Khách hàng</th><th scope="col">Hạng</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
+            <tbody>
+                @foreach (var row in page.Rows)
+                {
+                    <tr><td><strong>@row.Name</strong> @if (row.WalkIn) { <small>Khách lẻ</small> }</td>
+                        <td>@row.Tier</td><td>@(row.Active ? "Hoạt động" : "Ngừng hoạt động")</td>
+                        <td><a href="/ops/customers/@row.Id">Chi tiết</a></td></tr>
+                }
+                @if (page.Total == 0) { <tr><td colspan="4">Không tìm thấy khách hàng.</td></tr> }
+            </tbody>
+        </table>
+    </div>
+    <nav aria-label="Phân trang" class="actions">
+        @if (page.Page > 1) { <a href="@PageUrl(page.Page - 1)">Trang trước</a> }
+        <span>Trang @(page.Page) / @(page.Pages) · @(page.Total) hồ sơ</span>
+        @if (page.Page < page.Pages) { <a href="@PageUrl(page.Page + 1)">Trang sau</a> }
+    </nav>
+</section>
+<section class="panel">
+    <h2>Tra cứu chính xác số điện thoại</h2>
+    <form method="post" action="/ops/customers/lookup" class="filters">
+        @Html.AntiForgeryToken()
+        <label>Số điện thoại đầy đủ <input name="phone" type="tel" maxlength="32" required></label>
+        <button type="submit">Tra cứu</button>
+    </form>
+</section>

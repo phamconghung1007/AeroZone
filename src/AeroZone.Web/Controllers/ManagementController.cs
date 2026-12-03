@@ -18,6 +18,7 @@ public abstract class ManagementController : Controller
             "MANAGE_FORBIDDEN" => StatusCodes.Status403Forbidden,
             "MANAGE_NOT_FOUND" => StatusCodes.Status404NotFound,
             "MANAGE_INVALID" => StatusCodes.Status400BadRequest,
+            "CUSTOMER_LOOKUP_LIMIT" or "MANAGE_RATE_LIMITED" => StatusCodes.Status429TooManyRequests,
             _ => StatusCodes.Status409Conflict
         };
         return View("~/Views/Management/Problem.cshtml", error.Message);
@@ -32,6 +33,11 @@ public abstract class ManagementController : Controller
     }
 
     protected IActionResult InvalidForm() => ProblemPage(new Error("MANAGE_INVALID", "Kiểm tra lại dữ liệu biểu mẫu."));
+
+    protected bool OnlyFields(params string[] names) =>
+        ModelState.IsValid && Request.HasFormContentType &&
+        Request.Form.All(field => field.Value.Count == 1 &&
+            (field.Key == "__RequestVerificationToken" || names.Contains(field.Key, StringComparer.OrdinalIgnoreCase)));
 }
 
 public sealed record ManagementList<T>(ManagementPage<T> Data, ManagementFilter Filter, string Path);

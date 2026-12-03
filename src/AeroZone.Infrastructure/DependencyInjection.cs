@@ -36,6 +36,14 @@ public static class DependencyInjection
         services.AddScoped<ICourtManagement>(provider => provider.GetRequiredService<Management.CourtManagement>());
         services.AddScoped<IAvailableCourts>(provider => provider.GetRequiredService<Management.CourtManagement>());
         services.AddScoped<IUserAdministration, Management.UserAdministration>();
+        services.AddScoped<Management.CustomerAdministration>();
+        services.AddScoped<ICustomerOperations>(provider => provider.GetRequiredService<Management.CustomerAdministration>());
+        services.AddScoped<ICustomerProfile>(provider => provider.GetRequiredService<Management.CustomerAdministration>());
+        services.AddScoped<ITierAdministration, Management.TierAdministration>();
+        services.AddSingleton<Management.SettingsPreviewCache>();
+        services.AddScoped<Management.SettingsAdministration>();
+        services.AddScoped<ISettingsAdministration>(provider => provider.GetRequiredService<Management.SettingsAdministration>());
+        services.AddScoped<ISettingsPreview>(provider => provider.GetRequiredService<Management.SettingsAdministration>());
         services.AddScoped<DatabaseSeeder>();
         services.AddScoped<DatabaseVerifier>();
         return services;

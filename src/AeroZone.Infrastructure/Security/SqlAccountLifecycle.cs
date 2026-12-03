@@ -5,13 +5,14 @@ using AeroZone.Application.Common;
 using AeroZone.Domain;
 using AeroZone.Domain.Entities;
 using AeroZone.Infrastructure.Persistence;
+using AeroZone.Infrastructure.Management;
 using Microsoft.EntityFrameworkCore;
 using static AeroZone.Infrastructure.Security.SqlAuthenticationService;
 
 namespace AeroZone.Infrastructure.Security;
 
 internal sealed class SqlAccountLifecycle(IDbContextFactory<AppDbContext> contexts, PasswordHasher hasher,
-    SqlVerificationService verification) : IAccountLifecycle
+    SqlVerificationService verification, IClock clock) : IAccountLifecycle
 {
     private static readonly Error Denied = new("ACCOUNT_DENIED", "Không thể thực hiện yêu cầu. Vui lòng thử lại hoặc liên hệ hỗ trợ.");
     private static readonly Error InvalidPassword = new("PASSWORD_POLICY",
@@ -46,8 +47,8 @@ internal sealed class SqlAccountLifecycle(IDbContextFactory<AppDbContext> contex
         var hash = password.Length == 0 ? null : hasher.Hash(password);
         var keys = IdentityKeys(identity).Append(IdentityKey("Username", username)).Concat(GoogleKeys(google?.Subject));
         return scope is null
-            ? ExecuteAsync(null, keys, CreateAsync, ct)
-            : verification.ConsumeAsync(scope, code, keys, CreateAsync, ct);
+            ? ExecuteAsync(null, keys, CreateAsync, ct, SystemConfigurationLocks.Tiers)
+            : verification.ConsumeAsync(scope, code, keys, CreateAsync, ct, SystemConfigurationLocks.Tiers);
 
         async Task<Result<int>> CreateAsync(AppDbContext db, User? _, DateTime now, CancellationToken token)
         {
@@ -55,7 +56,7 @@ internal sealed class SqlAccountLifecycle(IDbContextFactory<AppDbContext> contex
                 await db.Users.AnyAsync(x => x.Username == username, token) ||
                 google is not null && await Google(db).AnyAsync(x => x.ProviderSubject == google.Subject, token))
                 return Result<int>.Fail(Denied);
-            var bronze = await db.MembershipTiers.Where(x => x.MinPoints == 0 && x.Name == "Đồng")
+            var bronze = await db.MembershipTiers.Where(x => x.MinPoints == 0)
                 .Select(x => (int?)x.Id).SingleOrDefaultAsync(token);
             if (bronze is null)
                 return Result<int>.Fail(Denied);
@@ -202,6 +203,60 @@ internal sealed class SqlAccountLifecycle(IDbContextFactory<AppDbContext> contex
         if (!ContactScope(owner, scope) ||
             !google && !await ReauthenticateAsync(owner, current, ct))
             return Result<int>.Fail(Denied);
+        return await CommitContactAsync(owner, scope, freshGoogleSubject, code, correlation, null, ct);
+    }
+
+    public async Task<Result<AuthorizedContact>> PrepareContactAsync(AccountOwner owner, int customerId, byte[] version,
+        VerificationChannel channel, string destination, string flow, string password, string? freshGoogleSubject, CancellationToken ct)
+    {
+        var methods = await MethodsAsync(owner, ct);
+        if (methods is null)
+            return Result<AuthorizedContact>.Fail(Denied);
+        var google = !methods.Value.LocalPassword && GoogleRegistration.ValidSubject(freshGoogleSubject);
+        if (google ? !await HasGoogleOwnerAsync(freshGoogleSubject!, ct, owner.Id) :
+            !await ReauthenticateAsync(owner, password, ct))
+            return Result<AuthorizedContact>.Fail(Denied);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var row = await db.Customers.AsNoTracking().SingleOrDefaultAsync(x => x.Id == customerId &&
+            x.UserId == owner.Id && x.IsActive && !x.IsWalkIn, ct);
+        if (row is null || !ManagementStore.SameVersion(row.RowVersion, version))
+            return Result<AuthorizedContact>.Fail(ManagementStore.Conflict);
+        var login = LoginIdentifier.Parse(destination);
+        var normalized = channel == VerificationChannel.Email ? login.Email : login.Phone;
+        if (!Enum.IsDefined(channel) || normalized is null)
+            return Result<AuthorizedContact>.Fail(ManagementStore.Invalid);
+        var purpose = channel == VerificationChannel.Email
+            ? row.Email == normalized ? VerificationPurpose.VerifyEmail : VerificationPurpose.ChangeEmail
+            : row.PhoneNumber == normalized ? VerificationPurpose.VerifyPhone : VerificationPurpose.ChangePhone;
+        var operation = OtpCryptography.Hash(customerId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Convert.ToHexString(version), NewStamp());
+        var scope = new VerificationScope(owner.Id, normalized, channel, purpose, flow, operation, owner.SecurityStamp);
+        return Result<AuthorizedContact>.Ok(new(owner, customerId, version, scope, google ? freshGoogleSubject : null,
+            clock.Now.AddMinutes(20)));
+    }
+
+    public async Task<Result<VerificationDelivery>> SendContactAsync(AuthorizedContact proof, CancellationToken ct)
+    {
+        if (!IsLive(proof))
+            return Result<VerificationDelivery>.Fail(Denied);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var row = await db.Customers.AsNoTracking().SingleOrDefaultAsync(x => x.Id == proof.CustomerId &&
+            x.UserId == proof.Owner.Id && x.IsActive && !x.IsWalkIn, ct);
+        if (row is null || !ManagementStore.SameVersion(row.RowVersion, proof.Version))
+            return Result<VerificationDelivery>.Fail(ManagementStore.Conflict);
+        return await verification.SendAsync(proof.Scope, ct);
+    }
+
+    public Task<Result<int>> ChangeContactAsync(AuthorizedContact proof, string code, Guid correlation, CancellationToken ct) =>
+        !IsLive(proof) ? Task.FromResult(Result<int>.Fail(Denied)) :
+            CommitContactAsync(proof.Owner, proof.Scope, proof.GoogleSubject, code, correlation, proof, ct);
+
+    private bool IsLive(AuthorizedContact proof) => proof.ExpiresAt > clock.Now && ContactScope(proof.Owner, proof.Scope);
+
+    private async Task<Result<int>> CommitContactAsync(AccountOwner owner, VerificationScope scope, string? freshGoogleSubject,
+        string code, Guid correlation, AuthorizedContact? proof, CancellationToken ct)
+    {
+        var google = GoogleRegistration.ValidSubject(freshGoogleSubject);
         var login = LoginIdentifier.Parse(scope.Destination);
         return await verification.ConsumeAsync(scope, code, IdentityKeys(login).Concat(GoogleKeys(freshGoogleSubject)),
             async (db, user, now, token) =>
@@ -210,16 +265,21 @@ internal sealed class SqlAccountLifecycle(IDbContextFactory<AppDbContext> contex
                     google && !await Google(db).AnyAsync(x => x.UserId == owner.Id && x.ProviderSubject == freshGoogleSubject, token))
                     return Result<int>.Fail(Denied);
                 var id = await db.Customers.Where(x => x.UserId == owner.Id).Select(x => (int?)x.Id).SingleOrDefaultAsync(token);
-                if (id is null)
+                if (id is null || proof is not null && id != proof.CustomerId)
                     return Result<int>.Fail(Denied);
                 await LockAsync(db, [$"AeroZone:Customer:{id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}"], token);
                 var customer = await db.Customers.SingleOrDefaultAsync(x => x.Id == id && x.UserId == owner.Id && x.IsActive && !x.IsWalkIn, token);
                 if (customer is null || await ContactTakenAsync(db, login, customer.Id, token))
                     return Result<int>.Fail(Denied);
+                if (proof is not null && (!IsLive(proof) || !ManagementStore.SameVersion(customer.RowVersion, proof.Version)))
+                    return Result<int>.Fail(ManagementStore.Conflict);
                 if (scope.Purpose == VerificationPurpose.VerifyEmail && customer.Email != scope.Destination ||
                     scope.Purpose == VerificationPurpose.VerifyPhone && customer.PhoneNumber != scope.Destination)
                     return Result<int>.Fail(Denied);
-                if (scope.Channel == VerificationChannel.Email)
+                var isEmail = scope.Channel == VerificationChannel.Email;
+                var priorContact = isEmail ? customer.Email : customer.PhoneNumber;
+                var priorVerified = isEmail ? customer.EmailVerifiedAt != null : customer.PhoneVerifiedAt != null;
+                if (isEmail)
                 {
                     customer.Email = scope.Destination;
                     customer.EmailVerifiedAt = now;
@@ -230,7 +290,13 @@ internal sealed class SqlAccountLifecycle(IDbContextFactory<AppDbContext> contex
                     customer.PhoneVerifiedAt = now;
                 }
                 user.SecurityStamp = NewStamp();
-                Audit(db, "Authentication.ContactVerified", AuditOutcome.Succeeded, correlation, now, user);
+                var entry = Audit(db, "Authentication.ContactVerified", AuditOutcome.Succeeded, correlation, now, user);
+                entry.EntityType = "Customer";
+                entry.EntityId = customer.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                entry.OldValues = System.Text.Json.JsonSerializer.Serialize(new { Channel = scope.Channel.ToString(),
+                    Present = priorContact is not null, Verified = priorVerified });
+                entry.NewValues = System.Text.Json.JsonSerializer.Serialize(new { Channel = scope.Channel.ToString(),
+                    Present = true, Verified = true, Replaced = priorContact != scope.Destination });
                 return Result<int>.Ok(user.Id);
             }, ct);
     }
@@ -257,11 +323,14 @@ internal sealed class SqlAccountLifecycle(IDbContextFactory<AppDbContext> contex
             VerificationPurpose.ChangeEmail or VerificationPurpose.ChangePhone;
 
     private Task<Result<int>> ExecuteAsync(int? id, IEnumerable<string> keys,
-        Func<AppDbContext, User?, DateTime, CancellationToken, Task<Result<int>>> mutate, CancellationToken ct) =>
+        Func<AppDbContext, User?, DateTime, CancellationToken, Task<Result<int>>> mutate, CancellationToken ct,
+        string? sharedConfiguration = null) =>
         RetryAsync(async () =>
         {
             await using var db = await contexts.CreateDbContextAsync(ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            if (sharedConfiguration is not null)
+                await LockAsync(db, [sharedConfiguration], ct, shared: true);
             await LockAsync(db, keys, ct);
             var user = await LockUserAsync(db, id, ct);
             var result = await mutate(db, user, verification.Now, ct);
@@ -290,7 +359,7 @@ internal sealed class SqlAccountLifecycle(IDbContextFactory<AppDbContext> contex
                 ? x.EmailVerifiedAt != null && x.Email == scope.Destination
                 : x.PhoneVerifiedAt != null && x.PhoneNumber == scope.Destination));
 
-    private static async Task<bool> ContactTakenAsync(AppDbContext db, LoginIdentifier identity, int? ownCustomer, CancellationToken ct)
+    internal static async Task<bool> ContactTakenAsync(AppDbContext db, LoginIdentifier identity, int? ownCustomer, CancellationToken ct)
     {
         var phoneInternational = identity.Phone is { } phone ? "84" + phone[1..] : null;
         var phonePlus = phoneInternational is null ? null : "+" + phoneInternational;

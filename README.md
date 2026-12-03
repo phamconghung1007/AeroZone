@@ -174,6 +174,25 @@ Với DB development đã có, chạy `./scripts/db-verify.ps1 -Action GrantAuth
 
 Phép đo FR-BC-06 dùng 1.000 bản ghi khớp cho từng danh sách chi nhánh và sân, sau khi làm nóng truy vấn. Kết quả gồm thời gian của service và SQL cho năm trang 20 dòng. Độ trễ toàn trang trên trình duyệt và tải production cần phép đo riêng.
 
+### Hồ sơ khách hàng, hạng thành viên và cấu hình (AZ-009)
+
+| Trang | Quyền và thao tác |
+|---|---|
+| [Khách hàng](https://localhost:18443/ops/customers) | Admin xem mọi chi nhánh. Manager và Staff xem hồ sơ được tạo tại chi nhánh mình hoặc có booking tại đó. Tra cứu chính xác số điện thoại là biểu mẫu POST riêng có giới hạn lượt dùng. Kết quả gồm mã khách, tên đã che, hạng và trạng thái. |
+| [Hồ sơ của tôi](https://localhost:18443/account/profile) | Customer xem và đổi tên hồ sơ của mình. Thêm, xác minh hoặc thay liên hệ cần nhập lại mật khẩu hoặc dùng xác thực Google mới đối với tài khoản chỉ dùng Google, sau đó nhập OTP. |
+| [Hạng thành viên](https://localhost:18443/manage/tiers) | Admin quản lý hạng. Hạng gốc có ngưỡng 0 cố định. Chỉ xóa được hạng ngoài hạng gốc khi không có khách hàng tham chiếu. |
+| [Cấu hình](https://localhost:18443/manage/settings) | Admin lưu đồng thời 11 tham số. Thời lượng tối thiểu cố định 60 phút. Bản đọc để hiển thị được cache tối đa 60 giây và hết hiệu lực ngay sau commit thành công. Đăng nhập sai đọc chính sách hiện hành từ SQL. |
+
+Hồ sơ tạo tại quầy có ít nhất một liên hệ chưa xác minh. Email và điện thoại được chuẩn hóa và giữ duy nhất kể cả khi hồ sơ ngừng hoạt động. Với hồ sơ đã liên kết tài khoản, chủ tài khoản đổi liên hệ qua trang cá nhân. OTP được tiêu thụ cùng transaction cập nhật liên hệ, timestamp xác minh, audit và stamp. Sau khi thành công, chủ tài khoản đăng nhập lại.
+
+Luồng hồ sơ dùng mã tham chiếu trong cookie được bảo vệ, ràng buộc với phiên đăng nhập đã cấp proof. Proof Google hết hạn sau 5 phút và dùng một lần để bắt đầu thao tác. Bản nháp liên hệ hết hạn sau tối đa 20 phút, kể cả khi gửi lại. Hạn dùng OTP tính riêng từ lúc phát hành thành công. Store nằm trong một tiến trình Web có giới hạn dung lượng. Khi Web restart, khách xác thực lại và quota OTP vẫn được tính từ SQL. Phiên được cấp trước khi có ràng buộc này cần đăng nhập lại để đổi liên hệ. Fake Email/SMS chỉ dùng ở Development có opt-in hoặc trong test. Tích hợp Google, Email và SMS thật cần xác minh riêng.
+
+Reset mật khẩu kiểm OTP và đổi mật khẩu trong cùng transaction. AZ-022 có thể dùng callback transaction của OTP để ghép thay đổi liên hệ với tạo booking. Mốc đó cần tách phần kiểm và cập nhật liên hệ dùng chung khỏi luồng hồ sơ tự commit.
+
+Hồ sơ khách lẻ được bảo vệ. Chỉ Admin ngừng hoạt động hồ sơ thông thường khi không còn booking mở hoặc nghĩa vụ hoàn tiền mở theo booking hay giao dịch ngân hàng. Thao tác vô hiệu hóa cả linked User và các phiên cũ, đồng thời giữ nguyên liên hệ duy nhất, lịch sử booking, thanh toán và điểm.
+
+Quyền bổ sung cho `aerozone_app` nằm trong `scripts/auth-permissions.sql`. Các cột mới được cập nhật gồm `Customers.FullName`, `Customers.IsActive`, `MembershipTiers.Name`, `MinPoints`, `DiscountPercent`, `Description` và `SystemSettings.Value`. Runtime được thêm hạng và xóa hạng ở đúng bảng `MembershipTiers`. Điều kiện hạng gốc và hạng đang được sử dụng do service kiểm trong transaction, cùng FK bảo vệ tham chiếu. Chạy `./scripts/db-verify.ps1 -Action GrantAuthentication` và `./scripts/db-verify.ps1 -Action VerifyPermissions` cho development. `./scripts/test.ps1 -Mode Offline` chạy các test không cần Docker, còn `-Mode Full` chạy thêm các test nghiệp vụ và quyền runtime trên SQL Server cô lập.
+
 Nếu cần đọc log SQL, che giá trị local trước khi chia sẻ:
 
 ```powershell

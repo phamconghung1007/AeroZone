@@ -4,7 +4,9 @@
     var admin = User.IsInRole("Admin");
     var manager = User.IsInRole("Manager");
     var branch = User.FindFirst("branch")?.Value;
-    var role = admin ? "Quản trị viên" : manager ? "Quản lý" : "Nhân viên";
+    var customer = User.IsInRole("Customer");
+    var role = admin ? "Quản trị viên" : manager ? "Quản lý" : customer ? "Khách hàng" : "Nhân viên";
+    var home = customer ? "/account/profile" : "/ops/schedule";
 }
 <!DOCTYPE html>
 <html lang="vi">
@@ -19,12 +21,24 @@
 <a class="skip" href="#main">Đến nội dung chính</a>
 <div class="shell">
     <aside>
-        <a class="brand" href="/ops/schedule">Aero<span>Zone</span></a>
+        <a class="brand" href="@home">Aero<span>Zone</span></a>
         <nav aria-label="Vận hành">
-            <a href="/ops/schedule">Tổng quan vận hành</a>
+            @if (customer)
+            {
+                <a href="/portal/search">Cổng khách hàng</a>
+                <a href="/account/profile">Hồ sơ của tôi</a>
+                <a href="/account/methods">Phương thức đăng nhập</a>
+            }
+            else
+            {
+                <a href="/ops/schedule">Tổng quan vận hành</a>
+                <a href="/ops/customers">Khách hàng</a>
+            }
             @if (admin)
             {
                 <a href="/manage/branches">Chi nhánh</a>
+                <a href="/manage/tiers">Hạng thành viên</a>
+                <a href="/manage/settings">Cấu hình hệ thống</a>
             }
             @if (admin || manager)
             {
@@ -35,7 +49,7 @@
     </aside>
     <div>
         <header class="topbar">
-            <div><strong>@User.Identity?.Name</strong><small>@role · @(branch is null ? "Toàn hệ thống" : $"Chi nhánh #{branch}")</small></div>
+            <div><strong>@User.Identity?.Name</strong><small>@role @(!customer ? branch is null ? "· Toàn hệ thống" : $"· Chi nhánh #{branch}" : null)</small></div>
             <div class="actions">
                 <a href="/account/password">Đổi mật khẩu</a>
                 <form action="/account/logout" method="post">
@@ -45,7 +59,7 @@
             </div>
         </header>
         <main id="main">
-            <p class="breadcrumb"><a href="/ops/schedule">Vận hành</a> <span aria-hidden="true">/</span> @title</p>
+            <p class="breadcrumb"><a href="@home">@(customer ? "Tài khoản" : "Vận hành")</a> <span aria-hidden="true">/</span> @title</p>
             <h1>@title</h1>
             @if (TempData["ManagementNotice"] is string notice)
             {

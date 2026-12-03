@@ -6,6 +6,7 @@ using AeroZone.Application.Common;
 using AeroZone.Domain;
 using AeroZone.Domain.Entities;
 using AeroZone.Infrastructure.Persistence;
+using AeroZone.Infrastructure.Management;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
@@ -38,7 +39,10 @@ internal sealed class SqlAuthenticationService(
                 hasher.NeedsRehash(original.PasswordHash!) ? hasher.Hash(password) : null;
 
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-            var settings = !verified && eligible && validInput ? await db.SystemSettings.AsNoTracking()
+            var readPolicy = !verified && eligible && validInput;
+            if (readPolicy)
+                await LockAsync(db, [SystemConfigurationLocks.Settings], cancellationToken, shared: true);
+            var settings = readPolicy ? await db.SystemSettings.AsNoTracking()
                 .Where(x => x.Key == "LoginMaxAttempts" || x.Key == "LoginLockoutMinutes")
                 .ToDictionaryAsync(x => x.Key, x => x.Value, cancellationToken) : [];
             await LockAsync(db, IdentityKeys(login), cancellationToken);
@@ -67,13 +71,20 @@ internal sealed class SqlAuthenticationService(
                 }
                 else if (validInput)
                 {
-                    var limit = ReadSetting(settings, "LoginMaxAttempts", 5, 3, 10);
-                    var minutes = ReadSetting(settings, "LoginLockoutMinutes", 15, 1, 120);
-                    user!.FailedLoginCount = user.LockoutEnd is not null ? 1 : Math.Min(user.FailedLoginCount, limit - 1) + 1;
+                    var limit = ReadSetting(settings, "LoginMaxAttempts");
+                    var minutes = ReadSetting(settings, "LoginLockoutMinutes");
+                    if (limit is null || minutes is null)
+                    {
+                        Audit(db, "Authentication.PolicyUnavailable", AuditOutcome.Failed, correlation, now, user);
+                        await db.SaveChangesAsync(cancellationToken);
+                        await transaction.CommitAsync(cancellationToken);
+                        return Result<AccountSession>.Fail(Invalid);
+                    }
+                    user!.FailedLoginCount = user.LockoutEnd is not null ? 1 : Math.Min(user.FailedLoginCount, limit.Value - 1) + 1;
                     user.LockoutEnd = null;
                     if (user.FailedLoginCount >= limit)
                     {
-                        user.LockoutEnd = now.AddMinutes(minutes);
+                        user.LockoutEnd = now.AddMinutes(minutes.Value);
                         user.SecurityStamp = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
                         error = Locked;
                         Audit(db, "Authentication.Lockout", AuditOutcome.Denied, correlation, now, user);
@@ -190,13 +201,15 @@ internal sealed class SqlAuthenticationService(
     internal static string IdentityKey(string kind, string value) =>
         $"AeroZone:Identity:{kind}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))}";
 
-    internal static async Task LockAsync(AppDbContext db, IEnumerable<string> keys, CancellationToken cancellationToken)
+    internal static async Task LockAsync(AppDbContext db, IEnumerable<string> keys, CancellationToken cancellationToken,
+        bool shared = false)
     {
+        var mode = shared ? "Shared" : "Exclusive";
         foreach (var key in keys.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 DECLARE @result int;
-                EXEC @result = sys.sp_getapplock @Resource = {key}, @LockMode = 'Exclusive',
+                EXEC @result = sys.sp_getapplock @Resource = {key}, @LockMode = {mode},
                     @LockOwner = 'Transaction', @LockTimeout = 3000;
                 IF @result < 0 THROW 51020, 'Authentication lock unavailable.', 1;
                 """, cancellationToken);
@@ -216,9 +229,9 @@ internal sealed class SqlAuthenticationService(
         }
     }
 
-    private static int ReadSetting(Dictionary<string, string> settings, string key, int fallback, int min, int max) =>
-        settings.TryGetValue(key, out var raw) && int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var value) &&
-        value >= min && value <= max ? value : fallback;
+    private static int? ReadSetting(Dictionary<string, string> settings, string key) =>
+        settings.TryGetValue(key, out var raw) && SystemSettingRules.All.Single(x => x.Key == key).TryParse(raw, out var value)
+            ? (int)value : null;
 
     private static void CompleteLogin(User user, DateTime now)
     {
@@ -227,7 +240,7 @@ internal sealed class SqlAuthenticationService(
         user.FailedLoginCount = 0;
     }
 
-    internal static void Audit(AppDbContext db, string action, AuditOutcome outcome, Guid correlation, DateTime now, User? user = null) =>
+    internal static AuditLog Audit(AppDbContext db, string action, AuditOutcome outcome, Guid correlation, DateTime now, User? user = null) =>
         db.AuditLogs.Add(new AuditLog
         {
             UserId = user?.Id, Username = user is null ? "Guest" : "AuthenticatedAccount",
@@ -236,7 +249,7 @@ internal sealed class SqlAuthenticationService(
             Action = action, Outcome = outcome, EntityType = "User",
             EntityId = user?.Id.ToString(CultureInfo.InvariantCulture),
             CorrelationId = correlation.ToString("N"), CreatedAt = now
-        });
+        }).Entity;
 
     private sealed class ChangedAccountException : Exception;
 }

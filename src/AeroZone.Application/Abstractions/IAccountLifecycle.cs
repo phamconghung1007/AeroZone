@@ -1,4 +1,5 @@
 using AeroZone.Application.Common;
+using AeroZone.Domain;
 
 namespace AeroZone.Application.Abstractions;
 
@@ -26,7 +27,14 @@ public sealed record GoogleRegistration(string Subject, string? TrustedEmail)
 
 public readonly record struct AccountMethods(bool LocalPassword, bool Google);
 
-public enum GoogleAccountOperation { Link, Unlink, SetPassword }
+public enum GoogleAccountOperation { Link, Unlink, SetPassword, Contact }
+
+// Created by the account service after reauthentication and kept in Web-protected state.
+public sealed record AuthorizedContact(AccountOwner Owner, int CustomerId, byte[] Version, VerificationScope Scope,
+    string? GoogleSubject, DateTimeOffset ExpiresAt)
+{
+    public override string ToString() => nameof(AuthorizedContact);
+}
 
 public static class NewPasswordPolicy
 {
@@ -54,4 +62,8 @@ public interface IAccountLifecycle
         string? freshGoogleSubject, CancellationToken ct);
     Task<Result<int>> ChangeContactAsync(AccountOwner owner, VerificationScope scope, string current, string? freshGoogleSubject,
         string code, Guid correlation, CancellationToken ct);
+    Task<Result<AuthorizedContact>> PrepareContactAsync(AccountOwner owner, int customerId, byte[] version,
+        VerificationChannel channel, string destination, string flow, string password, string? freshGoogleSubject, CancellationToken ct);
+    Task<Result<VerificationDelivery>> SendContactAsync(AuthorizedContact proof, CancellationToken ct);
+    Task<Result<int>> ChangeContactAsync(AuthorizedContact proof, string code, Guid correlation, CancellationToken ct);
 }

@@ -23,20 +23,20 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
     internal DateTime Now => clock.Now.DateTime;
     internal Task<AppDbContext> OpenAsync(CancellationToken ct) => contexts.CreateDbContextAsync(ct);
 
-    internal async Task<User?> ReadActorAsync(AppDbContext db, bool adminOnly, CancellationToken ct)
+    internal async Task<User?> ReadActorAsync(AppDbContext db, bool adminOnly, CancellationToken ct, Role? additionalRole = null)
     {
         if (current.Identity is not { } identity)
             return null;
         var actor = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == identity.Id, ct);
-        return IsAllowed(actor, adminOnly) ? actor : null;
+        return IsAllowed(actor, adminOnly, additionalRole) ? actor : null;
     }
 
-    private bool IsAllowed(User? actor, bool adminOnly) =>
+    private bool IsAllowed(User? actor, bool adminOnly, Role? additionalRole = null) =>
         current.Identity is { } identity && current.SecurityStamp is { } stamp &&
         actor is { IsActive: true, MustChangePassword: false } &&
         actor.Id == identity.Id && actor.Username == identity.Username && actor.Role == identity.Role && actor.BranchId == identity.BranchId &&
         actor.SecurityStamp == stamp && actor.LockoutEnd.GetValueOrDefault() <= Now &&
-        (actor.Role == Role.Admin || !adminOnly && actor.Role == Role.Manager);
+        (actor.Role == Role.Admin || !adminOnly && actor.Role == Role.Manager || actor.Role == additionalRole);
 
     public async Task RecordBoundaryAsync(string action, int? target, Guid correlation, bool denied, CancellationToken ct)
     {
@@ -65,7 +65,7 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
 
     internal async Task<Result<T>> ChangeAsync<T>(string action, int? target, Guid correlation, bool adminOnly,
         IEnumerable<string> leadingLocks, int? targetUserId, Func<AppDbContext, User, User?, Task<Result<T>>> useCase,
-        CancellationToken ct)
+        CancellationToken ct, Role? additionalRole = null, string? sharedConfiguration = null)
     {
         User? auditActor = null;
         Result<T> result;
@@ -75,12 +75,14 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
             {
                 await using var db = await OpenAsync(ct);
                 await using var transaction = await db.Database.BeginTransactionAsync(ct);
+                if (sharedConfiguration is not null)
+                    await LockAsync(db, [sharedConfiguration], ct, shared: true);
                 await LockAsync(db, leadingLocks, ct);
                 var actorId = current.Identity?.Id;
                 foreach (var id in new[] { actorId, targetUserId }.OfType<int>().Distinct().Order())
                     await LockUserAsync(db, id, ct);
                 auditActor = actorId is int idToFind ? await db.Users.FindAsync([idToFind], ct) : null;
-                if (!IsAllowed(auditActor, adminOnly))
+                if (!IsAllowed(auditActor, adminOnly, additionalRole))
                     return Result<T>.Fail(Forbidden);
                 var targetUser = targetUserId is int userId ? await db.Users.FindAsync([userId], ct) : null;
                 var changed = await useCase(db, auditActor!, targetUser);

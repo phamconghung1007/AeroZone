@@ -22,6 +22,10 @@ AZ-008 was accepted on 2026-12-03. Implementation commit `8a0809ac1516d30afcec75
 
 The existing SQL container, data volume, InitialCreate and HTTPS certificate were preserved. Runtime grant verification and general database verification passed. Chrome verified management navigation and scope at desktop, tablet and mobile sizes. Development smoke used existing accounts, with business mutations isolated in Testcontainers. The receiving-account form validates and audits ownership under D-17b. Payment, reconciliation and provider verification remain in their scheduled milestones.
 
+AZ-009 passed local final review on 2026-12-03 and awaits remote CI. Release with warnings as errors passed with 0 warnings and 0 errors. Offline passed 142 tests. Full passed 177 tests (42 unit, 100 offline integration and 35 real SQL Server) with 0 failed and 0 skipped. Application line coverage was 93.79% (136/145). EF detected no model change and the NuGet audit detected no direct or transitive vulnerabilities. SQL tests exercised branch scope and masked lookup, counter/registration conflicts, session-bound profile proofs, transactional contact and recovery, simulated Google reauthentication, tier invariants, in-flight settings preview invalidation and login policy, and restricted runtime grants.
+
+Local Compose and trusted HTTPS passed. Chrome verified the final image at 1280, 820 and 390 px. The development SQL container, volumes, InitialCreate and business data were preserved. Runtime permission verification and general database verification passed. Final smoke added four demo login audits, one authorization denial and one antiforgery failure. Real provider integration, full UAT and the booking runtime remain in their scheduled gates.
+
 | Day / Issue | Work package | Requirements / acceptance gate |
 |---|---|---|
 | 01 AZ-001 **Completed 2026-11-30** | Create private GitHub repo, clone, commit docs, open Codex local, review decisions and environment | Docs present, approved scope recorded, git clean; no features |
@@ -34,7 +38,7 @@ The existing SQL container, data volume, InitialCreate and HTTPS certificate wer
 | 06 AZ-006 **Completed 2026-12-03** | Username/email/phone login, Google OIDC, BCrypt, cookies and logout | FR-AUTH-01/02/05/11–13. Local and remote CI passed on `6687de8`, including 11 real SQL Server tests and the simulated Google flow. Real Google provider verification awaits configuration. |
 | 07 AZ-007 **Completed 2026-12-03** | Email/phone/Google first signup, OTP/resend, linking, recovery, password change and RBAC | Local and remote Full passed 160 tests, including 20 real SQL Server tests. See verification above. UC-03/04/36–39 and FR-AUTH-03/04/06–10/14–17. |
 | 08 AZ-008 **Completed 2026-12-03** | Branch, court and operational account administration, unlock, temporary credentials and management layout | FR-BC-01…06, FR-USR-01…06, FR-AUTH-03/04/09, FR-SYS-01, UC-05/06/07. Local and remote Full passed 167 tests, including 27 real SQL Server tests. |
-| 09 AZ-009 | Tier, settings and Customer Profile, verify/add/change email or phone | Contact reauth, duplicate prevention, verified timestamp, owner/branch denial and audit; FR-CUS-03, FR-POR-08 |
+| 09 AZ-009 **Awaiting remote CI** | Customer operations, owner profile with email/phone reauthentication and OTP, tier and settings administration | FR-CUS-01…03, FR-POR-08, FR-TIER-01/02, FR-SET-01/02. Local Full passed 177 tests, including 35 on SQL Server. |
 | 10 AZ-010 | Price rule sets, coverage editor, audit | FR-PRC, BR-10, atomic replace; v0.2.0 |
 | 11 AZ-011 | Pure time, overlap/gap, pricing rules | BR-01..05/07..11 boundary tests before booking UI |
 | 12 AZ-012 | Availability/Create booking service, sequence, price and contact snapshots | FR-BKG, FR-POR-01, FR-BKG-10; validate contact at service, preserve snapshots, pricing example SRS 6.3 |

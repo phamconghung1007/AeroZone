@@ -1,0 +1,60 @@
+@model AeroZone.Web.Controllers.CustomerEditor
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    var row = Model.Row;
+    ViewData["Title"] = row is null ? "Thêm khách tại quầy" : "Hồ sơ khách hàng";
+    var path = row is null ? "/ops/customers/create" : $"/ops/customers/{row.Id}";
+}
+<section class="panel">
+    @if (row is not null)
+    {
+        <dl>
+            <dt>Họ tên</dt><dd>@row.Name</dd>
+            <dt>Hạng và điểm hiện tại</dt><dd>@row.Tier · @row.Points điểm</dd>
+            <dt>Trạng thái</dt><dd>@(row.WalkIn ? "Khách lẻ" : row.Active ? "Hoạt động" : "Ngừng hoạt động")</dd>
+            <dt>Email</dt><dd>@(row.Email ?? "Chưa có") · @(row.EmailVerified ? "Đã xác minh" : "Chưa xác minh")</dd>
+            <dt>Điện thoại</dt><dd>@(row.Phone ?? "Chưa có") · @(row.PhoneVerified ? "Đã xác minh" : "Chưa xác minh")</dd>
+        </dl>
+    }
+    @if (row is null or { Active: true, WalkIn: false })
+    {
+        <form method="post" action="@path" class="editor" data-mutation>
+            @Html.AntiForgeryToken()
+            @if (row is not null)
+            {
+                <input type="hidden" name="version" value="@Convert.ToBase64String(row.Version)">
+            }
+            <label>Họ tên <input name="name" value="@row?.Name" maxlength="100" required></label>
+            @if (row?.Linked != true)
+            {
+                <p>Nhập ít nhất một thông tin liên hệ.</p>
+                <label>Email <input type="email" name="email" value="@row?.Email" maxlength="254"></label>
+                <label>Điện thoại <input type="tel" name="phone" value="@row?.Phone" maxlength="32"></label>
+            }
+            else
+            {
+                <p>Chủ tài khoản thay đổi liên hệ trong hồ sơ cá nhân.</p>
+            }
+            @if (row is null && User.IsInRole("Admin"))
+            {
+                <label>Chi nhánh tạo hồ sơ <select name="originBranchId">
+                    <option value="">Không gắn chi nhánh</option>
+                    @foreach (var branch in Model.Branches.Where(branch => branch.IsActive))
+                    {
+                        <option value="@branch.Id">@branch.Name</option>
+                    }
+                </select></label>
+            }
+            <button type="submit">Lưu hồ sơ</button>
+        </form>
+    }
+    @if (row is { Active: true, WalkIn: false } && User.IsInRole("Admin"))
+    {
+        <form method="post" action="/ops/customers/@row.Id/deactivate" data-mutation data-confirm="Ngừng hoạt động hồ sơ khách hàng này?">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="version" value="@Convert.ToBase64String(row.Version)">
+            <button type="submit" class="quiet">Ngừng hoạt động</button>
+        </form>
+    }
+    <a href="/ops/customers">Về danh sách</a>
+</section>

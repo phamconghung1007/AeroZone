@@ -788,12 +788,14 @@ Quy tắc chung: Manager không tạo/sửa/khóa Admin hoặc Manager khác; kh
 | Xác thực, tài khoản, OTP | FR-AUTH-01…17, UC-03/04/36–39, BR-25–27, DC-12/13/15, UAT-31…35 | SDS 7.1, 8.1–8.4, 8.9, 15 | `AuthenticationSqlTests`, `AuthenticationBoundaryTests`, `GoogleOidcTests`, `AccountLifecycleSqlTests`, `AccountLifecyclePolicyTests`, `OtpCryptographyTests`, `SqlServerModelTests` |
 | Chi nhánh, sân | FR-BC-01…06, FR-BNK-14, UC-05/06/35 | SDS 5, 6.4, 7.1 | `ManagementSqlTests` (lifecycle, ownership, pagination, scope) |
 | Nhân sự | FR-USR-01…06, FR-AUTH-03/04/09, UC-07 | SDS 6.4, 8.4 | `ManagementSqlTests`, `AuthenticationSqlTests` (scope, reset, unlock, SQL permissions) |
-| Giá, hạng thẻ, cấu hình | FR-PRC, FR-TIER, FR-SET | SDS 6.3, 7.5 | `PricingAndTierServiceTests` |
+| Hạng thành viên, cấu hình | FR-TIER-01/02, FR-SET-01/02, UC-09/10 | SDS 6.3, 6.7, 7.5 | AZ-009: `CustomerConfigurationSqlTests.TierAndSettingsWritesUseScopedPermissionsVersionsAndCurrentLoginPolicy`, `CustomerConfigurationSqlTests.InFlightPreviewCannotPublishStaleSettingsAfterSave`, `SystemSettingRulesTests`. Tính giá/hạng theo điểm thuộc AZ-010/011/017. |
+| Luật giá | FR-PRC | SDS 6.3, 7.5 | Dự kiến AZ-010/011: `PricingAndTierServiceTests`. |
 | Lịch sân | FR-SCH-01…11 | SDS 7.4, 10.2 | `ScheduleApiTests`, E2E |
 | Đặt sân, lịch cố định | FR-BKG, FR-FIX | SDS 6.2, 6.5, 9 | `BookingServiceTests`, `ConcurrencyTests` |
 | Vòng đời, thanh toán, hóa đơn | FR-LIF, FR-PAY, FR-INV | SDS 6.6, 9.4, 12 | `PaymentTests`, `IdempotencyTests` |
 | Cổng khách hàng | FR-POR-01…13, FR-BKG-10, FR-CUS-03, UC-24/40, BR-28/29, DC-03/14/15, UAT-36…38 | SDS 6.2, 7.6, 9 | `BookingContactTests`, `CustomerAccessSecurityTests`, `SqlServerModelTests`, E2E |
-| Hội viên, khách hàng | FR-LOY, FR-CUS | SDS 6.7 | `LoyaltyTests` |
+| Hồ sơ khách hàng | FR-CUS-01…03, FR-POR-08, UC-22, R3/R6 | SDS 6.7, 7.6, 8.1–8.4 | AZ-009: `CustomerConfigurationSqlTests.OperationsScopeIsAppliedBeforePagingAndExactLookupDoesNotGrantDetail`, `CounterAndDeactivationProtectLinksWalkInAndOpenFinancialSources`, `AccountLifecycleSqlTests.ProfileBindsOtpToOwnerAndVersionAndInvalidatesBothSessions`, `GoogleOidcTests.GoogleOnlyProfileRequiresFreshProofFromItsLinkedSubject`. |
+| Tích điểm, lịch sử điểm | FR-LOY, FR-POR-07 | SDS 6.7 | Dự kiến AZ-017/027: `LoyaltyTests` và kiểm thử cổng khách. Booking kèm xác minh điện thoại thuộc AZ-022. |
 | Báo cáo | FR-RPT-01…09 | SDS 11 | `ReportServiceTests` (đối soát SQL) |
 | Hệ thống | FR-SYS-01…06 | SDS 10, 13, 14 | Worker tests, chạy `--verify` trong CI |
 | Chuyển khoản tự động | FR-BNK-01…18, BR-24 | SDS 18 | `BankReconciliationTests`, `BankWebhookSecurityTests`, UAT-15…21 |

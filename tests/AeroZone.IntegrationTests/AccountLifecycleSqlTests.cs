@@ -399,6 +399,157 @@ public sealed class AccountLifecycleSqlTests(SqlServerFixture fixture)
         Assert.Equal("/portal/search", RedirectPath(login));
     });
 
+    [Fact]
+    public Task ProfileBindsOtpToOwnerAndVersionAndInvalidatesBothSessions() => RunAsync(async (db, host, services, clock, inbox) =>
+    {
+        const string path = "/account/profile";
+        const string destination = "profile-change@example.invalid";
+        using var browser = NewClient(host);
+        using var second = NewClient(host);
+        using var staff = NewClient(host);
+        foreach (var client in new[] { browser, second })
+        {
+            using var login = await PostAsync(client, "/account/login", await TokenAsync(client),
+                [new("Identifier", "customer1"), new("Password", FixturePassword)]);
+            Assert.Equal("/portal/search", RedirectPath(login));
+        }
+        using var staffLogin = await PostAsync(staff, "/account/login", await TokenAsync(staff),
+            [new("Identifier", "staff1_1"), new("Password", FixturePassword)]);
+        Assert.Equal("/ops/schedule", RedirectPath(staffLogin));
+        var owner = await db.Users.AsNoTracking().SingleAsync(x => x.Username == "customer1");
+        var profile = await db.Customers.AsNoTracking().SingleAsync(x => x.UserId == owner.Id);
+        var staffBranch = await db.Users.Where(x => x.Username == "staff1_1").Select(x => x.BranchId).SingleAsync();
+        Assert.Equal(1, await db.Customers.Where(x => x.Id == profile.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.OriginBranchId, staffBranch)));
+        profile = await db.Customers.AsNoTracking().SingleAsync(x => x.UserId == owner.Id);
+        var foreign = await db.Customers.Where(x => x.Id != profile.Id).Select(x => x.Id).FirstAsync();
+        Assert.Equal(HttpStatusCode.NotFound, (await browser.GetAsync($"{path}/{foreign}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await browser.GetAsync($"{path}?id={foreign}")).StatusCode);
+        var token = await TokenAsync(browser, path);
+        using var renamed = await PostAsync(browser, path + "/name", token,
+            [new("name", "Owner profile fixture"), new("version", Convert.ToBase64String(profile.RowVersion))]);
+        Assert.Equal(path, RedirectPath(renamed));
+        profile = await db.Customers.AsNoTracking().SingleAsync(x => x.UserId == owner.Id);
+        Assert.Equal("Owner profile fixture", profile.FullName);
+        KeyValuePair<string, string>[] Fields(string password, byte[] version) =>
+            [new("channel", "Email"), new("destination", destination), new("password", password),
+                new("version", Convert.ToBase64String(version))];
+        using var wrongPassword = await PostAsync(browser, path + "/contact/send", token, Fields("wrong-fixture-password", profile.RowVersion));
+        Assert.Equal(HttpStatusCode.Conflict, wrongPassword.StatusCode);
+        using var sent = await PostAsync(browser, path + "/contact/send", token, Fields(FixturePassword, profile.RowVersion));
+        Assert.Equal(path, RedirectPath(sent));
+        Assert.DoesNotContain(destination, await browser.GetStringAsync(path));
+        var code = inbox.LastCode;
+        using var crossBrowser = await PostAsync(second, path + "/contact/confirm", await TokenAsync(second, path), [new("code", code)]);
+        Assert.Equal(HttpStatusCode.BadRequest, crossBrowser.StatusCode);
+        var staffPath = $"/ops/customers/{profile.Id}";
+        using var staffEdit = await PostAsync(staff, staffPath, await TokenAsync(staff, staffPath),
+            [new("name", "Staff profile fixture"), new("version", Convert.ToBase64String(profile.RowVersion))]);
+        Assert.Equal("/ops/customers", RedirectPath(staffEdit));
+        using var stale = await PostAsync(browser, path + "/contact/confirm", token, [new("code", code)]);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.False(await db.VerificationChallenges.AnyAsync(x => x.UserId == owner.Id && x.ConsumedAt != null));
+        Assert.Equal(profile.Email, (await db.Customers.AsNoTracking().SingleAsync(x => x.Id == profile.Id)).Email);
+        using var logout = await PostAsync(browser, "/account/logout", token, []);
+        Assert.Equal("/", RedirectPath(logout));
+        using var relogin = await PostAsync(browser, "/account/login", await TokenAsync(browser),
+            [new("Identifier", "customer1"), new("Password", FixturePassword)]);
+        Assert.Equal("/portal/search", RedirectPath(relogin));
+        token = await TokenAsync(browser, path);
+        using var priorSession = await PostAsync(browser, path + "/contact/confirm", token, [new("code", code)]);
+        Assert.Equal(HttpStatusCode.BadRequest, priorSession.StatusCode);
+        clock.Advance(31);
+        var current = await db.Customers.AsNoTracking().SingleAsync(x => x.Id == profile.Id);
+        using var again = await PostAsync(browser, path + "/contact/send", token, Fields(FixturePassword, current.RowVersion));
+        Assert.Equal(path, RedirectPath(again));
+        var nextCode = inbox.LastCode;
+        var wrongCode = nextCode == "000000" ? "000001" : "000000";
+        using var wrong = await PostAsync(browser, path + "/contact/confirm", token, [new("code", wrongCode)]);
+        Assert.Equal(HttpStatusCode.Conflict, wrong.StatusCode);
+        var recovery = Scope(profile.Email!, VerificationPurpose.ResetPassword) with { UserId = owner.Id, OwnerStamp = owner.SecurityStamp };
+        var verification = services.GetRequiredService<IVerificationService>();
+        Assert.True((await verification.SendAsync(recovery, default)).IsSuccess);
+        var priorRecoveryCode = inbox.LastCode;
+        using var confirmed = await PostAsync(browser, path + "/contact/confirm", token, [new("code", nextCode)]);
+        Assert.Equal("/account/login", RedirectPath(confirmed));
+        Assert.Equal(HttpStatusCode.Redirect, (await second.GetAsync(path)).StatusCode);
+        var changed = await db.Customers.AsNoTracking().SingleAsync(x => x.Id == profile.Id);
+        Assert.Equal(destination, changed.Email);
+        Assert.NotNull(changed.EmailVerifiedAt);
+        Assert.Equal(profile.PhoneNumber, changed.PhoneNumber);
+        Assert.NotEqual(owner.SecurityStamp, (await db.Users.AsNoTracking().SingleAsync(x => x.Id == owner.Id)).SecurityStamp);
+        Assert.Single(await db.VerificationChallenges.Where(x => x.UserId == owner.Id && x.ConsumedAt != null).ToArrayAsync());
+        var audit = await db.AuditLogs.SingleAsync(x => x.Action == "Authentication.ContactVerified");
+        Assert.DoesNotContain(destination, audit.OldValues + audit.NewValues);
+        var auth = services.GetRequiredService<IAccountAuthentication>();
+        Assert.False((await auth.LoginAsync(profile.Email!, FixturePassword, Guid.NewGuid(), default)).IsSuccess);
+        Assert.True((await auth.LoginAsync(destination, FixturePassword, Guid.NewGuid(), default)).IsSuccess);
+        var accounts = services.GetRequiredService<IAccountLifecycle>();
+        Assert.False((await accounts.ResetAsync(new AccountOwner(owner.Id, owner.SecurityStamp), recovery, priorRecoveryCode,
+            Password, Password, Guid.NewGuid(), default)).IsSuccess);
+        Assert.Null(await accounts.FindRecoveryOwnerAsync(Scope(profile.Email!, VerificationPurpose.ResetPassword), default));
+        Assert.Equal(owner.Id, (await accounts.FindRecoveryOwnerAsync(Scope(destination, VerificationPurpose.ResetPassword), default))?.Id);
+    });
+
+    [Fact]
+    public Task CounterCreationAndRegistrationCompeteForTheSameNormalizedContact() => RunAsync(async (db, host, services, _, inbox) =>
+    {
+        const string email = "contact-race@example.invalid";
+        var signup = Scope(email);
+        Assert.True((await services.GetRequiredService<IVerificationService>().SendAsync(signup, default)).IsSuccess);
+        var code = inbox.LastCode;
+        using var admin = NewClient(host);
+        using var login = await PostAsync(admin, "/account/login", await TokenAsync(admin),
+            [new("Identifier", "admin"), new("Password", FixturePassword)]);
+        Assert.Equal("/ops/schedule", RedirectPath(login));
+        const string createPath = "/ops/customers/create";
+        var token = await TokenAsync(admin, createPath);
+        var registration = Task.Run(() => SignUp(services.GetRequiredService<IAccountLifecycle>(), signup, code));
+        var counter = PostAsync(admin, createPath, token, [new("name", "Counter race"), new("email", email.ToUpperInvariant())]);
+        await Task.WhenAll(registration, counter);
+        using var response = await counter;
+        var registered = (await registration).IsSuccess;
+        Assert.Equal(registered ? HttpStatusCode.Conflict : HttpStatusCode.Redirect, response.StatusCode);
+        var row = await db.Customers.AsNoTracking().SingleAsync(x => x.Email == email);
+        Assert.Equal(registered, row.UserId.HasValue);
+        Assert.Equal(registered, row.EmailVerifiedAt.HasValue);
+        Assert.Equal(0, row.TotalPoints);
+        Assert.False(await db.PointTransactions.AnyAsync(x => x.CustomerId == row.Id));
+        Assert.Equal(registered, await db.VerificationChallenges.AnyAsync(x => x.Purpose == VerificationPurpose.Register && x.ConsumedAt != null));
+    });
+
+    [Fact]
+    public Task ContactChangeAndRecoveryCannotBothConsumeProofForTheSameStamp() => RunAsync(async (db, _, services, _, inbox) =>
+    {
+        const string destination = "new-contact-race@example.invalid";
+        var accounts = services.GetRequiredService<IAccountLifecycle>();
+        var verification = services.GetRequiredService<IVerificationService>();
+        var user = await db.Users.AsNoTracking().SingleAsync(x => x.Username == "customer1");
+        var customer = await db.Customers.AsNoTracking().SingleAsync(x => x.UserId == user.Id);
+        var owner = new AccountOwner(user.Id, user.SecurityStamp);
+        var recovery = Scope(customer.Email!, VerificationPurpose.ResetPassword) with
+        {
+            UserId = owner.Id, OwnerStamp = owner.SecurityStamp
+        };
+        Assert.True((await verification.SendAsync(recovery, default)).IsSuccess);
+        var recoveryCode = inbox.LastCode;
+        var prepared = await accounts.PrepareContactAsync(owner, customer.Id, customer.RowVersion, VerificationChannel.Email,
+            destination, Nonce(), FixturePassword, null, default);
+        Assert.True(prepared.IsSuccess, prepared.Error?.Code);
+        Assert.True((await accounts.SendContactAsync(prepared.Data!, default)).IsSuccess);
+        var contactCode = inbox.LastCode;
+        var change = Task.Run(() => accounts.ChangeContactAsync(prepared.Data!, contactCode, Guid.NewGuid(), default));
+        var reset = Task.Run(() => accounts.ResetAsync(owner, recovery, recoveryCode, Password, Password, Guid.NewGuid(), default));
+        var outcomes = await Task.WhenAll(change, reset);
+        Assert.Single(outcomes, x => x.IsSuccess);
+        var changed = (await change).IsSuccess;
+        var latest = await db.Customers.AsNoTracking().SingleAsync(x => x.Id == customer.Id);
+        Assert.Equal(changed ? destination : customer.Email, latest.Email);
+        var consumed = await db.VerificationChallenges.SingleAsync(x => x.UserId == user.Id && x.ConsumedAt != null);
+        Assert.Equal(changed ? VerificationPurpose.ChangeEmail : VerificationPurpose.ResetPassword, consumed.Purpose);
+        Assert.NotEqual(owner.SecurityStamp, (await db.Users.AsNoTracking().SingleAsync(x => x.Id == owner.Id)).SecurityStamp);
+    });
+
     internal static VerificationScope Scope(string contact, VerificationPurpose purpose = VerificationPurpose.Register) =>
         VerificationScope.Create(null, contact, purpose, Nonce(), Nonce())!;
 

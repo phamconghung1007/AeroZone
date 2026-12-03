@@ -1,0 +1,61 @@
+@using AeroZone.Domain
+@model AeroZone.Web.Controllers.ProfilePage
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Hồ sơ của tôi";
+    var version = Convert.ToBase64String(Model.Row.Version);
+}
+<section class="panel">
+    <h2>Thông tin cá nhân</h2>
+    <p>Hạng @Model.Row.Tier · @Model.Row.Points điểm</p>
+    <form method="post" action="/account/profile/name" class="editor">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="version" value="@version">
+        <label>Họ tên <input name="name" value="@Model.Row.Name" maxlength="100" autocomplete="name" required></label>
+        <button type="submit">Lưu họ tên</button>
+    </form>
+</section>
+<section class="panel">
+    <h2>Thông tin liên hệ</h2>
+    <dl>
+        <dt>Email</dt><dd>@(Model.Row.Email ?? "Chưa có") · @(Model.Row.EmailVerified ? "Đã xác minh" : "Chưa xác minh")</dd>
+        <dt>Điện thoại</dt><dd>@(Model.Row.Phone ?? "Chưa có") · @(Model.Row.PhoneVerified ? "Đã xác minh" : "Chưa xác minh")</dd>
+    </dl>
+    @if (Model.Delivery is { } delivery)
+    {
+        <p>Mã xác minh đã gửi qua @(Model.PendingChannel == VerificationChannel.Email ? "email" : "tin nhắn").</p>
+        <p data-expires="@delivery.ExpiresAt.ToUnixTimeSeconds()"></p>
+        <form method="post" action="/account/profile/contact/confirm" class="editor">
+            @Html.AntiForgeryToken()
+            <label>Mã xác minh <input name="code" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code" required></label>
+            <button type="submit">Xác minh và lưu</button>
+        </form>
+        <form method="post" action="/account/profile/contact/resend">
+            @Html.AntiForgeryToken()
+            <button type="submit" class="quiet" data-resend="@delivery.NextResendAt.ToUnixTimeSeconds()">Gửi lại mã</button>
+        </form>
+    }
+    @if (Model.Methods.LocalPassword || Model.GoogleReady)
+    {
+        <p>Nhập liên hệ hiện tại để xác minh, hoặc nhập liên hệ mới để cập nhật.</p>
+        <form method="post" action="/account/profile/contact/send" class="editor">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="version" value="@version">
+            <label>Kênh xác minh <select name="channel"><option value="Email">Email</option><option value="Sms">SMS</option></select></label>
+            <label>Email hoặc số điện thoại <input name="destination" maxlength="254" required></label>
+            @if (Model.Methods.LocalPassword)
+            {
+                <label>Mật khẩu hiện tại <input name="password" type="password" autocomplete="current-password" required></label>
+            }
+            <button type="submit">Gửi mã xác minh</button>
+        </form>
+    }
+    else if (Model.Methods.Google && Model.GoogleEnabled)
+    {
+        <form method="post" action="/account/profile/contact/google">
+            @Html.AntiForgeryToken()
+            <button type="submit">Xác thực lại với Google</button>
+        </form>
+    }
+</section>
+<script src="/js/verification.js" defer></script>

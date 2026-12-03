@@ -214,6 +214,51 @@ public sealed class GoogleOidcTests(SqlServerFixture fixture)
             Assert.Equal(guest.Id, (await db.ExternalLogins.AsNoTracking().SingleAsync()).UserId);
         });
 
+    [Fact]
+    public Task GoogleOnlyProfileRequiresFreshProofFromItsLinkedSubject() =>
+        fixture.WithDatabaseAsync(async (db, _) =>
+        {
+            await AuthenticationSqlTests.SeedAsync(db);
+            var owner = await db.Users.SingleAsync(x => x.Username == "customer1");
+            owner.PasswordHash = null;
+            db.ExternalLogins.Add(new ExternalLogin
+            {
+                UserId = owner.Id, Provider = ExternalLoginProvider.Google, ProviderSubject = "SignUpSubject", CreatedAt = owner.CreatedAt
+            });
+            await db.SaveChangesAsync();
+            using var provider = new FakeProvider();
+            using var root = new AeroZoneWebApplicationFactory();
+            using var host = AuthenticationSqlTests.Configure(root,
+                await fixture.CreateRuntimeConnectionAsync(db, authenticationWrites: true), configure: builder =>
+                {
+                    builder.UseSetting("Authentication:Google:Enabled", "true")
+                        .UseSetting("Authentication:Google:ClientId", FakeProvider.ClientId)
+                        .UseSetting("Authentication:Google:ClientSecret", "fixture-only-secret");
+                    builder.ConfigureServices(services => services.Configure<OpenIdConnectOptions>("Google", options =>
+                    {
+                        options.Authority = FakeProvider.Issuer;
+                        options.Backchannel = new HttpClient(provider, disposeHandler: false);
+                        options.TokenValidationParameters.ValidIssuers = [FakeProvider.Issuer];
+                    }));
+                });
+            using var client = AuthenticationSqlTests.NewClient(host);
+            using var login = await CallbackAsync(client, await StartAsync(client), "signup");
+            Assert.Equal("/portal/search", AuthenticationSqlTests.RedirectPath(login));
+            const string path = "/account/profile";
+            foreach (var mode in new[] { "stale", "missing-auth-time", "fresh", "signup" })
+            {
+                Assert.DoesNotContain("name=\"destination\"", await client.GetStringAsync(path));
+                using var challenge = await AuthenticationSqlTests.PostAsync(client, path + "/contact/google",
+                    await AuthenticationSqlTests.TokenAsync(client, path), []);
+                var query = QueryHelpers.ParseQuery(Assert.IsType<Uri>(challenge.Headers.Location).Query);
+                Assert.Contains("auth_time", query["claims"].ToString());
+                using var callback = await CallbackAsync(client, query, mode);
+                Assert.Equal(mode == "signup" ? path : "/account/login?googleError=1", AuthenticationSqlTests.RedirectPath(callback));
+            }
+            Assert.Contains("name=\"destination\"", await client.GetStringAsync(path));
+            Assert.Empty(await db.VerificationChallenges.ToArrayAsync());
+        });
+
     private static async Task<Dictionary<string, Microsoft.Extensions.Primitives.StringValues>> StartAsync(HttpClient http, bool remember = false)
     {
         using var challenge = await AuthenticationSqlTests.PostAsync(http, "/account/google",

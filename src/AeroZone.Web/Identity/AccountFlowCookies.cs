@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using AeroZone.Application.Abstractions;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace AeroZone.Web.Identity;
 
@@ -9,10 +10,15 @@ public sealed class AccountFlowCookies(IDataProtectionProvider protection) : IDi
 {
     private const string BrowserCookie = "__Host-aerozone-flow";
     private readonly AccountAttemptLimiter attempts = new();
+    private readonly MemoryCache serverState = new(new MemoryCacheOptions { SizeLimit = 2048 });
 
     internal bool Allow(string operation, string browser, AccountOwner? owner) => attempts.Allow(operation, browser, owner);
 
-    public void Dispose() => attempts.Dispose();
+    public void Dispose()
+    {
+        serverState.Dispose();
+        attempts.Dispose();
+    }
 
     internal static string Nonce() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
@@ -48,6 +54,33 @@ public sealed class AccountFlowCookies(IDataProtectionProvider protection) : IDi
             Options());
 
     internal static void Clear(HttpContext http, string flow) => http.Response.Cookies.Delete(Name(flow), Options());
+
+    internal T? ReadServerState<T>(HttpContext http, string flow) where T : class =>
+        Read<string>(http, flow) is { } handle ? serverState.Get<T>((flow, handle)) : null;
+
+    internal void WriteServerState<T>(HttpContext http, string flow, T value, TimeSpan lifetime) where T : class
+    {
+        if (Read<string>(http, flow) is { } previous)
+            serverState.Remove((flow, previous));
+        if (lifetime <= TimeSpan.Zero)
+        {
+            Clear(http, flow);
+            return;
+        }
+        var handle = Nonce();
+        serverState.Set((flow, handle), value, new MemoryCacheEntryOptions
+        {
+            Size = 1, AbsoluteExpirationRelativeToNow = lifetime
+        });
+        Write(http, flow, handle, lifetime);
+    }
+
+    internal void ClearServerState(HttpContext http, string flow)
+    {
+        if (Read<string>(http, flow) is { } handle)
+            serverState.Remove((flow, handle));
+        Clear(http, flow);
+    }
 
     private ITimeLimitedDataProtector Protector(string flow) =>
         protection.CreateProtector("AeroZone.AccountLifecycle.v1", flow).ToTimeLimitedDataProtector();
