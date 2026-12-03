@@ -7,10 +7,25 @@ services:
     build: .
     image: aerozone-web:local
     ports:
-      - "127.0.0.1:${AEROZONE_WEB_PORT:-8080}:8080"
+      - "127.0.0.1:${AEROZONE_WEB_PORT:-18080}:8080"
+      - "127.0.0.1:${AEROZONE_HTTPS_PORT:-18443}:8443"
     environment:
       ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_HTTPS_PORTS: "8443"
+      ASPNETCORE_Kestrel__Certificates__Default__Path: /run/aerozone/localhost.pfx
+      ASPNETCORE_Kestrel__Certificates__Default__Password: ${AEROZONE_TLS_PASSWORD:?Run scripts/https-setup.ps1 first}
+      Authentication__PublicOrigin: "https://localhost:${AEROZONE_HTTPS_PORT:-18443}"
+      Authentication__DevelopmentKeyDirectory: /var/lib/aerozone/keys
+      Authentication__Google__Enabled: ${Authentication__Google__Enabled:-false}
+      Authentication__Google__ClientId: ${Authentication__Google__ClientId:-}
+      Authentication__Google__ClientSecret: ${Authentication__Google__ClientSecret:-}
       ConnectionStrings__Default: "Server=sql,1433;Database=AeroZoneDb;User Id=aerozone_app;Password=${AEROZONE_APP_DB_PASSWORD:?Run scripts/db-start.ps1 first};Encrypt=True;TrustServerCertificate=True;Connect Timeout=3;"
+    volumes:
+      - type: bind
+        source: ${AEROZONE_TLS_DIRECTORY:?Run scripts/https-setup.ps1 first}/localhost.pfx
+        target: /run/aerozone/localhost.pfx
+        read_only: true
+      - web-keys:/var/lib/aerozone/keys
     depends_on:
       sql:
         condition: service_healthy
@@ -28,3 +43,5 @@ services:
       timeout: 6s
       retries: 12
       start_period: 10s
+volumes:
+  web-keys:

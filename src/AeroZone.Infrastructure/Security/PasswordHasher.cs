@@ -2,9 +2,11 @@ using System.Text.RegularExpressions;
 
 namespace AeroZone.Infrastructure.Security;
 
-public sealed class PasswordHasher
+public sealed class PasswordHasher(int workFactor = 11)
 {
-    public string Hash(string password) => BCrypt.Net.BCrypt.HashPassword(password, workFactor: 11);
+    public string Hash(string password) => BCrypt.Net.BCrypt.HashPassword(password, workFactor);
+
+    public bool NeedsRehash(string hash) => BCrypt.Net.BCrypt.PasswordNeedsRehash(hash, workFactor);
 
     public bool Verify(string password, string hash) => BCrypt.Net.BCrypt.Verify(password, hash);
 

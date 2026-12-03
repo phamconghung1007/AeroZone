@@ -1,0 +1,21 @@
+@model string
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Tài khoản · AeroZone</title>
+    <link rel="stylesheet" href="/css/account.css">
+</head>
+<body>
+<main class="account">
+    <a class="brand" href="/">AeroZone</a>
+    <h1>Tài khoản</h1>
+    <p>@Model</p>
+    <form method="post" action="/account/logout">
+        @Html.AntiForgeryToken()
+        <button type="submit" class="primary">Đăng xuất</button>
+    </form>
+</main>
+</body>
+</html>

@@ -1,0 +1,45 @@
+@model AeroZone.Web.Controllers.LoginInput
+@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment Environment
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Đăng nhập · AeroZone</title>
+    <link rel="stylesheet" href="/css/account.css">
+    <script src="/js/account.js" defer></script>
+</head>
+<body>
+<main class="account">
+    <a class="brand" href="/">AeroZone</a>
+    <h1>Đăng nhập</h1>
+    <form method="post" action="/account/login" data-login-form>
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl">
+        @Html.ValidationSummary()
+        <label for="identifier">Tên đăng nhập, email hoặc số điện thoại</label>
+        <input id="identifier" name="Identifier" value="@Model.Identifier" autocomplete="username" maxlength="254" required>
+        <label for="password">Mật khẩu</label>
+        <div class="password">
+            <input id="password" name="Password" type="password" autocomplete="current-password" maxlength="72" required>
+            <button type="button" data-password-toggle aria-controls="password" aria-pressed="false" hidden>Hiện</button>
+        </div>
+        <label class="remember"><input id="remember" name="RememberMe" type="checkbox" value="true" checked="@Model.RememberMe"> Ghi nhớ đăng nhập (chỉ dành cho khách hàng)</label>
+        <button type="submit" class="primary">Đăng nhập</button>
+    </form>
+    @if (ViewData["GoogleEnabled"] is true)
+    {
+        <form method="post" action="/account/google" data-google-form>
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="returnUrl" value="@Model.ReturnUrl">
+            <input type="hidden" name="rememberMe" value="false">
+            <button type="submit" class="secondary">Đăng nhập bằng Google</button>
+        </form>
+    }
+    else if (Environment.EnvironmentName == "Development")
+    {
+        <p class="muted">Đăng nhập Google chưa được cấu hình.</p>
+    }
+</main>
+</body>
+</html>

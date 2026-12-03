@@ -46,9 +46,9 @@ dotnet ef migrations script --idempotent @efProjects --configuration Release --n
 ./scripts/db-verify.ps1 -Action ListMigrations
 ```
 
-`ApplyMigration` dùng `sa` cho bootstrap local, kiểm danh tính engine và lịch sử database trước khi apply. Script cấp login runtime `aerozone_app` quyền đọc ở AZ-004. Runtime đọc `ConnectionStrings:Default`. CLI đọc `ConnectionStrings:Maintenance`, chạy rồi thoát. Script cấu hình các biến môi trường theo từng thao tác rồi khôi phục giá trị cũ. `Seed` gọi `--seed-only` trong Development với `AeroZone__Database__AllowDemoSeed=true`. Ứng dụng Web không tự migrate khi khởi động.
+`ApplyMigration` dùng `sa` cho bootstrap local, kiểm danh tính engine và lịch sử database trước khi apply. Runtime đọc `ConnectionStrings:Default`. CLI đọc `ConnectionStrings:Maintenance`, chạy rồi thoát. Script cấu hình các biến môi trường theo từng thao tác rồi khôi phục giá trị cũ. `Seed` gọi `--seed-only` trong Development với `AeroZone__Database__AllowDemoSeed=true`. Ứng dụng Web không tự migrate khi khởi động.
 
-`VerifyPermissions` kết nối bằng `aerozone_app` để kiểm role, quyền quản trị và quyền trên từng bảng. Các mốc nghiệp vụ sau sẽ cấp quyền ghi theo từng thao tác cần thiết. Quyền ghi vào EF migration history, Data Protection keys và OTP challenges cần được xem xét riêng trước khi cấp.
+Với database development đã có, chạy `./scripts/db-verify.ps1 -Action GrantAuthentication` một lần để cấp quyền AZ-006. Lệnh có thể chạy lại và tự kiểm bằng runtime login. `aerozone_app` có quyền đọc, `INSERT` vào `AuditLogs`, `UPDATE` vào năm cột xác thực của `Users` và `ExternalLogins.LastLoginAt`. Năm cột Users là `FailedLoginCount`, `LockoutEnd`, `LastLoginAt`, `PasswordHash` và `SecurityStamp`. `VerifyPermissions` kiểm xác thực lại các quyền ở cấp bảng và cột. Migration history, Data Protection keys, OTP challenges và bảng nghiệp vụ giữ quyền đọc.
 
 `Verify` gọi `--verify` chỉ đọc, kiểm schema và toàn vẹn chung. `VerifyFixtures` gọi `--verify --fixtures` để kiểm số lượng và giá trị mẫu trên database vừa seed. Chạy `Verify` nếu dữ liệu đã được sử dụng hoặc chỉnh sửa. Hai lệnh kiểm tra trả mã khác 0 khi phát hiện lỗi.
 
@@ -58,7 +58,8 @@ Muốn khởi động Web với tài khoản runtime, có thể nạp biến ch�
 . ./scripts/db-common.ps1
 $secrets = Read-DbSecrets
 $env:ConnectionStrings__Default = New-DbConnectionString AeroZoneDb aerozone_app $secrets.AEROZONE_APP_DB_PASSWORD
-dotnet run --project src/AeroZone.Web
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+dotnet run --project src/AeroZone.Web --no-launch-profile -- --urls https://localhost:18443
 ```
 
 ## Kết nối từ SSMS hoặc VS Code
@@ -83,19 +84,32 @@ Workflow [CI](.github/workflows/ci.yml) dùng Ubuntu 24.04, SDK theo `global.jso
 Từ clean clone, cài Docker Desktop có Compose hỗ trợ `include`. Chạy `db-start.ps1` và chuẩn bị database theo các bước trên. Sau đó:
 
 ```powershell
-docker build --platform linux/amd64 --tag aerozone-web:local .
+./scripts/https-setup.ps1
+./scripts/db-verify.ps1 -Action GrantAuthentication
 ./scripts/web-start.ps1
-# Nếu 8080 đã được sử dụng:
-./scripts/web-start.ps1 -Port 18080
 ```
 
-`web-start.ps1` kiểm tra cổng và tài nguyên SQL, validate Compose ở chế độ quiet, rồi khởi động riêng Web. Compose dùng lại SQL development và volume, với đích nội bộ `sql,1433` và tài khoản read-only `aerozone_app`. Môi trường nghiệm thu dùng `http://127.0.0.1:18080/` vì cổng mặc định 8080 đang bận. Đây là HTTP loopback cho PRN212/demo cô lập. AZ-006 cần HTTPS cho cookie authentication và Google OAuth. .NET 8 chỉ dùng cho PRN212/demo và không được triển khai thương mại.
+`https-setup.ps1` trust chứng chỉ development localhost trong tài khoản Windows hiện tại. Nếu Windows hiện hộp thoại, kiểm tra tên chứng chỉ và xác nhận. PFX và mật khẩu lưu ngoài Git trong `%LOCALAPPDATA%/AeroZone/DevelopmentTls`. Compose mount riêng PFX read-only. `web-start.ps1` kiểm tra cổng, validate Compose ở chế độ quiet và chỉ khởi động Web. Web dùng mạng Docker và runtime account `aerozone_app` để kết nối `sql,1433`.
+
+Mở [trang đăng nhập](https://localhost:18443/account/login). HTTPS bind loopback cổng 18443. HTTP cổng 18080 dành cho trang chủ và health probes. GET vào đường dẫn xác thực chuyển sang HTTPS và HTTP POST xác thực bị từ chối. Có thể chọn cổng trống bằng `-Port` hoặc `-HttpsPort`. .NET 8 chỉ dùng cho PRN212/demo cô lập.
+
+`web-start.ps1` xác minh PFX đã được trust trong tài khoản Windows hiện tại. Sau khi Web lên, script xác thực TLS cho `localhost` và đối chiếu thumbprint Kestrel với PFX trước khi báo ready. Nếu trình duyệt báo lỗi chứng chỉ, chạy `dotnet dev-certs https --check --trust` dưới tài khoản đang mở trình duyệt và kiểm tra URL bằng `curl.exe -q --fail https://localhost:18443/health/ready`. Nếu cần thiết lập lại, chạy `https-setup.ps1` rồi `web-start.ps1` từ cùng tài khoản Windows.
+
+Trong final review AZ-006, chủ dự án xác nhận trang đăng nhập mở được trong Codex Web Preview, Microsoft Edge và Google Chrome. Nguyên nhân chính xác của lỗi chứng chỉ từng xảy ra trong Preview chưa được xác định.
 
 - `/health/live` trả 200 khi tiến trình Web hoạt động.
 - `/health/ready` trả 200 khi truy vấn SQL thành công bằng runtime account, hoặc 503 nếu không sẵn sàng.
 - Nếu Web chưa healthy, kiểm tra SQL bằng `./scripts/db-verify.ps1 -Action VerifyPermissions` và trạng thái bằng `docker ps --filter name=aerozone`.
 
 Dừng riêng Web bằng `docker stop aerozone-web-1`. Dùng `./scripts/db-stop.ps1` nếu cần dừng SQL. Cả hai thao tác giữ volume và dữ liệu.
+
+## Đăng nhập và Google OIDC
+
+Trong development cô lập, dùng các fixture `admin`, `manager1`, `staff1_1`, `customer1` với mật khẩu demo `123456`. Customer 1 cũng có thể dùng `customer1@example.invalid`, `0900000001` hoặc `+84900000001`. Operations chuyển tới `/ops/schedule`, khách hàng tới `/portal/search`. Hai nơi này là trang tạm có kiểm quyền. Đăng xuất dùng nút gửi POST có CSRF. Tài khoản cần đổi mật khẩu chỉ đọc được thông báo và đăng xuất cho tới khi có luồng đổi mật khẩu.
+
+Để thử Google thật, trong Google Auth Platform cấu hình màn hình đồng ý và thêm tài khoản thử nghiệm khi ứng dụng ở chế độ Testing. Tạo OAuth client loại **Web application** và thêm chính xác `https://localhost:18443/signin-google` vào Authorized redirect URIs. Đặt `Authentication:Google:Enabled=true` và lưu `Authentication:Google:ClientId`, `Authentication:Google:ClientSecret` vào User Secrets của Web khi chạy trực tiếp. Với Compose, truyền các khóa tương đương qua biến môi trường `Authentication__Google__Enabled`, `Authentication__Google__ClientId`, `Authentication__Google__ClientSecret` trong phiên local. Đổi cổng HTTPS thì cập nhật cả callback trên Google và `Authentication:PublicOrigin` nếu chạy trực tiếp. Chỉ tài khoản Customer có Google subject đã liên kết mới đăng nhập được. Đăng ký, OTP, recovery và link/unlink thuộc AZ-007. [Hướng dẫn Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)
+
+Cookie dùng ASP.NET Core Data Protection. Compose giữ key ring development trong volume riêng `aerozone_web-keys`. UID Web sở hữu thư mục mode `0700` và file khóa mode `0600`. Final review xác nhận cùng cookie Customer còn hiệu lực sau khi restart riêng Web. Key ring này dành cho demo local, không mã hóa ở tầng ứng dụng. Lưu khóa trong SQL và mã hóa at rest sẽ được triển khai theo D-17a khi mốc tương ứng được duyệt.
 
 ## Cấu hình và bí mật
 

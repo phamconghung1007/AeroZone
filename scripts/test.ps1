@@ -9,6 +9,12 @@ $requiredSqlTests = @(
     'InitialDatabaseTests.ContractChecksAndFilteredUniquenessAreEnforcedBySqlServer'
     'InitialDatabaseTests.BigintIdentitiesAndRowVersionWorkOnSqlServer'
     'SqlHealthTests.ReadinessUsesRuntimeLoginAndHidesDetailsWhenDatabaseIsUnavailable'
+    'AuthenticationSqlTests.ResolvesOnlyEligibleUniqueIdentifiersAndPersistsAudit'
+    'AuthenticationSqlTests.ConcurrentFailuresLockAccountAndExpiryAllowsSuccessfulReset'
+    'AuthenticationSqlTests.CookiePolicyLogoutAndSessionInvalidationWorkOverHttps'
+    'AuthenticationSqlTests.RuntimePermissionsRejectUnrelatedWritesAndDdl'
+    'GoogleOidcTests.TrustedProviderValidatesCodeStateNonceAndTokenBeforeLinkedCustomerLogin'
+    'GoogleOidcTests.DatabaseRejectsWrongCaseInactiveLockedAndOperationsEvenWithLinkedSubject'
 )
 
 function Invoke-TestSuite([string] $Project, [string] $Suite, [string] $Filter, [string[]] $Required = @()) {

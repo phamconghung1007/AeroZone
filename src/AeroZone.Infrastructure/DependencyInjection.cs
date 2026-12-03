@@ -1,3 +1,4 @@
+using AeroZone.Application.Abstractions;
 using AeroZone.Infrastructure.Persistence;
 using AeroZone.Infrastructure.Persistence.Seeding;
 using AeroZone.Infrastructure.Security;
@@ -14,7 +15,16 @@ public static class DependencyInjection
         // The provider can build the model even when no database is configured.
         var connectionName = maintenance ? "Maintenance" : "Default";
         services.AddDbContextFactory<AppDbContext>(options => options.UseSqlServer(configuration.GetConnectionString(connectionName)));
-        services.AddSingleton<PasswordHasher>();
+        services.AddSingleton(_ =>
+        {
+            var configured = configuration["Authentication:PasswordWorkFactor"];
+            if (configured is null)
+                return new PasswordHasher(12);
+            return int.TryParse(configured, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var cost) && cost is >= 11 and <= 16 ? new PasswordHasher(cost)
+                : throw new InvalidOperationException("Authentication password work factor must be between 11 and 16.");
+        });
+        services.AddScoped<IAccountAuthentication, SqlAuthenticationService>();
         services.AddScoped<DatabaseSeeder>();
         services.AddScoped<DatabaseVerifier>();
         return services;

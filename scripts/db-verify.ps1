@@ -1,6 +1,6 @@
 #Requires -Version 7
 param(
-    [ValidateSet('ApplyMigration', 'Seed', 'Verify', 'VerifyFixtures', 'VerifyPermissions', 'Counts', 'SqlTests', 'AllTests', 'ListMigrations')]
+    [ValidateSet('ApplyMigration', 'GrantAuthentication', 'Seed', 'Verify', 'VerifyFixtures', 'VerifyPermissions', 'Counts', 'SqlTests', 'AllTests', 'ListMigrations')]
     [string] $Action = 'Verify'
 )
 if ($Action -in @('SqlTests', 'AllTests')) {
@@ -20,6 +20,11 @@ function Invoke-Dotnet {
     if ($LASTEXITCODE -ne 0) { throw "dotnet command failed (exit $LASTEXITCODE)." }
 }
 
+function Grant-AuthenticationPermissions {
+    $grant = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'auth-permissions.sql')
+    Invoke-ContainerSql ("USE [AeroZoneDb];`n" + $grant)
+}
+
 function Test-RuntimePermissions([string] $Password) {
     $statement = @'
 SET NOCOUNT ON;
@@ -29,6 +34,7 @@ IF ORIGINAL_LOGIN() <> N'aerozone_app' OR USER_NAME() <> N'aerozone_app'
     OR COALESCE(IS_SRVROLEMEMBER(N'securityadmin'), -1) <> 0
     OR COALESCE(IS_ROLEMEMBER(N'db_owner'), -1) <> 0
     OR COALESCE(IS_ROLEMEMBER(N'db_ddladmin'), -1) <> 0
+    OR COALESCE(IS_ROLEMEMBER(N'db_datawriter'), -1) <> 0
     OR COALESCE(IS_ROLEMEMBER(N'db_datareader'), -1) <> 1
     THROW 51005, 'Runtime login or role membership is unexpected.', 1;
 
@@ -46,14 +52,23 @@ IF (SELECT COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo')) <> 20
     OR EXISTS (
         SELECT 1
         FROM sys.tables AS t
-        CROSS JOIN (VALUES (N'SELECT', 1), (N'INSERT', 0), (N'UPDATE', 0), (N'DELETE', 0),
+        CROSS APPLY (VALUES (N'SELECT', 1), (N'INSERT', CASE WHEN t.name = N'AuditLogs' THEN 1 ELSE 0 END), (N'UPDATE', 0), (N'DELETE', 0),
             (N'ALTER', 0), (N'CONTROL', 0), (N'TAKE OWNERSHIP', 0)) AS p(permission_name, expected)
         WHERE t.schema_id = SCHEMA_ID(N'dbo')
             AND COALESCE(HAS_PERMS_BY_NAME(N'dbo.' + QUOTENAME(t.name), N'OBJECT', p.permission_name), -1) <> p.expected
     )
-    THROW 51007, 'Runtime table permissions differ from the read-only policy.', 1;
+    THROW 51007, 'Runtime table permissions differ from AZ-006 policy.', 1;
 
-SELECT 'aerozone_app permissions verified: SELECT only on all 20 dbo tables.', COUNT_BIG(*) AS Branches FROM dbo.Branches;
+IF EXISTS (
+    SELECT 1 FROM sys.tables AS t JOIN sys.columns AS c ON c.object_id = t.object_id
+    WHERE t.schema_id = SCHEMA_ID(N'dbo') AND
+      COALESCE(HAS_PERMS_BY_NAME(N'dbo.' + QUOTENAME(t.name), N'OBJECT', N'UPDATE', c.name, N'COLUMN'), -1)
+        <> CASE WHEN t.name = N'Users' AND c.name IN (N'FailedLoginCount', N'LockoutEnd', N'LastLoginAt', N'PasswordHash', N'SecurityStamp')
+                 OR t.name = N'ExternalLogins' AND c.name = N'LastLoginAt' THEN 1 ELSE 0 END
+)
+    THROW 51008, 'Runtime column permissions differ from AZ-006 policy.', 1;
+
+SELECT 'aerozone_app permissions verified: read access and authentication writes only.', COUNT_BIG(*) AS Branches FROM dbo.Branches;
 GO
 '@
     # Pass the password on stdin, not on the Docker or sqlcmd command line.
@@ -120,7 +135,12 @@ USE [AeroZoneDb];
 IF USER_ID(N'aerozone_app') IS NULL CREATE USER [aerozone_app] FOR LOGIN [aerozone_app];
 IF IS_ROLEMEMBER(N'db_datareader', N'aerozone_app') = 0 ALTER ROLE [db_datareader] ADD MEMBER [aerozone_app];
 "@
+            Grant-AuthenticationPermissions
             Test-RuntimePermissions $appPassword
+        }
+        'GrantAuthentication' {
+            Grant-AuthenticationPermissions
+            Test-RuntimePermissions $secrets.AEROZONE_APP_DB_PASSWORD
         }
         'Seed' {
             $env:AeroZone__Database__AllowDemoSeed = 'true'

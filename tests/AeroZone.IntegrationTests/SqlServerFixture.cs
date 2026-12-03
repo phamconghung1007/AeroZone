@@ -76,12 +76,17 @@ public sealed class SqlServerFixture : IAsyncLifetime
         await test(db, options);
     }
 
-    public async Task<string> CreateRuntimeConnectionAsync(AppDbContext database)
+    public async Task<string> CreateRuntimeConnectionAsync(AppDbContext database, bool authenticationWrites = false)
     {
         await database.Database.ExecuteSqlRawAsync("""
             CREATE USER [aerozone_app] FOR LOGIN [aerozone_app];
             ALTER ROLE [db_datareader] ADD MEMBER [aerozone_app];
             """);
+        if (authenticationWrites)
+        {
+            var grants = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "auth-permissions.sql"));
+            await database.Database.ExecuteSqlRawAsync(grants);
+        }
         var target = Target(database.Database.GetDbConnection().Database);
         target.UserID = "aerozone_app";
         target.Password = runtimePassword;

@@ -1,0 +1,216 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using AeroZone.Application.Abstractions;
+using AeroZone.Domain;
+using AeroZone.Domain.Entities;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Tokens;
+using Xunit;
+
+namespace AeroZone.IntegrationTests;
+
+[Collection(SqlServerCollection.Name)]
+[Trait("Category", "SqlServer")]
+public sealed class GoogleOidcTests(SqlServerFixture fixture)
+{
+    [Fact]
+    public Task TrustedProviderValidatesCodeStateNonceAndTokenBeforeLinkedCustomerLogin() =>
+        fixture.WithDatabaseAsync(async (db, _) =>
+        {
+            await AuthenticationSqlTests.SeedAsync(db);
+            var customer = await db.Users.SingleAsync(x => x.Username == "customer1");
+            var external = new ExternalLogin
+            {
+                UserId = customer.Id, Provider = ExternalLoginProvider.Google,
+                ProviderSubject = "LinkedSubject", CreatedAt = customer.CreatedAt
+            };
+            db.ExternalLogins.Add(external);
+            await db.SaveChangesAsync();
+            using var provider = new FakeProvider();
+            using var root = new AeroZoneWebApplicationFactory();
+            using var host = AuthenticationSqlTests.Configure(root,
+                await fixture.CreateRuntimeConnectionAsync(db, authenticationWrites: true), configure: builder =>
+                {
+                    builder.UseSetting("Authentication:Google:Enabled", "true")
+                        .UseSetting("Authentication:Google:ClientId", FakeProvider.ClientId)
+                        .UseSetting("Authentication:Google:ClientSecret", "fixture-only-secret");
+                    builder.ConfigureServices(services => services.Configure<OpenIdConnectOptions>("Google", options =>
+                    {
+                        options.Authority = FakeProvider.Issuer;
+                        options.Backchannel = new HttpClient(provider, disposeHandler: false);
+                        options.TokenValidationParameters.ValidIssuers = [FakeProvider.Issuer];
+                        var onFailure = options.Events.OnRemoteFailure;
+                        options.Events.OnRemoteFailure = context =>
+                        {
+                            provider.Failure = context.Failure;
+                            return onFailure(context);
+                        };
+                    }));
+                });
+
+            using (var client = AuthenticationSqlTests.NewClient(host))
+            {
+                var start = await StartAsync(client, remember: true);
+                using var callback = await CallbackAsync(client, start, "valid");
+                Assert.True(AuthenticationSqlTests.RedirectPath(callback) == "/portal/search",
+                    $"Valid callback was rejected ({provider.Failure?.GetType().Name}: {provider.Failure?.Message}).");
+                var cookie = AuthenticationSqlTests.Cookie(callback);
+                Assert.Contains("expires=", cookie, StringComparison.OrdinalIgnoreCase);
+                var configured = host.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<
+                    Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>>().Get("Cookies");
+                var ticket = configured.TicketDataFormat.Unprotect(cookie.Split(';')[0].Split('=', 2)[1]);
+                Assert.NotNull(ticket);
+                Assert.Empty(ticket.Properties.GetTokens());
+                Assert.Equal("Customer", ticket.Principal.FindFirst(ClaimTypes.Role)?.Value);
+                Assert.Null(ticket.Principal.FindFirst("sub"));
+                using var portal = await client.GetAsync("/portal/search");
+                Assert.Equal(HttpStatusCode.OK, portal.StatusCode);
+            }
+
+            foreach (var mode in new[] { "unlinked", "issuer", "audience", "signature", "expired", "nonce", "state", "correlation" })
+            {
+                using var client = AuthenticationSqlTests.NewClient(host);
+                using var other = AuthenticationSqlTests.NewClient(host);
+                var start = await StartAsync(client);
+                using var callback = await CallbackAsync(mode == "correlation" ? other : client, start, mode);
+                Assert.Equal("/account/login?googleError=1", AuthenticationSqlTests.RedirectPath(callback));
+                Assert.False(callback.Headers.TryGetValues("Set-Cookie", out var cookies) &&
+                    cookies.Any(x => x.StartsWith("__Host-aerozone=", StringComparison.Ordinal)));
+            }
+            Assert.True(provider.DiscoveryCalled);
+            Assert.True(provider.KeysCalled);
+            Assert.Equal(7, provider.Exchanges);
+            Assert.Equal(1, await db.AuditLogs.CountAsync(x => x.Action == "Authentication.GoogleLogin"));
+            Assert.Equal(8, await db.AuditLogs.CountAsync(x => x.Action == "Authentication.GoogleFailed"));
+            Assert.Equal(1, await db.ExternalLogins.CountAsync());
+            Assert.Equal(11, await db.Users.CountAsync());
+            await db.Entry(external).ReloadAsync();
+            Assert.NotNull(external.LastLoginAt);
+        });
+
+    [Fact]
+    public Task DatabaseRejectsWrongCaseInactiveLockedAndOperationsEvenWithLinkedSubject() =>
+        fixture.WithDatabaseAsync(async (db, _) =>
+        {
+            await AuthenticationSqlTests.SeedAsync(db);
+            var customers = await db.Users.Where(x => x.Role == Role.Customer).OrderBy(x => x.Username).ToListAsync();
+            var admin = await db.Users.SingleAsync(x => x.Username == "admin");
+            customers[0].IsActive = false;
+            customers[1].LockoutEnd = DateTime.Now.AddDays(1);
+            customers[2].PasswordHash = null;
+            foreach (var user in customers.Append(admin))
+                db.ExternalLogins.Add(new ExternalLogin
+                {
+                    UserId = user.Id, Provider = ExternalLoginProvider.Google,
+                    ProviderSubject = $"Subject-{user.Username}", CreatedAt = user.CreatedAt
+                });
+            await db.SaveChangesAsync();
+            using var factory = new AeroZoneWebApplicationFactory();
+            using var host = AuthenticationSqlTests.Configure(factory, await fixture.CreateRuntimeConnectionAsync(db, authenticationWrites: true));
+            using var scope = host.Services.CreateScope();
+            var service = scope.ServiceProvider.GetRequiredService<IAccountAuthentication>();
+            foreach (var subject in new[] { "Subject-customer1", "Subject-customer2", "Subject-admin", "subject-customer3" })
+                Assert.False((await service.LoginWithGoogleAsync(subject, Guid.NewGuid(), default)).IsSuccess);
+            Assert.False((await service.LoginAsync("customer3", AuthenticationSqlTests.FixturePassword, Guid.NewGuid(), default)).IsSuccess);
+            Assert.True((await service.LoginWithGoogleAsync("Subject-customer3", Guid.NewGuid(), default)).IsSuccess);
+        });
+
+    private static async Task<Dictionary<string, Microsoft.Extensions.Primitives.StringValues>> StartAsync(HttpClient http, bool remember = false)
+    {
+        using var challenge = await AuthenticationSqlTests.PostAsync(http, "/account/google",
+            await AuthenticationSqlTests.TokenAsync(http), [new("rememberMe", remember.ToString())]);
+        var uri = Assert.IsType<Uri>(challenge.Headers.Location);
+        Assert.Equal(FakeProvider.Issuer, uri.GetLeftPart(UriPartial.Authority));
+        var query = QueryHelpers.ParseQuery(uri.Query);
+        Assert.Equal("code", query["response_type"].ToString());
+        Assert.Equal("openid", query["scope"].ToString());
+        Assert.Equal("S256", query["code_challenge_method"].ToString());
+        Assert.Equal("https://localhost:18443/signin-google", query["redirect_uri"].ToString());
+        return query;
+    }
+
+    private static Task<HttpResponseMessage> CallbackAsync(HttpClient client,
+        Dictionary<string, Microsoft.Extensions.Primitives.StringValues> start, string mode)
+    {
+        var code = string.Join('~', mode, start["nonce"].ToString(), start["code_challenge"].ToString());
+        return client.GetAsync(QueryHelpers.AddQueryString("/signin-google", new Dictionary<string, string?>
+        {
+            ["code"] = code,
+            ["state"] = mode == "state" ? "invalid-state" : start["state"].ToString()
+        }));
+    }
+
+    private sealed class FakeProvider : HttpMessageHandler
+    {
+        public const string Issuer = "https://fake-oidc.example.invalid";
+        public const string ClientId = "aerozone-test-client";
+        private readonly RSA signing = RSA.Create(2048);
+        private readonly RSA wrong = RSA.Create(2048);
+        public bool DiscoveryCalled { get; private set; }
+        public bool KeysCalled { get; private set; }
+        public int Exchanges { get; private set; }
+        public Exception? Failure { get; set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            switch (request.RequestUri!.AbsolutePath)
+            {
+                case "/.well-known/openid-configuration":
+                    DiscoveryCalled = true;
+                    return Json(new
+                    {
+                        issuer = Issuer, authorization_endpoint = Issuer + "/authorize",
+                        token_endpoint = Issuer + "/token", jwks_uri = Issuer + "/keys",
+                        response_types_supported = new[] { "code" }, subject_types_supported = new[] { "public" },
+                        id_token_signing_alg_values_supported = new[] { "RS256" }
+                    });
+                case "/keys":
+                    KeysCalled = true;
+                    var parameters = signing.ExportParameters(false);
+                    return Json(new { keys = new[] { new {
+                        kty = "RSA", use = "sig", kid = "fixture", alg = "RS256",
+                        n = Base64UrlEncoder.Encode(parameters.Modulus!), e = Base64UrlEncoder.Encode(parameters.Exponent!)
+                    } } });
+                case "/token":
+                    Exchanges++;
+                    var body = QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync(cancellationToken));
+                    var parts = body["code"].ToString().Split('~', 3);
+                    Assert.Equal(parts[2], Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(body["code_verifier"].ToString()))));
+                    var mode = parts[0];
+                    var now = DateTime.UtcNow;
+                    var token = new JwtSecurityToken(mode == "issuer" ? Issuer + "/wrong" : Issuer,
+                        mode == "audience" ? "wrong-audience" : ClientId,
+                        [new Claim("sub", mode == "unlinked" ? "UnknownSubject" : "LinkedSubject"),
+                         new Claim("nonce", mode == "nonce" ? "wrong-nonce" : parts[1]),
+                         new Claim("email", "customer1@example.invalid"), new Claim("role", "Admin"),
+                         new Claim("iat", EpochTime.GetIntDate(now.AddMinutes(-11)).ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64)],
+                        now.AddMinutes(-30), mode == "expired" ? now.AddMinutes(-10) : now.AddMinutes(5),
+                        new SigningCredentials(new RsaSecurityKey(mode == "signature" ? wrong : signing) { KeyId = "fixture" }, SecurityAlgorithms.RsaSha256));
+                    return Json(new { id_token = new JwtSecurityTokenHandler().WriteToken(token), access_token = "fixture-access", token_type = "Bearer", expires_in = 300 });
+                default:
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+        }
+
+        private static HttpResponseMessage Json<T>(T body) => new(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                signing.Dispose();
+                wrong.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

@@ -7,41 +7,41 @@ namespace AeroZone.Web.Identity;
 
 internal sealed class HttpContextCurrentUser(IHttpContextAccessor contextAccessor) : ICurrentUser
 {
-    public CurrentUserIdentity? Identity
+    public CurrentUserIdentity? Identity => ReadIdentity(contextAccessor.HttpContext?.User);
+
+    internal static CurrentUserIdentity? ReadIdentity(ClaimsPrincipal? principal)
     {
-        get
+        if (principal?.Identity is not ClaimsIdentity { IsAuthenticated: true } identity ||
+            principal.Identities.Count() != 1)
         {
-            if (contextAccessor.HttpContext?.User.Identity is not ClaimsIdentity { IsAuthenticated: true } identity)
-            {
-                return null;
-            }
-
-            if (!TryReadClaim(identity, ClaimTypes.NameIdentifier, out var idClaim)
-                || !TryParseId(idClaim, out var id)
-                || !TryReadClaim(identity, identity.NameClaimType, out var username)
-                || string.IsNullOrWhiteSpace(username)
-                || !TryReadClaim(identity, identity.RoleClaimType, out var roleClaim)
-                || !Enum.TryParse<Role>(roleClaim, out var role)
-                || !Enum.IsDefined(role)
-                || roleClaim != role.ToString()
-                || !TryReadOptionalId(identity, "branch", out var branchId)
-                || !TryReadOptionalId(identity, "customer", out var customerId))
-            {
-                return null;
-            }
-
-            var hasBranch = role is Role.Manager or Role.Staff;
-            var hasCustomer = role == Role.Customer;
-            if (hasBranch != branchId.HasValue || hasCustomer != customerId.HasValue)
-            {
-                return null;
-            }
-
-            return new CurrentUserIdentity(id, username, role, branchId, customerId);
+            return null;
         }
+
+        if (!TryReadClaim(identity, ClaimTypes.NameIdentifier, out var idClaim)
+            || !TryParseId(idClaim, out var id)
+            || !TryReadClaim(identity, identity.NameClaimType, out var username)
+            || string.IsNullOrWhiteSpace(username)
+            || !TryReadClaim(identity, identity.RoleClaimType, out var roleClaim)
+            || !Enum.TryParse<Role>(roleClaim, out var role)
+            || !Enum.IsDefined(role)
+            || roleClaim != role.ToString()
+            || !TryReadOptionalId(identity, "branch", out var branchId)
+            || !TryReadOptionalId(identity, "customer", out var customerId))
+        {
+            return null;
+        }
+
+        var hasBranch = role is Role.Manager or Role.Staff;
+        var hasCustomer = role == Role.Customer;
+        if (hasBranch != branchId.HasValue || hasCustomer != customerId.HasValue)
+        {
+            return null;
+        }
+
+        return new CurrentUserIdentity(id, username, role, branchId, customerId);
     }
 
-    private static bool TryReadClaim(ClaimsIdentity identity, string type, out string? value)
+    internal static bool TryReadClaim(ClaimsIdentity identity, string type, out string? value)
     {
         using var claims = identity.FindAll(type).GetEnumerator();
         value = claims.MoveNext() ? claims.Current.Value : null;

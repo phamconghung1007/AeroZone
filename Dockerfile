@@ -11,5 +11,7 @@ WORKDIR /app
 ENV ASPNETCORE_HTTP_PORTS=8080
 EXPOSE 8080
 COPY --from=build /app/ ./
+RUN install -d -m 0700 -o "$APP_UID" /var/lib/aerozone/keys
+EXPOSE 8443
 USER $APP_UID
 ENTRYPOINT ["dotnet", "AeroZone.Web.dll"]
