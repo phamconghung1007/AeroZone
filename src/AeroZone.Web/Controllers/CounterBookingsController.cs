@@ -173,9 +173,9 @@ internal sealed class BookingJsonAttribute : Attribute, IAlwaysRunResultFilter
 {
     internal static readonly object AuditedByService = new();
 
-    internal static ObjectResult Problem(HttpContext http, Error error)
+    internal static ObjectResult Problem(HttpContext http, Error error, int? statusOverride = null)
     {
-        var status = error.Code switch
+        var status = statusOverride ?? error.Code switch
         {
             "AUTH_REQUIRED" => 401,
             "BKG_FORBIDDEN" or "MANAGE_FORBIDDEN" => 403,

@@ -46,6 +46,8 @@ jobs:
         run: node --test tests/schedule-grid.test.mjs
       - name: Counter booking JavaScript
         run: node --test tests/booking-form.test.mjs
+      - name: Booking lifecycle JavaScript
+        run: node --test tests/booking-lifecycle.test.mjs
       - name: Unit, integration and real SQL Server tests
         shell: pwsh
         run: ./scripts/test.ps1 -Mode Full

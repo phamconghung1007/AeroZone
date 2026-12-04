@@ -51,6 +51,7 @@ public static class DependencyInjection
         services.AddScoped<ICurrentPrices>(provider => provider.GetRequiredService<Management.PriceRuleAdministration>());
         services.AddScoped<IAvailabilityService, Bookings.SqlAvailabilityService>();
         services.AddScoped<IBookingService, Bookings.SqlBookingService>();
+        services.AddScoped<IBookingLifecycleService, Bookings.SqlBookingLifecycleService>();
         services.AddScoped<IScheduleService, Bookings.SqlScheduleService>();
         services.AddScoped<DatabaseSeeder>();
         services.AddScoped<DatabaseVerifier>();

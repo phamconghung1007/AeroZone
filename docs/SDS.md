@@ -358,8 +358,9 @@ Draft phía server trong cache/session có TTL, khóa vào Customer + session, c
 | `/api/customers/search?q=` | GET | Operations | Gợi ý khách (≤ 10), che bớt SĐT trong log |
 | `/ops/bookings` | POST | Operations | Tạo đơn tại quầy |
 | `/ops/bookings/walk-in` | POST | Operations | Nhận sân nhanh |
-| `/ops/bookings/{id}/payments` | POST | Operations | Ghi thanh toán (có `idempotencyKey`) |
-| `/ops/bookings/{id}/check-in` | POST | Operations | Check-in |
+| `/ops/bookings/{id}/payments` | POST | Operations | AZ-016 chỉ ghi cọc, có `idempotencyKey`, `rowVersion` và antiforgery. Thu tay BankTransfer theo quyết định AZ-016 cho D-17b/R2. |
+| `/ops/bookings/{id}/payments/receipt` | POST | Operations | Tra cứu chỉ đọc receipt của người thao tác hiện tại theo đơn và `idempotencyKey`, có antiforgery. Chưa thấy receipt không xác nhận yêu cầu trước đã thất bại. |
+| `/ops/bookings/{id}/check-in` | POST | Operations | Check-in, có `idempotencyKey`, `rowVersion` và antiforgery. |
 | `/ops/bookings/{id}/cancel`, `/ops/bookings/{id}/reschedule` | POST | Operations | Hủy (+ yêu cầu hoàn), đổi lịch |
 | `/portal/bookings/{id}/cancel`, `/portal/bookings/{id}/reschedule` | POST | Customer | Chỉ chủ đơn |
 | `/ops/refunds/{id}/approve`, `/reject`, `/settle` | POST | ManagerUp | R2/R3, đúng nguồn/scope |

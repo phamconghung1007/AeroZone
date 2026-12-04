@@ -104,20 +104,33 @@ internal sealed class SqlScheduleService(ManagementStore store, IClock clock, IL
                 return Result<ScheduleBookingDetail>.Fail(Missing);
 
             var openRefunds = OpenRefunds(db);
-            var detail = await db.Bookings.AsNoTracking()
-                .Where(x => x.Id == id && x.CourtId == location.CourtId && x.Status != BookingStatus.Cancelled)
-                .Select(booking => new ScheduleBookingDetail(booking.Id, booking.BookingCode, branch, court,
-                    booking.StartTime, booking.EndTime, booking.BookingType, booking.Channel, booking.Status,
-                    booking.ContactName, booking.ContactPhone, booking.OriginalAmount, booking.DiscountPercent,
-                    booking.FinalAmount, booking.DepositAmount, booking.PaidAmount,
-                    openRefunds.Where(x => x.BookingId == booking.Id).Sum(x => (decimal?)x.Amount) ?? 0m, booking.DepositDeadlineAt))
+            var data = await db.Bookings.AsNoTracking()
+                .Where(x => x.Id == id && x.CourtId == location.CourtId)
+                .Select(booking => new { Booking = booking,
+                    Reserved = openRefunds.Where(x => x.BookingId == booking.Id).Sum(x => (decimal?)x.Amount) ?? 0m })
                 .SingleOrDefaultAsync(ct);
-            if (detail is null)
+            if (data is null)
                 return Result<ScheduleBookingDetail>.Fail(Missing);
-            if (!Enum.IsDefined(detail.Type) || !Enum.IsDefined(detail.Channel) ||
-                !BookingOccupancyRules.IsValidStoredInterval(new(detail.Id, location.CourtId, detail.Start, detail.End, detail.Status)))
+            var item = data.Booking;
+            if (!Enum.IsDefined(item.BookingType) || !Enum.IsDefined(item.Channel) ||
+                !BookingOccupancyRules.IsValidStoredInterval(new(item.Id, location.CourtId, item.StartTime, item.EndTime, item.Status)))
                 return Corrupted<ScheduleBookingDetail>();
-            return Result<ScheduleBookingDetail>.Ok(detail);
+
+            const int historyPageSize = 50;
+            var payments = await db.Payments.AsNoTracking().Where(x => x.BookingId == id)
+                .OrderByDescending(x => x.PaymentTime).ThenByDescending(x => x.Id).Take(historyPageSize + 1)
+                .Select(x => new SchedulePaymentRow(x.Id, x.PaymentType, x.PaymentMethod, x.Amount, x.PaymentTime)).ToArrayAsync(ct);
+            var now = new DateTimeOffset(BookingReads.LocalSecond(clock.Now), TimeSpan.FromHours(7));
+            var deadline = item.Status == BookingStatus.Pending ? BookingLifecycleRules.CheckDepositDeadline(item.Channel,
+                item.CreatedAt, item.StartTime, item.DepositDeadlineAt, item.HoldExpiresAt, now, item.PayRef is not null) : null;
+            var canDeposit = item.Status == BookingStatus.Pending && deadline is null && item.DepositAmount > 0 && item.FinalAmount > item.PaidAmount;
+            var actions = new ScheduleBookingActions(Convert.ToBase64String(item.RowVersion), now, item.CheckedInAt, item.NoShowGraceMinutesSnapshot,
+                canDeposit, canDeposit && item.PayRef is null, BookingLifecycleRules.PlanCheckIn(item.BookingType, item.Status,
+                    item.StartTime, item.EndTime, item.NoShowGraceMinutesSnapshot, now).IsSuccess, deadline?.Code == "PAY_INVALID_STATE",
+                payments.Take(historyPageSize).ToArray(), payments.Length > historyPageSize);
+            return Result<ScheduleBookingDetail>.Ok(new(item.Id, item.BookingCode, branch, court, item.StartTime, item.EndTime,
+                item.BookingType, item.Channel, item.Status, item.ContactName, item.ContactPhone, item.OriginalAmount, item.DiscountPercent,
+                item.FinalAmount, item.DepositAmount, item.PaidAmount, data.Reserved, item.DepositDeadlineAt, actions));
         }, ct);
 
     private async Task<Result<T>> ReadScopedAsync<T>(Func<AppDbContext, int?, Task<Result<T>>> read, CancellationToken ct)

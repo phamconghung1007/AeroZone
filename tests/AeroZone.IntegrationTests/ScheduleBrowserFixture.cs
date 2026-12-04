@@ -28,6 +28,8 @@ public sealed partial class ScheduleSqlTests
         db.Bookings.AddRange(NewBooking(seed.Opening.CourtId, seed.Opening.CustomerId, seed.Opening.CreatedByUserId!.Value,
             day.AddHours(8), day.AddHours(9), BookingStatus.Confirmed), NewBooking(seed.Opening.CourtId,
             seed.Opening.CustomerId, seed.Opening.CreatedByUserId!.Value, day.AddHours(11), day.AddHours(12), BookingStatus.Confirmed));
+        var checkIn = seed.Closing;
+        checkIn.NoShowGraceMinutesSnapshot = 120;
         await db.SaveChangesAsync();
 
         var root = AppContext.BaseDirectory;
@@ -42,7 +44,7 @@ public sealed partial class ScheduleSqlTests
         var origin = $"https://localhost:{port}";
         var connection = app.Services.GetRequiredService<IConfiguration>().GetConnectionString("Default")!;
         Assert.StartsWith("AeroZoneDb_Test_", new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection).InitialCatalog);
-        var outputPath = Path.Combine(root, "artifacts", "az015-browser");
+        var outputPath = Path.Combine(root, "artifacts", "az016-browser");
         Directory.CreateDirectory(outputPath);
 
         // The independent Kestrel process uses the same trusted localhost certificate and isolated
@@ -102,6 +104,8 @@ public sealed partial class ScheduleSqlTests
             browser.Environment["AEROZONE_BROWSER_FOREIGN_BOOKING"] = seed.ForeignBooking.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_CUSTOMER"] = seed.Opening.CustomerId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_EMPTY_BRANCH"] = seed.EmptyBranchId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            browser.Environment["AEROZONE_BROWSER_CHECKIN_CODE"] = checkIn.BookingCode;
+            browser.Environment["AEROZONE_BROWSER_CHECKIN_DATE"] = checkIn.StartTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
             using var process = Process.Start(browser)!;
             var stdout = process.StandardOutput.ReadToEndAsync(ct);
             var stderr = process.StandardError.ReadToEndAsync(ct);
@@ -120,6 +124,14 @@ public sealed partial class ScheduleSqlTests
                     audit.Outcome == AuditOutcome.Succeeded, ct));
                 Assert.Equal(2, await db.BookingCodeSequences.Where(sequence => sequence.BookingDate == DateOnly.FromDateTime(day))
                     .Select(sequence => sequence.LastSequence).SingleAsync(ct));
+                var cash = await db.Payments.AsNoTracking().Where(payment => payment.BookingId == committed.Id).OrderBy(payment => payment.Id).ToArrayAsync(ct);
+                Assert.Equal(new[] { 20_000m, 40_000m }, cash.Select(payment => payment.Amount));
+                Assert.Equal(60_000m, committed.PaidAmount);
+                Assert.Equal(BookingStatus.Confirmed, committed.Status);
+                var arrival = await db.Bookings.AsNoTracking().SingleAsync(item => item.Id == checkIn.Id, ct);
+                Assert.Equal(BookingStatus.CheckedIn, arrival.Status);
+                Assert.NotNull(arrival.CheckedInAt);
+                Assert.False(await db.Payments.AnyAsync(payment => payment.BookingId == checkIn.Id, ct));
             }
             finally
             {

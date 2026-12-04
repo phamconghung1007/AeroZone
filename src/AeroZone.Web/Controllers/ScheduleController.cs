@@ -51,7 +51,27 @@ public sealed class ScheduleController(IScheduleService schedule, IClock clock) 
         if (id <= 0)
             return Failure(new("VAL_FORMAT", ScheduleText.Get("InvalidBooking"), "id"));
         var result = await schedule.ReadBookingAsync(id, ct);
-        return result.IsSuccess ? new JsonResult(result.Data, ScheduleJsonOptions) : Failure(result.Error);
+        if (!result.IsSuccess)
+            return Failure(result.Error);
+        var detail = result.Data!;
+        var action = detail.Actions;
+        return new JsonResult(new
+        {
+            detail.Id, detail.Code, detail.Branch, detail.Court, detail.Start, detail.End, detail.Type, detail.Channel,
+            detail.Status, detail.Customer, detail.Phone, detail.Original, detail.Discount, detail.Final, detail.Deposit,
+            detail.Paid, detail.ReservedRefund, detail.DepositDeadline,
+            Actions = new
+            {
+                action.RowVersion, action.ServerNow, action.CheckedInAt, action.NoShowGraceMinutes, action.CanRecordDeposit,
+                action.CanRecordBankTransfer, action.CanCheckIn, action.DepositExpired, action.HasOlderPayments,
+                CanBackdate = User.IsInRole("Admin") || User.IsInRole("Manager"),
+                Original = BookingLifecycleController.Money(detail.Original), Final = BookingLifecycleController.Money(detail.Final),
+                Deposit = BookingLifecycleController.Money(detail.Deposit), Paid = BookingLifecycleController.Money(detail.Paid),
+                ReservedRefund = BookingLifecycleController.Money(detail.ReservedRefund),
+                RecentPayments = action.RecentPayments.Select(x => new { x.Id, x.Type, x.Method,
+                    Amount = BookingLifecycleController.Money(x.Amount), x.ReceivedAt })
+            }
+        }, ScheduleJsonOptions);
     }
 
     private ObjectResult Failure(Error error)

@@ -83,6 +83,15 @@ $requiredSqlTests = @(
     'BookingSqlTests.ConcurrentOnlineRequestsAcrossCourtsAndBranchesRespectGlobalCustomerCapacity'
     'BookingSqlTests.PendingLimitCountsExpiredAndExcludesOtherChannelsAndStatusesAtBoundaries'
     'BookingSqlTests.PendingCapacityWaitsForSettingsWriterAndUsesLoweredLimit'
+    'BookingSqlTests.CashDepositsAndCheckInPersistAndReplayAcrossRowVersions'
+    'BookingSqlTests.LifecycleCashLedgerAndReceiptRollBackTogether(stage: 1)'
+    'BookingSqlTests.LifecycleCashLedgerAndReceiptRollBackTogether(stage: 2)'
+    'BookingSqlTests.LifecycleCashLedgerAndReceiptRollBackTogether(stage: 3)'
+    'BookingSqlTests.LifecycleDepositRecoversRealCommitAndCallerCancellation'
+    'BookingSqlTests.LifecycleFinancialRequestsSerializeAndPreserveAppendOnlyGrants'
+    'BookingSqlTests.VerifiedManualTransferIsUniqueAcrossBookingsAndActorScopes'
+    'BookingSqlTests.LifecycleUsesOpenRefundsForNetAndRejectsInconsistentLedger'
+    'BookingSqlTests.LifecycleOnlineDeadlineUsesLiveClockAndKeepsHistoricalSnapshots'
     'ScheduleSqlTests.ProjectsCommittedDayAndContactFinancialSnapshots'
     'ScheduleSqlTests.EnforcesScheduleRolesBranchIdorAndNoStoreWithBoundaryAudit'
     'ScheduleSqlTests.FailsClosedOnOverlappingAndMalformedStoredIntervals'
@@ -94,6 +103,7 @@ $requiredSqlTests = @(
     'ScheduleSqlTests.CounterCustomerLookupAndQuickAddReuseScopeAndNormalizeDuplicates'
     'ScheduleSqlTests.CounterHttpOperatorsContendAndGapReturnsFieldWithoutWrites'
     'ScheduleSqlTests.CounterFixedRateHttpCreatesPreserveSqlIntegrity'
+    'ScheduleSqlTests.LifecycleHttpValidatesAuthorityAndRecoversThePersistedPayment'
 )
 
 function Invoke-TestSuite([string] $Project, [string] $Suite, [string] $Filter, [string[]] $Required = @()) {

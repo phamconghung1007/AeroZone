@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using AeroZone.Domain;
 using AeroZone.Domain.Entities;
@@ -66,6 +67,7 @@ public sealed class DatabaseVerifier(PasswordHasher hasher)
         Require(!await db.Bookings.AnyAsync(b => b.PaidAmount != db.Payments.Where(p => p.BookingId == b.Id)
             .Sum(p => p.PaymentType == PaymentType.Refund ? -p.Amount : p.Amount), cancellationToken),
             "A booking balance differs from its payment ledger.");
+        await VerifyBookingReceiptsAsync(db, cancellationToken);
         Require(!await db.BookingPriceDetails.AnyAsync(d => d.IsCurrent &&
             db.Bookings.Any(b => b.Id == d.BookingId && d.Revision != b.PriceRevision), cancellationToken),
             "A current price-detail revision differs from its booking.");
@@ -73,7 +75,7 @@ public sealed class DatabaseVerifier(PasswordHasher hasher)
         if (fixtures)
             await VerifyFixturesAsync(db, counts, tiers, prices, settings, customers, points, cancellationToken);
         await output.WriteLineAsync(fixtures ? "Isolated fixture and integrity checks passed." : "General integrity checks passed.");
-        await output.WriteLineAsync("Booking, payment, points-award and OTP service behavior is deferred to the applicable roadmap milestones.");
+        await output.WriteLineAsync("Behavioral acceptance of booking, payment, points-award and OTP requires their isolated suites.");
     }
 
     public static async Task<string> RequireInitialMigrationAsync(AppDbContext db, CancellationToken cancellationToken = default)
@@ -153,5 +155,51 @@ public sealed class DatabaseVerifier(PasswordHasher hasher)
         Require(expectedLifecycle.All(x => lifecycle.Count(log => log.EntityType == x.Entity && log.Action == $"{x.Entity}.Created" &&
             log.EntityId == x.Id.ToString(CultureInfo.InvariantCulture) && log.ActorBranchId == x.BranchId && log.NewValues is not null) == 1),
             "Lifecycle creation audit is missing or duplicated.");
+    }
+
+    private static async Task VerifyBookingReceiptsAsync(AppDbContext db, CancellationToken ct)
+    {
+        var receipts = await db.AuditLogs.AsNoTracking().Where(x => x.Operation == "RecordDeposit" || x.Operation == "CheckInBooking")
+            .Select(x => new { x.UserId, x.ActorKey, x.Outcome, x.Operation, x.EntityId, x.EntityType, x.ResultJson }).ToArrayAsync(ct);
+        if (receipts.Length == 0)
+            return;
+
+        var verified = new List<(int ActorId, string? Operation, Bookings.BookingReceipts.PaymentReceiptResult Receipt)>(receipts.Length);
+        foreach (var audit in receipts)
+        {
+            Bookings.BookingReceipts.PaymentReceiptResult? receipt = null;
+            try
+            {
+                if (audit.ResultJson is { Length: > 0 and <= 64 } json)
+                    receipt = JsonSerializer.Deserialize<Bookings.BookingReceipts.PaymentReceiptResult>(json);
+            }
+            catch (JsonException) { /* Invalid stored receipt is reported below without revealing its contents. */ }
+
+            var actorId = audit.UserId.GetValueOrDefault();
+            Require(actorId > 0 && audit.ActorKey == $"U:{actorId.ToString(CultureInfo.InvariantCulture)}" &&
+                audit.Outcome == AuditOutcome.Succeeded && audit.EntityType == "Booking" && receipt is { BookingId: > 0 } &&
+                audit.EntityId == receipt.BookingId.ToString(CultureInfo.InvariantCulture), "Invalid booking lifecycle receipt.");
+            verified.Add((actorId, audit.Operation, receipt!));
+        }
+
+        var bookingIds = verified.Select(x => x.Receipt.BookingId).Distinct().ToArray();
+        var paymentIds = verified.Select(x => x.Receipt.PaymentId).OfType<int>().Distinct().ToArray();
+        var bookings = await db.Bookings.AsNoTracking().Where(x => bookingIds.Contains(x.Id))
+            .Select(x => new { x.Id, x.CheckedInAt }).ToDictionaryAsync(x => x.Id, ct);
+        var payments = await db.Payments.AsNoTracking().Where(x => paymentIds.Contains(x.Id) && x.PaymentType == PaymentType.Deposit)
+            .Select(x => new { x.Id, x.BookingId, x.CreatedByUserId, x.BankTransactionId }).ToDictionaryAsync(x => x.Id, ct);
+        var referencedPayments = new HashSet<int>();
+        var checkedInBookings = new HashSet<int>();
+        foreach (var (actorId, operation, receipt) in verified)
+        {
+            Require(bookings.TryGetValue(receipt.BookingId, out var booking), "A booking lifecycle receipt has no booking.");
+            if (operation == "RecordDeposit")
+                Require(receipt.PaymentId is int paymentId && payments.TryGetValue(paymentId, out var payment) &&
+                    payment.BookingId == receipt.BookingId && payment.CreatedByUserId == actorId && payment.BankTransactionId is null &&
+                    referencedPayments.Add(paymentId), "A deposit receipt has no unique matching manual payment.");
+            else
+                Require(receipt.PaymentId is null && booking!.CheckedInAt is not null && checkedInBookings.Add(receipt.BookingId),
+                    "A check-in receipt has no unique matching check-in time.");
+        }
     }
 }

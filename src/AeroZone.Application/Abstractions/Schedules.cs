@@ -26,4 +26,11 @@ public sealed record ScheduleDay(int BranchId, DateOnly Date, DateTimeOffset Ser
 
 public sealed record ScheduleBookingDetail(int Id, string Code, string Branch, string Court, DateTime Start, DateTime End,
     BookingType Type, BookingChannel Channel, BookingStatus Status, string Customer, string? Phone, decimal Original,
-    decimal Discount, decimal Final, decimal Deposit, decimal Paid, decimal ReservedRefund, DateTime? DepositDeadline);
+    decimal Discount, decimal Final, decimal Deposit, decimal Paid, decimal ReservedRefund, DateTime? DepositDeadline,
+    ScheduleBookingActions Actions);
+
+public sealed record SchedulePaymentRow(int Id, PaymentType Type, PaymentMethod Method, decimal Amount, DateTime ReceivedAt);
+
+public sealed record ScheduleBookingActions(string RowVersion, DateTimeOffset ServerNow, DateTime? CheckedInAt,
+    int NoShowGraceMinutes, bool CanRecordDeposit, bool CanRecordBankTransfer, bool CanCheckIn, bool DepositExpired,
+    IReadOnlyList<SchedulePaymentRow> RecentPayments, bool HasOlderPayments);

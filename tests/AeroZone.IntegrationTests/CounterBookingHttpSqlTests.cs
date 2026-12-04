@@ -100,6 +100,7 @@ public sealed partial class ScheduleSqlTests
             warmup.EnsureSuccessStatusCode();
         }
         var elapsed = new List<double>();
+        var commandElapsed = new List<double>();
         var commands = new HashSet<int>();
         for (var i = 0; i < 35; i++)
         {
@@ -109,10 +110,13 @@ public sealed partial class ScheduleSqlTests
             measured.EnsureSuccessStatusCode();
             using var body = await JsonAsync(measured);
             elapsed.Add(timer.Elapsed.TotalMilliseconds);
+            commandElapsed.Add(probe.CommandMilliseconds);
             commands.Add(probe.Commands);
         }
         elapsed.Sort();
+        commandElapsed.Sort();
         output.WriteLine(FormattableString.Invariant($"preview authenticated TestServer; fixtureBookings={before}; warmups=5; sequential=35; commands={Assert.Single(commands)}; p50Ms={elapsed[17]:F2}; p95Ms={elapsed[33]:F2}; maxMs={elapsed[^1]:F2}"));
+        output.WriteLine(FormattableString.Invariant($"preview SQL driver execution sum per request (before reader consumption); p50Ms={commandElapsed[17]:F2}; p95Ms={commandElapsed[33]:F2}; maxMs={commandElapsed[^1]:F2}"));
         Assert.Equal(before, await db.Bookings.CountAsync());
         Assert.False(await db.BookingCodeSequences.AnyAsync());
         Assert.False(await db.BookingPriceDetails.AnyAsync());

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AeroZone.Application;
 using AeroZone.Application.Abstractions;
 using AeroZone.Application.Common;
 using AeroZone.Domain;
@@ -13,7 +14,7 @@ namespace AeroZone.Infrastructure.Management;
 
 internal sealed class BranchManagement(ManagementStore store) : IBranchManagement
 {
-    private const string ReceivingAccounts = "AeroZone:Configuration:ReceivingAccounts";
+    internal const string ReceivingAccounts = "AeroZone:Configuration:ReceivingAccounts";
 
     public async Task<Result<ManagementPage<BranchRow>>> ListAsync(ManagementFilter filter, CancellationToken ct)
     {
@@ -108,7 +109,7 @@ internal sealed class BranchManagement(ManagementStore store) : IBranchManagemen
     {
         var name = Clean(input.Name);
         var bin = Clean(input.Bin);
-        var number = string.Concat(Clean(input.Number).Where(c => c is not (' ' or '-')));
+        var number = BookingLifecycleRequest.NormalizeAccountNumber(input.Number);
         var accountName = Clean(input.AccountName);
         if (!input.Clear && (!ValidText(name, 50) || !ValidText(accountName, 100) || bin.Length != 6 ||
             !bin.All(char.IsAsciiDigit) || number is not { Length: >= 1 and <= 30 } || !number.All(char.IsAsciiDigit)))
@@ -127,7 +128,7 @@ internal sealed class BranchManagement(ManagementStore store) : IBranchManagemen
                         db.Courts.Any(c => c.Id == x.CourtId && c.BranchId == id), ct) ||
                     await HasOpenMoneyAsync(db, row, ct))
                     return Result<int>.Fail(new("MANAGE_BANK_OPEN", "Còn đơn PayRef hoặc giao dịch cần xử lý."));
-                if (!input.Clear && await BelongsElsewhereAsync(db, id, bin, number, ct))
+                if (!input.Clear && await BelongsElsewhereAsync(db, id, bin, number!, ct))
                     return Result<int>.Fail(new("MANAGE_BANK_OWNED", "Cặp BIN và số tài khoản đã thuộc một chi nhánh khác."));
 
                 var before = BankSnapshot(row);
@@ -158,6 +159,24 @@ internal sealed class BranchManagement(ManagementStore store) : IBranchManagemen
     private static string Fingerprint(string bin, string number) => OtpCryptography.Hash("AeroZone.ReceivingAccount.v1", bin, number);
     private static string NumberFingerprint(string number) => OtpCryptography.Hash("AeroZone.ReceivingAccountNumber.v1", number);
 
+    internal static async Task<bool> OwnsReceivingAccountAsync(AppDbContext db, int id, string bin, string number, CancellationToken ct)
+    {
+        if (await BelongsElsewhereAsync(db, id, bin, number, ct))
+            return false;
+        if (await db.Branches.AnyAsync(x => x.Id == id && x.IsActive && x.BankBin == bin && x.BankAccountNumber == number, ct))
+            return true;
+        var ownBookings = from booking in db.Bookings join court in db.Courts on booking.CourtId equals court.Id
+                          where court.BranchId == id select booking;
+        if (await ownBookings.AnyAsync(x => x.BankBinSnapshot == bin && x.BankAccountNumberSnapshot == number, ct) ||
+            await (from payment in db.Payments join booking in ownBookings on payment.BookingId equals booking.Id
+                   where payment.BankBinSnapshot == bin && payment.BankAccountNumberSnapshot == number
+                   select payment.Id).AnyAsync(ct))
+            return true;
+
+        var branchId = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return await AccountHistory(db, bin, number).AnyAsync(x => x.EntityId == branchId, ct);
+    }
+
     private static async Task<bool> BelongsElsewhereAsync(AppDbContext db, int id, string bin, string number, CancellationToken ct)
     {
         if (await db.Branches.AnyAsync(x => x.Id != id && x.BankBin == bin && x.BankAccountNumber == number, ct))
@@ -170,10 +189,15 @@ internal sealed class BranchManagement(ManagementStore store) : IBranchManagemen
                    select payment.Id).AnyAsync(ct))
             return true;
         var branchId = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return await AccountHistory(db, bin, number).AnyAsync(x => x.EntityId != branchId, ct);
+    }
+
+    private static IQueryable<AuditLog> AccountHistory(AppDbContext db, string bin, string number)
+    {
         var marker = "\"AccountFingerprint\":\"" + Fingerprint(bin, number) + "\"";
-        return await db.AuditLogs.AnyAsync(x => x.EntityType == "Branch" && x.EntityId != branchId &&
+        return db.AuditLogs.Where(x => x.EntityType == "Branch" &&
             x.Action == "Branch.ReceivingAccountChanged" && x.Outcome == AuditOutcome.Succeeded &&
-            ((x.OldValues != null && x.OldValues.Contains(marker)) || (x.NewValues != null && x.NewValues.Contains(marker))), ct);
+            ((x.OldValues != null && x.OldValues.Contains(marker)) || (x.NewValues != null && x.NewValues.Contains(marker))));
     }
 
     private static async Task<Error?> DeactivationBlockerAsync(AppDbContext db, Branch row, CancellationToken ct)

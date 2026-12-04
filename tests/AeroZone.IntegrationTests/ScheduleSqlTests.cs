@@ -348,10 +348,37 @@ public sealed partial class ScheduleSqlTests(SqlServerFixture fixture, ITestOutp
     private sealed class CommandProbe : DbCommandInterceptor
     {
         private int commands;
+        private long commandTicks;
         private TaskCompletionSource<int>? observer;
         internal ReaderCommitGate ReadGate { get; } = new();
         internal int Commands => Volatile.Read(ref commands);
-        internal void Reset() => Interlocked.Exchange(ref commands, 0);
+        internal double CommandMilliseconds => TimeSpan.FromTicks(Interlocked.Read(ref commandTicks)).TotalMilliseconds;
+        internal void Reset()
+        {
+            Interlocked.Exchange(ref commands, 0);
+            Interlocked.Exchange(ref commandTicks, 0);
+        }
+
+        public override ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
+            DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Add(ref commandTicks, eventData.Duration.Ticks);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
+            int result, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Add(ref commandTicks, eventData.Duration.Ticks);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<object?> ScalarExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
+            object? result, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Add(ref commandTicks, eventData.Duration.Ticks);
+            return ValueTask.FromResult(result);
+        }
 
         internal Task<int> ObserveBookings()
         {

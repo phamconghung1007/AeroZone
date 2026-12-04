@@ -2,6 +2,7 @@ import {
     SLOT_COUNT, buildColumns, createLatestRequest, displayDate, formatMoney, isPastSlot,
     nextTarget, paymentLabelKey, requestJson, shiftDate, slotTime, vietnamDate
 } from "./schedule-rules.mjs";
+import { formatLifecycleMoney, mountBookingLifecycle } from "./booking-lifecycle.mjs";
 
 const errors = {
     400: "InvalidQuery", 401: "LoginRequired", 403: "ScopeDenied",
@@ -46,6 +47,17 @@ export function mountSchedule(root) {
     let clock;
     let clockTimer;
     let recentBooking;
+    const lifecycle = mountBookingLifecycle(root, dialog, {
+        refresh: (target, notice) => {
+            const status = find("booking-notice");
+            status.textContent = notice;
+            status.hidden = !notice;
+            root.dispatchEvent(new CustomEvent("aerozone:schedule-booking-saved", {
+                detail: { ...target, notice }
+            }));
+        },
+        denied: status => root.dispatchEvent(new CustomEvent("aerozone:booking-denied", { detail: status }))
+    });
 
     const isPast = slot => isPastSlot(date, slot, clock.serverTime, performance.now() - clock.arrival);
     const currentDate = () => clock ? vietnamDate(clock.serverTime, performance.now() - clock.arrival) : today;
@@ -152,6 +164,7 @@ export function mountSchedule(root) {
     }
 
     function reset() {
+        lifecycle.clear();
         clearGrid();
         panelRequest.cancel();
         if (dialog.open) dialog.close();
@@ -163,6 +176,7 @@ export function mountSchedule(root) {
     }
 
     function refreshSchedule() {
+        if (lifecycle.pending()) return;
         const formOpen = dialog.open && dialog.classList.contains("counter-booking");
         const restoreFocus = !formOpen && (grid.contains(document.activeElement) || dialog.open);
         if (restoreFocus) refresh.focus();
@@ -207,6 +221,7 @@ export function mountSchedule(root) {
     }
 
     function activate(target) {
+        if (lifecycle.pending()) return;
         if (!target.booking && isPast(target.row)) {
             markPast();
             return;
@@ -221,17 +236,21 @@ export function mountSchedule(root) {
             if (!dialog.open) dialog.showModal();
             void panelRequest.run(signal => requestJson(`/ops/bookings/${target.booking.id}/panel`, signal), detail => {
                 panelTitle.textContent = detail.code;
-                showDetail(description([
+                const content = element("div");
+                content.append(description([
                     [labels.Branch, detail.branch], [labels.Court, detail.court], [labels.Start, formatLocal(detail.start)],
                     [labels.End, formatLocal(detail.end)], [labels.Type, labels[detail.type] ?? "—"],
                     [labels.Channel, labels[detail.channel] ?? "—"], [labels.Contact, detail.customer],
                     [labels.Phone, detail.phone || "—"], [labels.Status, labels[detail.status] ?? "—"],
-                    [labels.Original, formatMoney(detail.original)], [labels.Discount, `${detail.discount.toLocaleString("vi-VN")}%`],
-                    [labels.Final, formatMoney(detail.final)], [labels.Deposit, formatMoney(detail.deposit)],
-                    [labels.Paid, formatMoney(detail.paid)], [labels.Refund, formatMoney(detail.reservedRefund)],
+                    [labels.Original, formatLifecycleMoney(detail.actions.original)], [labels.Discount, `${detail.discount.toLocaleString("vi-VN")}%`],
+                    [labels.Final, formatLifecycleMoney(detail.actions.final)], [labels.Deposit, formatLifecycleMoney(detail.actions.deposit)],
+                    [labels.Paid, formatLifecycleMoney(detail.actions.paid)], [labels.Refund, formatLifecycleMoney(detail.actions.reservedRefund)],
                     [labels.Payment, labels[paymentLabelKey(detail)]],
-                    [labels.Difference, formatMoney(detail.final - detail.paid)], [labels.DepositDeadline, formatLocal(detail.depositDeadline)]
+                    [labels.Difference, formatLifecycleMoney(BigInt(detail.actions.final) - BigInt(detail.actions.paid))],
+                    [labels.DepositDeadline, formatLocal(detail.depositDeadline)]
                 ]));
+                content.append(lifecycle.render(detail, { id: detail.id, branchId: Number(select?.value ?? root.dataset.branch), date }));
+                showDetail(content);
             }, problem => {
                 showDetail(element("p", "schedule-error", errorText(problem)));
                 if (problem?.status === 401 || problem?.status === 403) {
@@ -263,6 +282,10 @@ export function mountSchedule(root) {
     }
 
     function changeDate(newDate) {
+        if (lifecycle.pending()) {
+            dateInput.value = date;
+            return;
+        }
         if (newDate && newDate !== date) {
             date = newDate;
             refreshSchedule();
@@ -283,7 +306,7 @@ export function mountSchedule(root) {
         const { id, branchId, date: day, notice } = event.detail;
         if (branchId !== Number(select?.value ?? root.dataset.branch) || day !== date) return;
         recentBooking = { id };
-        refreshSchedule();
+        root.dispatchEvent(new CustomEvent("aerozone:schedule-invalidate"));
         activate({ booking: { id }, button: refresh, saved: notice });
     });
     root.addEventListener("aerozone:booking-denied", event => {
@@ -296,6 +319,7 @@ export function mountSchedule(root) {
     });
     dialog.addEventListener("close", () => {
         if (dialog.open) return;
+        lifecycle.clear();
         panelRequest.cancel();
         panelTitle.textContent = labels.Detail;
         panelBody.replaceChildren();

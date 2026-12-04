@@ -17,7 +17,7 @@ internal static class ManagementAuditBoundary
         {
             var status = context.Response.StatusCode;
             var schedule = endpoint.ControllerName == "Schedule";
-            var booking = endpoint.ControllerName == "CounterBookings";
+            var booking = context.GetEndpoint()?.Metadata.GetMetadata<BookingJsonAttribute>() is not null;
             if (booking && context.Items.ContainsKey(BookingJsonAttribute.AuditedByService))
                 return;
             var denied = status is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden ||
@@ -40,7 +40,7 @@ internal static class ManagementAuditBoundary
                 "Settings" => "SystemSettings",
                 "PriceRules" => "PriceRule",
                 "Schedule" => "Schedule",
-                "CounterBookings" => "Booking",
+                "CounterBookings" or "BookingLifecycle" => "Booking",
                 _ => "Management"
             };
             var operation = endpoint.ActionName switch

@@ -46,6 +46,8 @@ try {
         const data = JSON.parse(event.data);
         if (data.method === "Runtime.exceptionThrown") exceptions.push(data.params.exceptionDetails.text);
         if (data.method === "Runtime.consoleAPICalled" && data.params.type === "error") exceptions.push("console.error");
+        if (data.method === "Page.javascriptDialogOpening" && data.params.type === "beforeunload")
+            void command("Page.handleJavaScriptDialog", { accept: true });
         const callback = pending.get(data.id);
         if (!callback) return;
         pending.delete(data.id);
@@ -403,6 +405,132 @@ try {
     assert.equal(await evaluate("document.querySelector('[name=notes]').value"), "Giữ ghi chú khi trùng giờ");
     await evaluate("document.querySelector('[data-booking-reselect]').click()");
     await waitFor("!document.querySelector('[data-schedule-panel]').open && document.querySelectorAll('.schedule-booking').length === 4");
+
+    const lifecycleClick = async label => {
+        const selector = `[...document.querySelectorAll('.booking-lifecycle button')].find(b => b.textContent === ${JSON.stringify(label)} && !b.disabled)`;
+        await waitFor(`Boolean(${selector})`);
+        await evaluate(`${selector}.click()`);
+    };
+    const lifecycleBooking = async code => {
+        const selector = `[...document.querySelectorAll('.schedule-booking')].find(b => b.textContent.includes(${JSON.stringify(code)}))`;
+        await waitFor(`Boolean(${selector})`);
+        await evaluate(`${selector}.click()`);
+        await waitFor("document.querySelector('.booking-lifecycle')");
+    };
+    await lifecycleBooking("BK20261209-001");
+    await lifecycleClick("Thu cọc");
+    const amountField = ".booking-lifecycle-fields input[inputmode=numeric]";
+    await field(amountField, "20000");
+    await field(".booking-lifecycle-fields select", "BankTransfer");
+    await lifecycleClick("Kiểm tra trước khi ghi");
+    await waitFor("document.querySelector('.booking-lifecycle').textContent.includes('Điền chứng từ')");
+    await field(".booking-lifecycle-fields fieldset:nth-of-type(1) label:nth-child(1) input", "123456");
+    await field(".booking-lifecycle-fields fieldset:nth-of-type(1) label:nth-child(2) input", "0000123456");
+    await field(".booking-lifecycle-fields fieldset:nth-of-type(2) input:not([type=checkbox])", "BROWSER-EVIDENCE-1");
+    await evaluate("document.querySelector('.booking-lifecycle-fields [type=checkbox]').click()");
+    await lifecycleClick("Kiểm tra trước khi ghi");
+    assert.ok(await evaluate("document.querySelector('.booking-lifecycle').textContent.includes('••••3456')"));
+    await lifecycleClick("Xác nhận");
+    await waitFor("document.querySelector('.booking-lifecycle').textContent.includes('tài khoản nhận thuộc chi nhánh')");
+    await field(".booking-lifecycle-fields select", "Cash");
+    await lifecycleClick("Kiểm tra trước khi ghi");
+    assert.equal(await evaluate("document.querySelector('.booking-lifecycle [role=status]').textContent"), "");
+    await screenshot("lifecycle-confirm-cash.png");
+    await evaluate(`(() => {
+        const real = window.fetch;
+        window.depositSubmissions = [];
+        window.fetch = async (url, options) => {
+            if (!/\\/payments$/.test(url) || options?.method !== 'POST') return real(url, options);
+            window.originalDepositVersion ??= options.body.get('rowVersion');
+            if (window.forceStaleDeposit) {
+                window.forceStaleDeposit = false;
+                const body = new URLSearchParams(options.body);
+                body.set('rowVersion', originalDepositVersion);
+                return real(url, { ...options, body });
+            }
+            depositSubmissions.push(options.body.get('idempotencyKey'));
+            const response = await real(url, options);
+            if (depositSubmissions.length === 1 || depositSubmissions.length === 4) {
+                if (response.status !== 201) throw new Error('Expected persisted deposit before simulated response loss');
+                throw new TypeError('Simulated loss after payment commit');
+            }
+            if (depositSubmissions.length === 2) return Response.json({ bookingId: 1, status: 'Pending' });
+            return response;
+        };
+    })()`);
+    await evaluate(`(() => {
+        const confirm = [...document.querySelectorAll('.booking-lifecycle button')].find(b => b.textContent === 'Xác nhận');
+        confirm.click();
+        confirm.click();
+    })()`);
+    await waitFor("document.querySelector('.booking-lifecycle').textContent.includes('Chưa xác định kết quả')");
+    assert.equal(await evaluate("window.dispatchEvent(new Event('beforeunload', {cancelable:true}))"), false);
+    await evaluate("document.querySelector('[data-schedule-panel]').requestClose()");
+    assert.ok(await evaluate("document.querySelector('[data-schedule-panel]').open"));
+    await lifecycleClick("Kiểm tra lại cùng yêu cầu");
+    await waitFor("depositSubmissions.length === 2 && [...document.querySelectorAll('.booking-lifecycle button')].some(b => b.textContent === 'Kiểm tra lại cùng yêu cầu')");
+    await lifecycleClick("Kiểm tra lại cùng yêu cầu");
+    await waitFor("document.querySelector('.booking-lifecycle').textContent.includes('40.000')");
+    assert.ok(await evaluate("depositSubmissions.length === 3 && new Set(depositSubmissions).size === 1"));
+    await screenshot("lifecycle-partial.png");
+
+    await lifecycleClick("Thu cọc");
+    await lifecycleClick("Kiểm tra trước khi ghi");
+    await evaluate("window.forceStaleDeposit = true");
+    await lifecycleClick("Xác nhận");
+    await waitFor("document.querySelector('[data-booking-notice]').textContent.includes('Đơn đã thay đổi')");
+    await lifecycleClick("Thu cọc");
+    await lifecycleClick("Kiểm tra trước khi ghi");
+    await lifecycleClick("Xác nhận");
+    await waitFor("document.querySelector('.booking-lifecycle').textContent.includes('Chưa xác định kết quả')");
+    assert.ok(await evaluate(`(() => {
+        const value = JSON.parse(sessionStorage.getItem('aerozone.deposit.receipt.v1'));
+        return Object.keys(value).sort().join(',') === 'id,key' && /^[a-f0-9]{32}$/.test(value.key);
+    })()`));
+    await navigate("/ops/schedule");
+    await field("[data-schedule-date]", "2026-12-09");
+    await lifecycleBooking("BK20261209-001");
+    await evaluate(`(() => {
+        const real = window.fetch;
+        let receiptLookups = 0;
+        window.fetch = (url, options) => {
+            if (String(url).endsWith('/payments/receipt')) {
+                receiptLookups++;
+                if (receiptLookups === 1) return Promise.resolve(Response.json({ outcome: 'missing' }));
+                if (receiptLookups === 2) return Promise.reject(new TypeError('Simulated receipt lookup failure'));
+            }
+            return real(url, options);
+        };
+    })()`);
+    await lifecycleClick("Kiểm tra biên nhận");
+    await waitFor("document.querySelector('.booking-lifecycle').textContent.includes('Yêu cầu trước vẫn có thể đang xử lý')");
+    assert.ok(await evaluate("[...document.querySelectorAll('.booking-lifecycle button')].some(b => b.textContent.startsWith('Đã đối chiếu'))"));
+    await lifecycleClick("Kiểm tra biên nhận");
+    await waitFor("document.querySelector('.booking-lifecycle').textContent.includes('Chưa xác định kết quả')");
+    assert.ok(await evaluate("sessionStorage.getItem('aerozone.deposit.receipt.v1') && [...document.querySelectorAll('.booking-lifecycle button')].every(b => !['Thu cọc', 'Đã đối chiếu, ngừng theo dõi yêu cầu'].includes(b.textContent))"));
+    await lifecycleClick("Kiểm tra biên nhận");
+    await waitFor("document.querySelector('[data-booking-notice]').textContent.includes('Đã tìm thấy phiếu')");
+    assert.equal(await evaluate("sessionStorage.getItem('aerozone.deposit.receipt.v1')"), null);
+    await waitFor("[...document.querySelectorAll('.status-Confirmed')].some(b=>b.textContent.includes('BK20261209-001'))");
+    await screenshot("lifecycle-recovered.png");
+    await evaluate("document.querySelector('[data-schedule-panel] header button').click()");
+    await waitFor("!document.querySelector('[data-schedule-panel]').open");
+
+    await field("[data-schedule-date]", process.env.AEROZONE_BROWSER_CHECKIN_DATE);
+    await lifecycleBooking(process.env.AEROZONE_BROWSER_CHECKIN_CODE);
+    await lifecycleClick("Check-in");
+    await key("Tab", 9);
+    await lifecycleClick("Xác nhận");
+    await waitFor("document.querySelector('.booking-lifecycle').textContent.includes('Đã check-in lúc')");
+    await waitFor(`[...document.querySelectorAll('.status-CheckedIn')].some(b=>b.textContent.includes(${JSON.stringify(process.env.AEROZONE_BROWSER_CHECKIN_CODE)}))`);
+    await viewport(390);
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"));
+    await screenshot("lifecycle-checkin-mobile.png");
+    await viewport(820);
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"));
+    await screenshot("lifecycle-checkin-tablet.png");
+    await evaluate("document.querySelector('[data-schedule-panel] header button').click()");
+    await waitFor("!document.querySelector('[data-schedule-panel]').open");
     await command("Network.clearBrowserCookies");
     await evaluate("document.querySelector('.schedule-booking').click()");
     await waitFor("!document.querySelector('[data-schedule-login]').hidden");

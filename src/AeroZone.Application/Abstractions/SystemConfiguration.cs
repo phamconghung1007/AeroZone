@@ -50,6 +50,7 @@ public static class SystemSettingRules
     internal static readonly SettingRule MinDuration = new("MinDurationMinutes", 60, 60, ReadOnly: true);
     internal static readonly SettingRule MaxDuration = new("MaxDurationMinutes", 60, 1080, 30);
     internal static readonly SettingRule OnlineLead = new("MinOnlineLeadMinutes", 30, 1440, 30);
+    internal static readonly SettingRule NoShowGrace = new("NoShowGraceMinutes", 0, 120);
 
     public static IReadOnlyList<SettingRule> All { get; } = Array.AsReadOnly<SettingRule>(
     [
@@ -58,7 +59,7 @@ public static class SystemSettingRules
         MaxDuration,
         new("DepositDeadlineHours", 1, 24),
         new("FreeCancelHours", 1, 168),
-        new("NoShowGraceMinutes", 0, 120),
+        NoShowGrace,
         new("MaxPendingPerCustomer", 1, 20),
         new("LoginMaxAttempts", 3, 10),
         new("LoginLockoutMinutes", 1, 120),

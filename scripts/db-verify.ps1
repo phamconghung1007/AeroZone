@@ -53,13 +53,13 @@ IF (SELECT COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo')) <> 20
         SELECT 1
         FROM sys.tables AS t
         CROSS APPLY (VALUES (N'SELECT', 1),
-            (N'INSERT', CASE WHEN t.name IN (N'AuditLogs', N'Users', N'Customers', N'ExternalLogins', N'VerificationChallenges', N'Branches', N'Courts', N'MembershipTiers', N'PriceRules', N'Bookings', N'BookingPriceDetails', N'BookingCodeSequences') THEN 1 ELSE 0 END),
+            (N'INSERT', CASE WHEN t.name IN (N'AuditLogs', N'Users', N'Customers', N'ExternalLogins', N'VerificationChallenges', N'Branches', N'Courts', N'MembershipTiers', N'PriceRules', N'Bookings', N'BookingPriceDetails', N'BookingCodeSequences', N'Payments') THEN 1 ELSE 0 END),
             (N'UPDATE', 0), (N'DELETE', CASE WHEN t.name IN (N'ExternalLogins', N'MembershipTiers') THEN 1 ELSE 0 END),
             (N'ALTER', 0), (N'CONTROL', 0), (N'TAKE OWNERSHIP', 0)) AS p(permission_name, expected)
         WHERE t.schema_id = SCHEMA_ID(N'dbo')
             AND COALESCE(HAS_PERMS_BY_NAME(N'dbo.' + QUOTENAME(t.name), N'OBJECT', p.permission_name), -1) <> p.expected
     )
-    THROW 51007, 'Runtime table permissions differ from AZ-012 policy.', 1;
+    THROW 51007, 'Runtime table permissions differ from the approved policy.', 1;
 
 IF EXISTS (
     SELECT 1 FROM sys.tables AS t JOIN sys.columns AS c ON c.object_id = t.object_id
@@ -73,11 +73,12 @@ IF EXISTS (
                  OR t.name = N'SystemSettings' AND c.name = N'Value'
                  OR t.name = N'PriceRules' AND c.name = N'IsActive'
                  OR t.name = N'BookingCodeSequences' AND c.name = N'LastSequence'
+                 OR t.name = N'Bookings' AND c.name IN (N'PaidAmount', N'Status', N'UpdatedAt', N'CheckedInAt')
                  OR t.name = N'ExternalLogins' AND c.name = N'LastLoginAt'
                  OR t.name = N'VerificationChallenges' AND c.name IN (N'SentAt', N'ExpiresAt', N'NextResendAt', N'FailedAttempts', N'ConsumedAt', N'InvalidatedAt')
                  THEN 1 ELSE 0 END
 )
-    THROW 51008, 'Runtime column permissions differ from AZ-012 policy.', 1;
+    THROW 51008, 'Runtime column permissions differ from the approved policy.', 1;
 
 SELECT 'aerozone_app permissions verified: scoped authentication, management and booking writes.', COUNT_BIG(*) AS Branches FROM dbo.Branches;
 GO

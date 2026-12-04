@@ -24,3 +24,5 @@ GRANT INSERT ON OBJECT::dbo.Bookings TO [aerozone_app];
 GRANT INSERT ON OBJECT::dbo.BookingPriceDetails TO [aerozone_app];
 GRANT INSERT ON OBJECT::dbo.BookingCodeSequences TO [aerozone_app];
 GRANT UPDATE ON OBJECT::dbo.BookingCodeSequences (LastSequence) TO [aerozone_app];
+GRANT INSERT ON OBJECT::dbo.Payments TO [aerozone_app];
+GRANT UPDATE ON OBJECT::dbo.Bookings (PaidAmount, Status, UpdatedAt, CheckedInAt) TO [aerozone_app];

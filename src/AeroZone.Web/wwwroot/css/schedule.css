@@ -97,6 +97,12 @@ button.schedule-slot:hover::after { content: "+"; }
 .schedule-dialog dl { display: grid; grid-template-columns: minmax(6.3rem, 38%) minmax(0, 1fr); gap: .5rem .75rem; }
 .schedule-dialog dt { font-weight: 650; }
 .schedule-dialog dd { margin: 0; overflow-wrap: anywhere; }
+.booking-lifecycle { border-block-start: 1px solid var(--schedule-line); margin-block-start: 1rem; padding-block-start: .75rem; }
+.booking-lifecycle button { margin: .25rem .4rem .25rem 0; }
+.booking-lifecycle-fields { display: grid; gap: .55rem; }
+.booking-lifecycle-fields fieldset { min-inline-size: 0; }
+.booking-lifecycle-fields label { display: grid; gap: .25rem; }
+.booking-lifecycle-fields input:not([type=checkbox]), .booking-lifecycle-fields select { inline-size: 100%; }
 @media (max-width: 500px) {
     .schedule-date-controls { flex-wrap: wrap; }
     .schedule-grid { grid-template-columns: 4rem repeat(var(--schedule-courts), minmax(8.7rem, 1fr)); }

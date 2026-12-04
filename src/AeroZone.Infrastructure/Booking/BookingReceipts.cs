@@ -20,42 +20,33 @@ internal static class BookingReceipts
     internal const string UniqueIndex = "UX_AuditLogs_ActorKey_Operation_RequestKey";
     internal static readonly Error OutcomeUnknown = new("BKG_COMMIT_UNKNOWN",
         "Chưa xác định được kết quả. Hãy thử lại với cùng khóa yêu cầu.");
-    private static readonly Error Conflict = new("IDEMPOTENCY_CONFLICT", "Khóa yêu cầu đã được dùng cho dữ liệu khác.");
-    private static readonly Error InvalidReceipt = new("BKG_INVALID_STATE", "Chưa thể đọc kết quả đặt sân.");
+    internal static readonly Error Conflict = new("IDEMPOTENCY_CONFLICT", "Khóa yêu cầu đã được dùng cho dữ liệu khác.");
+    internal static readonly Error InvalidReceipt = new("BKG_INVALID_STATE", "Chưa thể đọc kết quả đặt sân.");
 
-    internal sealed record ReceiptScope(string ActorKey, string Key, string Hash, string Resource)
+    internal sealed record ReceiptScope(string ActorKey, string Operation, string Key, string Hash, string Resource)
     {
-        internal static ReceiptScope Create(int actorId, string key, string hash)
+        internal static ReceiptScope Create(int actorId, string key, string hash, string operation = BookingReceipts.Operation)
         {
             var actorKey = $"U:{actorId.ToString(CultureInfo.InvariantCulture)}";
-            var digest = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes($"{actorKey}|{Operation}|{key}")));
-            return new(actorKey, key, hash, $"AeroZone:Receipt:{digest}");
+            var digest = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes($"{actorKey}|{operation}|{key}")));
+            return new(actorKey, operation, key, hash, $"AeroZone:Receipt:{digest}");
         }
 
-        internal void Attach(AuditLog audit, int bookingId)
+        internal void Attach(AuditLog audit, int bookingId, int? paymentId = null)
         {
             audit.ActorKey = ActorKey;
             audit.Operation = Operation;
             audit.RequestKey = Key;
             audit.RequestHash = Hash;
-            audit.ResultJson = JsonSerializer.Serialize(new ReceiptResult(bookingId));
+            audit.ResultJson = paymentId is int id
+                ? JsonSerializer.Serialize(new PaymentReceiptResult(bookingId, id))
+                : JsonSerializer.Serialize(new ReceiptResult(bookingId));
         }
     }
 
     internal static async Task<Result<CreatedBooking>?> FindAsync(AppDbContext db, User actor, ReceiptScope scope, CancellationToken ct)
     {
-        // The transaction owns this receipt's application lock. Avoid a Serializable gap lock on a
-        // missing filtered-index entry that could block different keys. This read still requires committed data.
-        var actorKey = new SqlParameter("@actorKey", SqlDbType.VarChar, 80) { Value = scope.ActorKey };
-        var operation = new SqlParameter("@operation", SqlDbType.VarChar, 80) { Value = Operation };
-        var requestKey = new SqlParameter("@requestKey", SqlDbType.VarChar, 64) { Value = scope.Key };
-        var receipt = await db.AuditLogs.FromSqlInterpolated($"""
-            SELECT * FROM dbo.AuditLogs WITH
-                (READCOMMITTEDLOCK, FORCESEEK (UX_AuditLogs_ActorKey_Operation_RequestKey (ActorKey, Operation, RequestKey)))
-            WHERE [ActorKey] = {actorKey} AND [Operation] = {operation}
-                AND [RequestKey] = {requestKey} AND [RequestKey] IS NOT NULL
-            """).AsNoTracking().Select(x => new { x.UserId, x.Outcome, x.EntityType, x.EntityId, x.RequestHash, x.ResultJson })
-            .SingleOrDefaultAsync(ct);
+        var receipt = await ReadAsync(db, scope, ct);
         if (receipt is null)
             return null;
 
@@ -106,5 +97,24 @@ internal static class BookingReceipts
             new(court, quote, booking.PriceRevision), booking.DepositDeadlineAt, booking.HoldExpiresAt, isReplay);
     }
 
+    internal static Task<StoredReceipt?> ReadAsync(AppDbContext db, ReceiptScope scope, CancellationToken ct)
+    {
+        // The transaction owns this receipt's application lock. Avoid a Serializable gap lock on a
+        // missing filtered-index entry that could block different keys. This read still requires committed data.
+        var actorKey = new SqlParameter("@actorKey", SqlDbType.VarChar, 80) { Value = scope.ActorKey };
+        var operation = new SqlParameter("@operation", SqlDbType.VarChar, 80) { Value = scope.Operation };
+        var requestKey = new SqlParameter("@requestKey", SqlDbType.VarChar, 64) { Value = scope.Key };
+        return db.AuditLogs.FromSqlInterpolated($"""
+            SELECT * FROM dbo.AuditLogs WITH
+                (READCOMMITTEDLOCK, FORCESEEK (UX_AuditLogs_ActorKey_Operation_RequestKey (ActorKey, Operation, RequestKey)))
+            WHERE [ActorKey] = {actorKey} AND [Operation] = {operation}
+                AND [RequestKey] = {requestKey} AND [RequestKey] IS NOT NULL
+            """).AsNoTracking().Select(x => new StoredReceipt(x.UserId, x.Outcome, x.EntityType, x.EntityId, x.RequestHash, x.ResultJson))
+            .SingleOrDefaultAsync(ct);
+    }
+
+    internal sealed record StoredReceipt(int? UserId, AuditOutcome Outcome, string EntityType, string? EntityId,
+        string? RequestHash, string? ResultJson);
     private sealed record ReceiptResult(int BookingId);
+    internal sealed record PaymentReceiptResult(int BookingId, int? PaymentId);
 }

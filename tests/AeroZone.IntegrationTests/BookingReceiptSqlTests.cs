@@ -373,11 +373,13 @@ public sealed partial class BookingSqlTests
     {
         internal int CommitCalls { get; private set; }
         internal List<Guid> Contexts { get; } = [];
+        internal List<DbContextId> Leases { get; } = [];
 
         public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(DbConnection connection,
             TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
         {
             Contexts.Add(eventData.Context!.ContextId.InstanceId);
+            Leases.Add(eventData.Context.ContextId);
             if (CommitCalls != 0 && recoveryFailures-- > 0)
             {
                 await using var command = connection.CreateCommand();

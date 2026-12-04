@@ -451,6 +451,8 @@ Các use case dưới đây có rủi ro nghiệp vụ cao nhất. Use case CRUD
 | Ngoại lệ | Sai trạng thái/hạn/scope, vượt Final, key khác payload -> từ chối. |
 | Quy tắc | BR-11/12; R1/R2 |
 
+Thu chuyển khoản tay và ghi sổ khác thời điểm thực nhận tuân theo quyết định bổ sung AZ-016 cho D-17b/R2 trong [DECISIONS.md](DECISIONS.md).
+
 ### UC-18 – Thu tiền nốt và hoàn tất
 | Mục | Nội dung |
 |---|---|
@@ -805,7 +807,8 @@ Quy tắc chung: Manager không tạo/sửa/khóa Admin hoặc Manager khác; kh
 | Đặt sân, lịch cố định | FR-BKG, FR-FIX | SDS 6.2, 6.5, 9 | `BookingServiceTests`, `ConcurrencyTests` |
 | Form đặt sân tại quầy, tạo đơn và chọn khách | UC-12, FR-SCH-04/05, FR-BKG-01…05/07/10, FR-CUS-01/03, BR-01…11/20/28/29, DC-05/06/09/10/14, NFR-PERF-03/04, NFR-SEC-04/07 | SDS 6.2/6.3, 7.4/7.8, 8/9 | AZ-015: `ScheduleSqlTests.CounterFormEnforcesScopeCsrfAndIndependentRateLimits`, `CounterPreviewAndCreatePersistUatSnapshotsAndReplay`, `CounterCustomerLookupAndQuickAddReuseScopeAndNormalizeDuplicates`, `CounterHttpOperatorsContendAndGapReturnsFieldWithoutWrites`. `booking-form.test.mjs` kiểm debounce, phản hồi lỗi thời, khóa và phân loại lỗi khi gửi lại. UAT-01/02/03/07/25 chỉ tính phần Counter, lịch máy hiện tại, Gap Rule, phạm vi chi nhánh và cọc 0. Realtime, báo cáo, lifecycle và WalkIn thuộc các mốc sau. |
 | Tải tạo đơn và khôi phục khi mất phản hồi | FR-BKG-03/04/05, BR-06, NFR-PERF-03/04, NFR-SEC-04/07, NFR-REL-03 | SDS 7.8, 9.2–9.6 | `ScheduleSqlTests.CounterFixedRateHttpCreatesPreserveSqlIntegrity` kiểm 50 request/giây qua MVC TestServer với SQL thật và rate limit theo actor. `AuthenticationBoundaryTests.CounterAuthenticationFailureReturnsSafeNoStoreProblem` kiểm lỗi xác thực trước controller. Chrome `ProjectsCommittedDayAndContactFinancialSnapshots` kiểm phản hồi mất hoặc thiếu, cảnh báo điều hướng, hồi đáp tạo khách đến muộn và replay một receipt đã commit. |
-| Vòng đời, thanh toán, hóa đơn | FR-LIF, FR-PAY, FR-INV | SDS 6.6, 9.4, 12 | `PaymentTests`, `IdempotencyTests` |
+| Thu cọc và check-in | UC-16/17, FR-SCH-05, FR-LIF-01/02/03, FR-PAY-01/02/03/04 trong phạm vi cọc, BR-06/12, DC-05/06/07/09/10/14, NFR-REL-04 | SDS 6.4, DATABASE_DESIGN §2.9/2.10/2.12 và §5 | AZ-016: `BookingLifecycleRulesTests.StateChangingEdgesMatchSrsMatrix`, `BookingSqlTests.CashDepositsAndCheckInPersistAndReplayAcrossRowVersions`, `VerifiedManualTransferIsUniqueAcrossBookingsAndActorScopes`, `LifecycleCashLedgerAndReceiptRollBackTogether`, `LifecycleDepositRecoversRealCommitAndCallerCancellation`, `ScheduleSqlTests.LifecycleHttpValidatesAuthorityAndRecoversThePersistedPayment`. UAT-14 áp dụng ghi cọc trùng và UAT-07 áp dụng phạm vi chi nhánh cho panel và mutation. |
+| Quyết toán, các chuyển trạng thái còn lại và hóa đơn | FR-LIF-04/05/06/07, FR-PAY ngoài phạm vi cọc, FR-INV | SDS 6.4, 9.4, 12 | Các milestone sau kiểm tra dịch vụ tương ứng. |
 | Cổng khách hàng | FR-POR-01…13, FR-BKG-10, FR-CUS-03, UC-24/40, BR-28/29, DC-03/14/15, UAT-36…38 | SDS 6.2, 7.6, 9 | `BookingContactTests`, `CustomerAccessSecurityTests`, `SqlServerModelTests`, E2E |
 | Hồ sơ khách hàng | FR-CUS-01…03, FR-POR-08, UC-22, R3/R6 | SDS 6.7, 7.6, 8.1–8.4 | AZ-009: `CustomerConfigurationSqlTests.OperationsScopeIsAppliedBeforePagingAndExactLookupDoesNotGrantDetail`, `CounterAndDeactivationProtectLinksWalkInAndOpenFinancialSources`, `AccountLifecycleSqlTests.ProfileBindsOtpToOwnerAndVersionAndInvalidatesBothSessions`, `GoogleOidcTests.GoogleOnlyProfileRequiresFreshProofFromItsLinkedSubject`. |
 | Tích điểm, lịch sử điểm | FR-LOY, FR-POR-07 | SDS 6.7 | Dự kiến AZ-017/027: `LoyaltyTests` và kiểm thử cổng khách. Booking kèm xác minh điện thoại thuộc AZ-022. |

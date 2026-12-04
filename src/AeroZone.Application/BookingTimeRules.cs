@@ -103,7 +103,7 @@ public static class BookingTimeRules
         return BookingInterval.Create(start, end, settings, isWalkIn: true);
     }
 
-    private static bool TryLocalSecond(DateTimeOffset instant, out DateTime local)
+    internal static bool TryLocalSecond(DateTimeOffset instant, out DateTime local)
     {
         var ticks = instant.UtcTicks + VietnamOffset.Ticks;
         local = default;
