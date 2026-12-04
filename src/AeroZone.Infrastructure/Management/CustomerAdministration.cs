@@ -5,6 +5,7 @@ using AeroZone.Application.Common;
 using AeroZone.Domain;
 using AeroZone.Domain.Entities;
 using AeroZone.Infrastructure.Persistence;
+using AeroZone.Infrastructure.Bookings;
 using AeroZone.Infrastructure.Security;
 using Microsoft.EntityFrameworkCore;
 using static AeroZone.Infrastructure.Management.ManagementStore;
@@ -12,8 +13,10 @@ using static AeroZone.Infrastructure.Security.SqlAuthenticationService;
 
 namespace AeroZone.Infrastructure.Management;
 
-internal sealed class CustomerAdministration(ManagementStore store, ICurrentUser current) : ICustomerOperations, ICustomerProfile
+internal sealed class CustomerAdministration(ManagementStore store, ICurrentUser current, ExactPhoneSelectionProofs selectionProofs)
+    : ICustomerOperations, ICustomerProfile
 {
+    internal const string ExactPhoneLookupAction = "Customer.ExactPhoneLookup";
     private static readonly Error Protected = new("CUSTOMER_PROTECTED", "Liên hệ của khách có tài khoản chỉ đổi được qua xác thực của chủ hồ sơ.");
     private static readonly Error WalkIn = new("CUSTOMER_WALK_IN", "Hồ sơ khách lẻ được cố định.");
     private static readonly Error Open = new("CUSTOMER_OPEN", "Hồ sơ còn đơn hoặc nghĩa vụ hoàn tiền đang mở.");
@@ -49,12 +52,14 @@ internal sealed class CustomerAdministration(ManagementStore store, ICurrentUser
         return Result<CustomerRow>.Fail(actor.Role == Role.Admin ? Missing : Forbidden);
     }
 
-    public Task<Result<CustomerLookup>> LookupAsync(string? phone, Guid correlation, CancellationToken ct)
+    public async Task<Result<CustomerLookup>> LookupAsync(string? phone, Guid correlation, CancellationToken ct)
     {
-        const string action = "Customer.ExactPhoneLookup";
+        const string action = ExactPhoneLookupAction;
         if (LoginIdentifier.Parse(phone).Phone is not { } normalized)
-            return store.RejectInvalidAsync<CustomerLookup>(action, null, correlation, ct);
-        return store.ChangeAsync(action, null, correlation, false, [], null, async (db, actor, _) =>
+            return await store.RejectInvalidAsync<CustomerLookup>(action, null, correlation, ct);
+        var reservation = selectionProofs.Begin(current.SessionBinding);
+        ExactPhoneSelectionProofs.Match? proof = null;
+        var lookup = await store.ChangeAsync(action, null, correlation, false, [], null, async (db, actor, _) =>
         {
             var start = store.Now.AddMinutes(-1);
             if (await db.AuditLogs.CountAsync(x => x.Action == action && x.UserId == actor.Id && x.CreatedAt > start, ct) >= 10)
@@ -65,11 +70,17 @@ internal sealed class CustomerAdministration(ManagementStore store, ICurrentUser
                                select new { customer.Id, customer.FullName, customer.IsActive, tier.Name }).SingleOrDefaultAsync(ct);
             if (match is null)
                 return Result<CustomerLookup>.Fail(Missing);
+            proof = match.IsActive
+                ? new(actor.Id, actor.Role, actor.BranchId, actor.SecurityStamp, match.Id, normalized)
+                : null;
             store.Record(db, actor, action, match.Id, correlation);
             var masked = string.Join(' ', match.FullName.Split(' ', StringSplitOptions.RemoveEmptyEntries)
                 .Select(name => StringInfo.GetNextTextElement(name) + "…"));
             return Result<CustomerLookup>.Ok(new(match.Id, masked, match.IsActive, match.Name));
         }, ct, additionalRole: Role.Staff);
+        return lookup.Data is { } customer && proof is not null && reservation is not null &&
+            selectionProofs.Issue(reservation, proof, store.Instant) is { } token
+            ? Result<CustomerLookup>.Ok(customer with { BookingSelectionProof = token }) : lookup;
     }
 
     public Task<Result<int>> SaveAsync(int? id, CounterCustomerInput input, byte[]? version, Guid correlation, CancellationToken ct)
@@ -224,7 +235,7 @@ internal sealed class CustomerAdministration(ManagementStore store, ICurrentUser
         }, ct, additionalRole: Role.Customer);
     }
 
-    private static IQueryable<Customer> Scoped(AppDbContext db, User actor) => actor.Role == Role.Admin ? db.Customers :
+    internal static IQueryable<Customer> Scoped(AppDbContext db, User actor) => actor.Role == Role.Admin ? db.Customers :
         db.Customers.Where(x => x.OriginBranchId == actor.BranchId ||
             db.Bookings.Any(b => b.CustomerId == x.Id && db.Courts.Any(c => c.Id == b.CourtId && c.BranchId == actor.BranchId)));
 

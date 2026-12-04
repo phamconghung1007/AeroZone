@@ -1,8 +1,13 @@
 using System.Security.Claims;
 using AeroZone.Application.Abstractions;
 using AeroZone.Domain;
+using AeroZone.Domain.Entities;
+using AeroZone.Infrastructure.Bookings;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace AeroZone.IntegrationTests;
@@ -10,6 +15,41 @@ namespace AeroZone.IntegrationTests;
 public sealed class CurrentUserTests(AeroZoneWebApplicationFactory factory)
     : IClassFixture<AeroZoneWebApplicationFactory>
 {
+    [Fact]
+    public async Task CookieSignOutRevokesOnlyTheDepartingBookingLookupSession()
+    {
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var store = services.GetRequiredService<ExactPhoneSelectionProofs>();
+        var actor = new User { Id = 17, Role = Role.Staff, BranchId = 3, SecurityStamp = "current-stamp" };
+        var selection = new ExactPhoneSelectionProofs.Match(actor.Id, actor.Role, actor.BranchId, actor.SecurityStamp, 41, "0900000001");
+        var now = new DateTimeOffset(2026, 12, 4, 8, 0, 0, TimeSpan.FromHours(7));
+        var firstSession = Guid.NewGuid().ToString("N");
+        var otherSession = Guid.NewGuid().ToString("N");
+        var firstReservation = Assert.IsType<ExactPhoneSelectionProofs.Reservation>(store.Begin(firstSession));
+        var otherReservation = Assert.IsType<ExactPhoneSelectionProofs.Reservation>(store.Begin(otherSession));
+        var proof = store.Issue(firstReservation, selection, now);
+        var otherProof = store.Issue(otherReservation, selection, now);
+        Assert.Equal("0900000001", store.AuthorizedPhone(firstSession, proof, actor, 41, now.AddMinutes(4)));
+        Assert.Null(store.AuthorizedPhone(firstSession, proof, actor, 41, now.AddMinutes(5)));
+
+        var scheme = new AuthenticationScheme(CookieAuthenticationDefaults.AuthenticationScheme, null, typeof(CookieAuthenticationHandler));
+        var options = services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme.Name);
+        var context = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                CreateClaims("17", "Staff", branch: "3").Append(new Claim("aerozone:session", firstSession)), scheme.Name))
+        };
+        await options.Events.SigningOut(new CookieSigningOutContext(context, scheme, options, new AuthenticationProperties(),
+            options.Cookie.Build(context)));
+
+        Assert.Null(store.AuthorizedPhone(firstSession, proof, actor, 41, now));
+        Assert.Null(store.Issue(firstReservation, selection, now));
+        Assert.Null(store.Begin(firstSession));
+        Assert.Equal("0900000001", store.AuthorizedPhone(otherSession, otherProof, actor, 41, now));
+    }
+
     [Fact]
     public void AnonymousPrincipalCannotSupplyAnIdentity()
     {

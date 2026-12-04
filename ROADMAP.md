@@ -40,6 +40,12 @@ Local Offline passed 224 tests. Local and remote Full passed 264 (124 unit, 100 
 
 AZ-011 verifies the calculation in UAT-01 and the Gap Rule in UAT-03. AZ-012 owns service orchestration, transactional reads and persistence. AZ-013 owns BR-06 and concurrent booking evidence for NFR-REL-03. Full booking UI and end-to-end UAT remain deferred to their scheduled milestones.
 
+AZ-012 is implemented and locally verified, awaiting owner review. Availability and preview are read-only. Internal Single booking creation supports Counter and Online with deposit payment at the counter. Serializable creation persists the booking, sequence, revision-1 price blocks, contact and policy snapshots, and success audit atomically. The only added runtime writes are INSERT on Bookings, BookingPriceDetails and BookingCodeSequences and UPDATE of LastSequence.
+
+Final local Offline passed 225 tests. Full passed 288 (124 unit, 101 offline integration, 63 real SQL Server), with 0 failed and 0 skipped. Application coverage was 96.23% (383/398). All 36 shared C#/Node price coverage vectors passed. SQL tests verify persisted pricing, read-only preview, contact snapshots, rollback and targeted lock contention. Receipt/idempotency, retry orchestration, the Online Pending limit and load acceptance remain AZ-013 work. Full booking UI, OTP contact update and bank payment are deferred.
+
+Final review added session-bound exact-phone selection with logout revocation for in-flight lookups, consistent configuration reads during preview, fail-closed handling of malformed stored intervals, and precise lead validation after sequence waits. Release, SQL permissions, general integrity and final-image trusted HTTPS checks passed. Docker recovery changed SQL StartedAt under the approved exception. The original SQL container, volume, InitialCreate, permissions and development data were preserved. Only Web was recreated.
+
 | Day / Issue | Work package | Requirements / acceptance gate |
 |---|---|---|
 | 01 AZ-001 **Completed 2026-11-30** | Create private GitHub repo, clone, commit docs, open Codex local, review decisions and environment | Docs present, approved scope recorded, git clean; no features |
@@ -55,7 +61,7 @@ AZ-011 verifies the calculation in UAT-01 and the Gap Rule in UAT-03. AZ-012 own
 | 09 AZ-009 **Completed 2026-12-03** | Customer operations, owner profile with email/phone reauthentication and OTP, tier and settings administration | FR-CUS-01…03, FR-POR-08, FR-TIER-01/02, FR-SET-01/02. Local and remote Full passed 177 tests, including 35 on SQL Server. |
 | 10 AZ-010 **Completed 2026-12-03** | Price rule sets, coverage editor, audit and public prices | FR-PRC-01…05, BR-10, UC-08, DC-04. Local and remote Full passed 183 tests, including 40 on SQL Server. UAT-10 verified. Annotated `v0.2.0` points to `fc653ba`. |
 | 11 AZ-011 **Completed 2026-12-03** | Pure time, overlap/gap, pricing rules | BR-01…05/07…11 boundary tests. Local Offline 224, local and remote Full 264 including 40 SQL Server tests, Application coverage 96.84%. UAT-01 calculation and UAT-03 Gap Rule verified. |
-| 12 AZ-012 | Availability/Create booking service, sequence, price and contact snapshots | FR-BKG, FR-POR-01, FR-BKG-10; validate contact at service, preserve snapshots, pricing example SRS 6.3 |
+| 12 AZ-012 **Awaiting owner review** | Availability, read-only pricing preview and Single booking creation services | Local Offline 225, Full 288 including 63 SQL Server tests. Coverage 96.23%. Implementation CI pending. |
 | 13 AZ-013 | Serializable retry, booking idempotency, customer pending limit | BR-06 real SQL, 50/1000 same-slot tests and multi-court limit |
 | 14 AZ-014 | Schedule API and 36-slot CSS grid | FR-SCH, role filter, keyboard and tablet |
 | 15 AZ-015 | Counter booking form, preview, offcanvas, contact details and quick add | UC-12 end-to-end, walk-in customer without required phone; v0.3.0 |

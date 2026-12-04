@@ -11,6 +11,10 @@ public sealed record BookingGaps(int BeforeMinutes, int AfterMinutes);
 
 public static class BookingOccupancyRules
 {
+    public static bool IsValidStoredInterval(ExistingBookingInterval booking) =>
+        booking.BookingId > 0 && Enum.IsDefined(booking.Status) &&
+        BookingInterval.ValidateBounds(booking.Start, booking.End, Abstractions.SystemSettingRules.MaxDuration.Max) is null;
+
     /// <summary>Checks create or reschedule. The caller authorizes any excluded booking ID.</summary>
     public static Result<BookingGaps> Validate(int courtId, BookingInterval candidate,
         IEnumerable<ExistingBookingInterval> existing, int? excludedBookingId = null)
@@ -31,8 +35,7 @@ public static class BookingOccupancyRules
                 return InvalidSchedule();
             if (booking.CourtId != courtId || booking.BookingId == excludedBookingId || booking.Status == BookingStatus.Cancelled)
                 continue;
-            if (booking.BookingId <= 0 || !Enum.IsDefined(booking.Status) ||
-                BookingInterval.ValidateBounds(booking.Start, booking.End, Abstractions.SystemSettingRules.MaxDuration.Max) is not null)
+            if (!IsValidStoredInterval(booking))
                 return InvalidSchedule();
             if (booking.End.Ticks <= opening || booking.Start.Ticks >= closing)
                 continue;

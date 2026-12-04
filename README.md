@@ -239,3 +239,28 @@ node --test tests/price-coverage.test.mjs
 ```
 
 Final review AZ-011 chạy Offline 224 test và Full 264 test (124 unit, 100 integration offline, 40 SQL Server cô lập). Tất cả đều pass, Application line coverage 96,84% (368/380) và C#/Node pass 36/36 vector giá.
+
+### Dịch vụ lịch trống và tạo đơn (AZ-012)
+
+- `IAvailabilityService.ReadCounterAsync` và `ReadOnlineAsync` trả sân đang hoạt động và 36 slot của ngày vận hành, từ 06:00 đến 24:00. Truy vấn lấy các sân theo chi nhánh rồi lấy lịch chặn theo lô cho cả ngày. Slot trống chỉ là thông tin occupancy. Khi gửi thêm ứng viên cho một sân, kết quả kiểm thời lượng, quá khứ, lead, overlap và Gap Rule nằm riêng trong `Candidate`. Portal nhận thông tin sân và slot, không có chủ đơn, liên hệ, ghi chú hoặc dữ liệu tài chính.
+- `IBookingService.PreviewCounterAsync` và `PreviewOnlineAsync` đọc bảng giá, hạng và settings dưới cùng nhóm Shared locks trong transaction chỉ đọc. Báo giá từ calculator AZ-011 là ước tính. Preview và availability không giữ sân hoặc sinh mã. Availability trả lỗi nếu phát hiện khoảng giờ chặn sai, kể cả khi chưa gửi ứng viên. Hai contract nội bộ `CreateCounterAsync` và `CreateOnlinePayAtCounterAsync` tách riêng. Online hỗ trợ lựa chọn nộp cọc tại quầy. Chưa có endpoint tạo đơn.
+- Admin có phạm vi toàn hệ thống. Manager/Staff chỉ đặt trong chi nhánh của mình. Customer online được gắn với hồ sơ active theo `UserId` trong DB và có thể đặt khác chi nhánh mở hồ sơ. Service kiểm lại role, branch, SecurityStamp, trạng thái active, lockout và yêu cầu đổi mật khẩu.
+- Khách ngoài phạm vi quầy cần `BookingSelectionProof` từ tra cứu exact-phone thành công và có giới hạn lượt qua AZ-009. Proof ngẫu nhiên lưu trong bộ nhớ giới hạn, gắn với phiên cookie, actor, role, branch, SecurityStamp, hồ sơ và số chuẩn hóa. Mỗi phiên có một proof hiệu lực **5 phút từ lúc cấp**. Có thể dùng lại trong thời hạn đó cho preview và tạo đơn. Preview không gia hạn. Proof mới thay proof trước, logout thu hồi và lần đăng nhập mới dùng phiên khác. Nếu thay số, thay quyền, chuyển chi nhánh, đổi stamp, restart hoặc bị loại khỏi cache thì cần tra cứu lại. Create đối chiếu số hiện tại dưới khóa Customer. Proof chỉ cho phép chọn khách để đặt sân, không cấp quyền xem chi tiết hồ sơ.
+- Giao dịch tạo dùng Serializable. Lấy Shared locks theo thứ tự `MembershipTiers` → `PriceRules` → `SystemSettings`, rồi khóa User, Branch (Shared), Customer và Court (Exclusive) bằng các tên khóa sẵn có. Khóa thuộc transaction, thời gian chờ tối đa 3 giây. Sau đó service kiểm lại sân/chi nhánh/khách và dùng cấu hình, giá, hạng hiện hành từ DB. Lịch chặn gồm toàn bộ ngày, giữ Pending chưa được hủy và bỏ Cancelled. Sau khi chờ khóa sequence, cùng một giá trị `now` từ `IClock` được chuẩn hóa đến giây cho kiểm thời gian cuối, `CreatedAt`, audit thành công và D/H. Create kiểm lại proof trước khi cấp mã.
+- Mã `BKyyyyMMdd-seq:D3` dùng ngày chơi theo giờ Việt Nam. D3 là độ rộng tối thiểu. Cấp số dưới khóa `AeroZone:BookingCodeSequence:yyyyMMdd` trong cùng transaction, sau kiểm tra nghiệp vụ. Đơn, sequence, block giá và audit thành công cùng commit hoặc rollback. Lỗi từ chối được audit qua context riêng sau khi thoát transaction, với mã lỗi và không có liên hệ, OTP hoặc ghi chú. Kết quả commit không rõ không được tự thử lại khi chưa có receipt.
+- Đơn Single cọc dương là Pending, cọc 0 là Confirmed. Online Pending nộp cọc tại quầy có `D = min(now + DepositDeadlineHours, Start)` và `H = D`. Counter và Online Confirmed do cọc 0 để trống D/H. Hai luồng đều lưu policy snapshot đầy đủ, contact đã trim, số điện thoại chuẩn 10 chữ số nếu có, Notes tối đa 500 ký tự, và block giá revision 1 giữ nửa đồng. Số liên hệ Online có thể khác hồ sơ, chỉ được lưu trên đơn. Service không sửa hồ sơ hoặc tạo PayRef, Payment, hoàn tiền hay điểm.
+- Runtime SQL được thêm INSERT cho `Bookings`, `BookingPriceDetails`, `BookingCodeSequences` và UPDATE cột `BookingCodeSequences.LastSequence`. Dùng `./scripts/db-verify.ps1 -Action GrantAuthentication`, `VerifyPermissions` và `Verify` trên Docker development. Các bài test tạo booking chạy trên SQL Server Testcontainers cô lập.
+
+```powershell
+dotnet restore AeroZone.sln --locked-mode
+dotnet build AeroZone.sln --configuration Release --no-restore --warnaserror
+./scripts/test.ps1 -Mode Offline
+./scripts/test.ps1 -Mode Full
+node --test tests/price-coverage.test.mjs
+```
+
+AZ-013 cần bổ sung receipt/idempotency, xử lý retry và kết quả commit không rõ, giới hạn Online Pending và tải 50/1.000 lượt trước khi có điểm gọi công khai. Các UI đặt sân, OTP cập nhật phone khi đặt sân và thanh toán ngân hàng thuộc các mốc riêng.
+
+Final review pass 225 test Offline và 288 test Full (124 unit, 101 integration offline, 63 SQL Server), 0 fail và 0 skip. Application line coverage là 96,23% (383/398). Bốn ca SQL final review kiểm proof theo phiên và TTL, lịch lưu sai, preview đọc cấu hình nhất quán và biên lead sau chờ sequence lock. Ca Offline kiểm logout hủy cả proof đã cấp và lượt tra cứu chưa cấp xong của đúng phiên.
+
+Sau khi Docker Desktop được mở lại theo ngoại lệ đã duyệt, SQL Server tự khởi động theo `unless-stopped`. `StartedAt` đổi từ `2026-12-03T02:15:10.134153603Z` thành `2026-12-04T06:48:45.678241484Z`. Container ID, volume, schema, dữ liệu và quyền giữ nguyên. Compose chỉ recreate Web. Trusted HTTPS đã được kiểm trên đúng image do Compose vừa build, với key ring và chứng chỉ cũ.

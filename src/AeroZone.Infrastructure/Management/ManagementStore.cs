@@ -23,21 +23,23 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
     internal static readonly Error WriteUnavailable = new("MANAGE_WRITE_UNAVAILABLE", "Chưa lưu được thay đổi. Vui lòng thử lại.");
 
     internal DateTime Now => clock.Now.DateTime;
+    internal DateTimeOffset Instant => clock.Now;
     internal Task<AppDbContext> OpenAsync(CancellationToken ct) => contexts.CreateDbContextAsync(ct);
 
-    internal async Task<User?> ReadActorAsync(AppDbContext db, bool adminOnly, CancellationToken ct, Role? additionalRole = null)
+    internal async Task<User?> ReadActorAsync(AppDbContext db, bool adminOnly, CancellationToken ct, Role? additionalRole = null,
+        DateTime? now = null)
     {
         if (current.Identity is not { } identity)
             return null;
         var actor = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == identity.Id, ct);
-        return IsAllowed(actor, adminOnly, additionalRole) ? actor : null;
+        return IsAllowed(actor, adminOnly, additionalRole, now) ? actor : null;
     }
 
-    private bool IsAllowed(User? actor, bool adminOnly, Role? additionalRole = null) =>
+    private bool IsAllowed(User? actor, bool adminOnly, Role? additionalRole = null, DateTime? now = null) =>
         current.Identity is { } identity && current.SecurityStamp is { } stamp &&
         actor is { IsActive: true, MustChangePassword: false } &&
         actor.Id == identity.Id && actor.Username == identity.Username && actor.Role == identity.Role && actor.BranchId == identity.BranchId &&
-        actor.SecurityStamp == stamp && actor.LockoutEnd.GetValueOrDefault() <= Now &&
+        actor.SecurityStamp == stamp && actor.LockoutEnd.GetValueOrDefault() <= (now ?? Now) &&
         (actor.Role == Role.Admin || !adminOnly && actor.Role == Role.Manager || actor.Role == additionalRole);
 
     public async Task RecordBoundaryAsync(string action, int? target, Guid correlation, bool denied, CancellationToken ct)
@@ -120,7 +122,7 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
     }
 
     internal AuditLog Record(AppDbContext db, User? actor, string action, int? id, Guid correlation,
-        object? before = null, object? after = null, AuditOutcome outcome = AuditOutcome.Succeeded)
+        object? before = null, object? after = null, AuditOutcome outcome = AuditOutcome.Succeeded, DateTime? now = null)
     {
         var audit = new AuditLog
         {
@@ -130,7 +132,7 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
             OldValues = before is null ? null : JsonSerializer.Serialize(before),
             NewValues = after is null ? null : JsonSerializer.Serialize(after),
             IpAddress = current.IpAddress,
-            CorrelationId = correlation.ToString("N"), CreatedAt = Now
+            CorrelationId = correlation.ToString("N"), CreatedAt = now ?? Now
         };
         db.AuditLogs.Add(audit);
         return audit;

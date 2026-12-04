@@ -42,6 +42,12 @@ internal static class AuthenticationSetup
             options.ExpireTimeSpan = ShortSession;
             options.SlidingExpiration = true;
             options.Events.OnValidatePrincipal = ValidateAsync;
+            options.Events.OnSigningOut = context =>
+            {
+                if (SessionBinding(context.HttpContext.User) is { } session)
+                    context.HttpContext.RequestServices.GetRequiredService<IBookingLookupSessions>().Revoke(session);
+                return Task.CompletedTask;
+            };
             options.Events.OnRedirectToAccessDenied = context =>
             {
                 if (context.HttpContext.Items.TryGetValue(Validated, out var entry) && entry is AccountSession { MustChangePassword: true })

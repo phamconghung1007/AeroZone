@@ -6,6 +6,7 @@ public interface ICurrentUser
 {
     CurrentUserIdentity? Identity { get; }
     string? SecurityStamp { get; }
+    string? SessionBinding => null;
     string? IpAddress => null;
 
     bool IsAuthenticated => Identity is not null;

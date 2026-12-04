@@ -12,7 +12,11 @@ public sealed record CounterCustomerInput(string? Name, string? Email, string? P
 {
     public override string ToString() => nameof(CounterCustomerInput);
 }
-public sealed record CustomerLookup(int Id, string MaskedName, bool Active, string Tier);
+public sealed record CustomerLookup(int Id, string MaskedName, bool Active, string Tier)
+{
+    public Guid? BookingSelectionProof { get; init; }
+    public override string ToString() => nameof(CustomerLookup);
+}
 public sealed record CustomerTierChoice(int Id, string Name);
 public sealed record CustomerList(ManagementPage<CustomerRow> Page, IReadOnlyList<CustomerTierChoice> Tiers);
 

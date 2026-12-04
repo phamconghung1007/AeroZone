@@ -37,6 +37,8 @@ public static class DependencyInjection
         services.AddScoped<IAvailableCourts>(provider => provider.GetRequiredService<Management.CourtManagement>());
         services.AddScoped<IUserAdministration, Management.UserAdministration>();
         services.AddScoped<Management.CustomerAdministration>();
+        services.AddSingleton<Bookings.ExactPhoneSelectionProofs>();
+        services.AddSingleton<IBookingLookupSessions>(provider => provider.GetRequiredService<Bookings.ExactPhoneSelectionProofs>());
         services.AddScoped<ICustomerOperations>(provider => provider.GetRequiredService<Management.CustomerAdministration>());
         services.AddScoped<ICustomerProfile>(provider => provider.GetRequiredService<Management.CustomerAdministration>());
         services.AddScoped<ITierAdministration, Management.TierAdministration>();
@@ -47,6 +49,8 @@ public static class DependencyInjection
         services.AddScoped<Management.PriceRuleAdministration>();
         services.AddScoped<IPriceRuleAdministration>(provider => provider.GetRequiredService<Management.PriceRuleAdministration>());
         services.AddScoped<ICurrentPrices>(provider => provider.GetRequiredService<Management.PriceRuleAdministration>());
+        services.AddScoped<IAvailabilityService, Bookings.SqlAvailabilityService>();
+        services.AddScoped<IBookingService, Bookings.SqlBookingService>();
         services.AddScoped<DatabaseSeeder>();
         services.AddScoped<DatabaseVerifier>();
         return services;

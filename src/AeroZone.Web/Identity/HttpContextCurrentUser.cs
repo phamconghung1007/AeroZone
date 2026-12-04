@@ -10,6 +10,8 @@ internal sealed class HttpContextCurrentUser(IHttpContextAccessor contextAccesso
     public CurrentUserIdentity? Identity => ReadIdentity(contextAccessor.HttpContext?.User);
     public string? SecurityStamp => contextAccessor.HttpContext is { } context
         ? AuthenticationSetup.Owner(context)?.SecurityStamp : null;
+    public string? SessionBinding => contextAccessor.HttpContext is { } context && AuthenticationSetup.Owner(context) is not null
+        ? AuthenticationSetup.SessionBinding(context.User) : null;
     public string? IpAddress
     {
         get
