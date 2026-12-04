@@ -67,6 +67,22 @@ $requiredSqlTests = @(
     'BookingSqlTests.PreviewWaitsForCoherentConfigurationWithoutWriting'
     'BookingSqlTests.SequenceWaitAcceptsExactLeadAndUsesSameFinalSecondForDeadline'
     'BookingSqlTests.MalformedStoredOccupancyFailsClosedWithoutCandidate'
+    'BookingSqlTests.FiftyIndependentSameSlotRequestsCommitOnlyOneBooking'
+    'BookingSqlTests.ThousandIndependentSameSlotRequestsCommitOnlyOneBooking'
+    'BookingSqlTests.ConcurrentSameKeyEquivalentPayloadCreatesOnceAndReplays'
+    'BookingSqlTests.ConcurrentDifferentPayloadConflictsAndSameKeyAcrossActorsIsIndependent'
+    'BookingSqlTests.ReplayIgnoresCreateOnlyChecksButRequiresCurrentAuthorizationAndUsesPersistedState'
+    'BookingSqlTests.CounterReplayDoesNotRequireExpiredLookupButCannotCrossCurrentBranch'
+    'BookingSqlTests.LostCommitAcknowledgementRecoversReceiptAndRetriesOnlyRead'
+    'BookingSqlTests.UnresolvedCommitReturnsControlledErrorAndSameKeyCanBeRetried'
+    'BookingSqlTests.RecoveryTimeoutPreservesCommittedBookingWithoutFailureAudit'
+    'BookingSqlTests.CancellationAfterSqlCommitKeepsDurableSameKeyReplay'
+    'BookingSqlTests.ReceiptIndexCollisionRollsBackThenReplaysWithFreshContext'
+    'BookingSqlTests.TransientRollbackRetriesFreshContextAndExhaustionAuditsOnce'
+    'BookingSqlTests.RetryRevalidatesTimeAndCancellationLeavesNoCommittedWrites'
+    'BookingSqlTests.ConcurrentOnlineRequestsAcrossCourtsAndBranchesRespectGlobalCustomerCapacity'
+    'BookingSqlTests.PendingLimitCountsExpiredAndExcludesOtherChannelsAndStatusesAtBoundaries'
+    'BookingSqlTests.PendingCapacityWaitsForSettingsWriterAndUsesLoweredLimit'
 )
 
 function Invoke-TestSuite([string] $Project, [string] $Suite, [string] $Filter, [string[]] $Required = @()) {

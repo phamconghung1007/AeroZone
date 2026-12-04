@@ -34,8 +34,14 @@ public sealed record BookingContact(string? Name, string? Phone, string? Notes)
 }
 
 public sealed record BookingPreview(BookingCourt Court, BookingPriceQuote Quote);
+public sealed record BookingBlockSnapshot(DateTime Start, DateTime End, decimal PricePerHour, decimal Amount);
+public sealed record BookingQuoteSnapshot(BookingTimes Times, DayType DayType, IReadOnlyList<BookingBlockSnapshot> Blocks,
+    decimal OriginalAmount, decimal DiscountPercent, decimal FinalAmount, decimal DepositPercentSnapshot, decimal DepositAmount);
+public sealed record BookingSnapshot(BookingCourt Court, BookingQuoteSnapshot Quote, int PriceRevision);
+
+/// <summary>The current persisted state of the booking, including when returned by a replay.</summary>
 public sealed record CreatedBooking(int Id, string Code, BookingStatus Status, BookingChannel Channel,
-    BookingPreview Preview, DateTime? DepositDeadlineAt, DateTime? HoldExpiresAt);
+    BookingSnapshot Snapshot, DateTime? DepositDeadlineAt, DateTime? HoldExpiresAt, bool IsReplay);
 
 /// <summary>Internal service contract. Online creation supports payment at the counter only.</summary>
 public interface IBookingService
@@ -43,7 +49,7 @@ public interface IBookingService
     Task<Result<BookingPreview>> PreviewCounterAsync(BookingSlot slot, CounterCustomerSelection customer, CancellationToken ct);
     Task<Result<BookingPreview>> PreviewOnlineAsync(BookingSlot slot, CancellationToken ct);
     Task<Result<CreatedBooking>> CreateCounterAsync(BookingSlot slot, CounterCustomerSelection customer,
-        BookingContact contact, Guid correlationId, CancellationToken ct);
+        BookingContact contact, string requestKey, Guid correlationId, CancellationToken ct);
     Task<Result<CreatedBooking>> CreateOnlinePayAtCounterAsync(BookingSlot slot, BookingContact contact,
-        Guid correlationId, CancellationToken ct);
+        string requestKey, Guid correlationId, CancellationToken ct);
 }

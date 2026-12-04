@@ -1,4 +1,5 @@
 using System.Data.Common;
+using AeroZone.Application;
 using AeroZone.Application.Abstractions;
 using AeroZone.Application.Common;
 using AeroZone.Domain;
@@ -12,17 +13,19 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using Xunit.Abstractions;
 using static AeroZone.IntegrationTests.AuthenticationSqlTests;
 
 namespace AeroZone.IntegrationTests;
 
 [Collection(SqlServerCollection.Name)]
 [Trait("Category", "SqlServer")]
-public sealed partial class BookingSqlTests(SqlServerFixture fixture)
+public sealed partial class BookingSqlTests(SqlServerFixture fixture, ITestOutputHelper output)
 {
     private static readonly DateTime Wednesday = new(2026, 12, 9);
     private static readonly BookingContact CounterContact = new("  Khách thử nghiệm  ", null, "  Ghi chú riêng  ");
     private static readonly BookingContact OnlineContact = new("Khách trực tuyến", "+84987654321", null);
+    private static string NewBookingKey() => Guid.NewGuid().ToString("N");
 
     [Fact]
     public Task AvailabilityAndPreviewUseDayNeighborsWithoutWritingOrExposingOwners() => WithScenarioAsync(async s =>
@@ -87,7 +90,7 @@ public sealed partial class BookingSqlTests(SqlServerFixture fixture)
         var service = s.Booking(s.Staff);
         var pick = new CounterCustomerSelection(s.Customer.Id);
         var slot = new BookingSlot(s.Court.Id, At(990, 1110));
-        var created = Ok(await service.CreateCounterAsync(slot, pick, CounterContact, Guid.NewGuid(), default));
+        var created = Ok(await service.CreateCounterAsync(slot, pick, CounterContact, NewBookingKey(), Guid.NewGuid(), default));
         var row = await s.Db.Bookings.AsNoTracking().SingleAsync(x => x.Id == created.Id);
         Assert.Equal("BK20261209-001", row.BookingCode);
         Assert.Equal((220000m, 10m, 198000m, 60000m), (row.OriginalAmount, row.DiscountPercent, row.FinalAmount, row.DepositAmount));
@@ -106,18 +109,18 @@ public sealed partial class BookingSqlTests(SqlServerFixture fixture)
         var rate = await s.Db.PriceRules.SingleAsync(x => x.DayType == DayType.Weekday && x.StartMinute == 360);
         rate.PricePerHour = 80001m;
         await s.Db.SaveChangesAsync();
-        var fractional = Ok(await service.CreateCounterAsync(new(s.Court.Id, At(990, 1050, 7)), pick, CounterContact, Guid.NewGuid(), default));
+        var fractional = Ok(await service.CreateCounterAsync(new(s.Court.Id, At(990, 1050, 7)), pick, CounterContact, NewBookingKey(), Guid.NewGuid(), default));
         var fractionalRow = await s.Db.Bookings.AsNoTracking().SingleAsync(x => x.Id == fractional.Id);
         Assert.Equal((100001m, 90001m, 28000m), (fractionalRow.OriginalAmount, fractionalRow.FinalAmount, fractionalRow.DepositAmount));
         await AssertBlocksAsync(s.Db, fractionalRow, [40000.5m, 60000m]);
-        var weekend = Ok(await service.CreateCounterAsync(new(s.Court.Id, At(990, 1110, 3)), pick, CounterContact, Guid.NewGuid(), default));
-        Assert.Equal((275000m, 247500m, 75000m), (weekend.Preview.Quote.OriginalAmount, weekend.Preview.Quote.FinalAmount, weekend.Preview.Quote.DepositAmount));
+        var weekend = Ok(await service.CreateCounterAsync(new(s.Court.Id, At(990, 1110, 3)), pick, CounterContact, NewBookingKey(), Guid.NewGuid(), default));
+        Assert.Equal((275000m, 247500m, 75000m), (weekend.Snapshot.Quote.OriginalAmount, weekend.Snapshot.Quote.FinalAmount, weekend.Snapshot.Quote.DepositAmount));
         await s.SetSettingsAsync(("DepositPercent", "0"), ("FreeCancelHours", "48"), ("NoShowGraceMinutes", "45"), ("BankTransferGraceMinutes", "20"));
         var tier = await s.Db.MembershipTiers.SingleAsync(x => x.Id == s.Customer.MembershipTierId);
         tier.DiscountPercent = 5m;
         s.Customer.FullName = "Thay đổi hồ sơ";
         await s.Db.SaveChangesAsync();
-        var zero = Ok(await service.CreateCounterAsync(new(s.Court.Id, At(990, 1050, 14)), pick, CounterContact, Guid.NewGuid(), default));
+        var zero = Ok(await service.CreateCounterAsync(new(s.Court.Id, At(990, 1050, 14)), pick, CounterContact, NewBookingKey(), Guid.NewGuid(), default));
         var zeroRow = await s.Db.Bookings.AsNoTracking().SingleAsync(x => x.Id == zero.Id);
         Assert.Equal((BookingStatus.Confirmed, 0m, 5m, 0m, 48, 45, 20),
             (zeroRow.Status, zeroRow.DepositAmount, zeroRow.DiscountPercent, zeroRow.DepositPercentSnapshot,
@@ -134,7 +137,7 @@ public sealed partial class BookingSqlTests(SqlServerFixture fixture)
             Assert.Equal(s.Branch.Id, x.ActorBranchId);
             Assert.DoesNotContain("Ghi chú riêng", x.NewValues);
             Assert.DoesNotContain("Khách thử nghiệm", x.NewValues);
-            Assert.Null(x.RequestKey);
+            Assert.True(BookingRequest.IsValidKey(x.RequestKey));
         });
         await AssertNoLedgerAsync(s.Db);
     });
@@ -145,18 +148,18 @@ public sealed partial class BookingSqlTests(SqlServerFixture fixture)
         var slot = new BookingSlot(s.OtherCourt.Id, At(540, 600));
         s.Clock.Now = new(Wednesday.AddHours(8).AddMinutes(30).AddSeconds(1), TimeSpan.FromHours(7));
         var customer = s.Booking(s.CustomerUser, claimCustomer: int.MaxValue);
-        Assert.Equal("BKG_FORBIDDEN", (await s.Booking(s.Staff).CreateOnlinePayAtCounterAsync(slot, OnlineContact, Guid.NewGuid(), default)).Error?.Code);
-        Assert.Equal("BKG_FORBIDDEN", (await customer.CreateCounterAsync(slot, new(s.Customer.Id), CounterContact, Guid.NewGuid(), default)).Error?.Code);
-        Assert.Equal("BKG_PAST", (await customer.CreateOnlinePayAtCounterAsync(slot, OnlineContact, Guid.NewGuid(), default)).Error?.Code);
+        Assert.Equal("BKG_FORBIDDEN", (await s.Booking(s.Staff).CreateOnlinePayAtCounterAsync(slot, OnlineContact, NewBookingKey(), Guid.NewGuid(), default)).Error?.Code);
+        Assert.Equal("BKG_FORBIDDEN", (await customer.CreateCounterAsync(slot, new(s.Customer.Id), CounterContact, NewBookingKey(), Guid.NewGuid(), default)).Error?.Code);
+        Assert.Equal("BKG_PAST", (await customer.CreateOnlinePayAtCounterAsync(slot, OnlineContact, NewBookingKey(), Guid.NewGuid(), default)).Error?.Code);
         s.Clock.Now = s.Clock.Now.AddSeconds(-1).AddMilliseconds(999);
-        Assert.Equal("BKG_CONTACT_REQUIRED", (await customer.CreateOnlinePayAtCounterAsync(slot, OnlineContact with { Phone = null }, Guid.NewGuid(), default)).Error?.Code);
-        Assert.Equal("BKG_CONTACT_REQUIRED", (await customer.CreateOnlinePayAtCounterAsync(slot, OnlineContact with { Name = " " }, Guid.NewGuid(), default)).Error?.Code);
+        Assert.Equal("BKG_CONTACT_REQUIRED", (await customer.CreateOnlinePayAtCounterAsync(slot, OnlineContact with { Phone = null }, NewBookingKey(), Guid.NewGuid(), default)).Error?.Code);
+        Assert.Equal("BKG_CONTACT_REQUIRED", (await customer.CreateOnlinePayAtCounterAsync(slot, OnlineContact with { Name = " " }, NewBookingKey(), Guid.NewGuid(), default)).Error?.Code);
         foreach (var bad in new[] { OnlineContact with { Phone = "09invalid" }, OnlineContact with { Name = new string('x', 101) },
                      OnlineContact with { Notes = new string('x', 501) } })
-            Assert.Equal("VAL_FORMAT", (await customer.CreateOnlinePayAtCounterAsync(slot, bad, Guid.NewGuid(), default)).Error?.Code);
+            Assert.Equal("VAL_FORMAT", (await customer.CreateOnlinePayAtCounterAsync(slot, bad, NewBookingKey(), Guid.NewGuid(), default)).Error?.Code);
         Assert.Empty(await s.Db.Bookings.ToArrayAsync());
         Assert.Empty(await s.Db.BookingCodeSequences.ToArrayAsync());
-        var created = Ok(await customer.CreateOnlinePayAtCounterAsync(slot, OnlineContact, Guid.NewGuid(), default));
+        var created = Ok(await customer.CreateOnlinePayAtCounterAsync(slot, OnlineContact, NewBookingKey(), Guid.NewGuid(), default));
         var row = await s.Db.Bookings.AsNoTracking().SingleAsync(x => x.Id == created.Id);
         Assert.Equal((s.Customer.Id, s.CustomerUser.Id, s.OtherCourt.Id), (row.CustomerId, row.CreatedByUserId!.Value, row.CourtId));
         Assert.Equal((BookingStatus.Pending, BookingChannel.Online), (row.Status, row.Channel));
@@ -173,11 +176,11 @@ public sealed partial class BookingSqlTests(SqlServerFixture fixture)
         Assert.Equal(s.Customer.PhoneNumber, profile.PhoneNumber);
         Assert.Equal(s.Customer.PhoneVerifiedAt, profile.PhoneVerifiedAt);
         Assert.Equal(s.CustomerUser.SecurityStamp, await s.Db.Users.Where(x => x.Id == s.CustomerUser.Id).Select(x => x.SecurityStamp).SingleAsync());
-        var later = Ok(await customer.CreateOnlinePayAtCounterAsync(new(s.OtherCourt.Id, At(540, 600, 1)), OnlineContact, Guid.NewGuid(), default));
+        var later = Ok(await customer.CreateOnlinePayAtCounterAsync(new(s.OtherCourt.Id, At(540, 600, 1)), OnlineContact, NewBookingKey(), Guid.NewGuid(), default));
         Assert.Equal(Wednesday.AddHours(10).AddMinutes(30), later.DepositDeadlineAt);
         Assert.Equal(later.DepositDeadlineAt, later.HoldExpiresAt);
         await s.SetSettingsAsync(("DepositPercent", "0"));
-        var zero = Ok(await customer.CreateOnlinePayAtCounterAsync(new(s.OtherCourt.Id, At(540, 600, 2)), OnlineContact, Guid.NewGuid(), default));
+        var zero = Ok(await customer.CreateOnlinePayAtCounterAsync(new(s.OtherCourt.Id, At(540, 600, 2)), OnlineContact, NewBookingKey(), Guid.NewGuid(), default));
         Assert.Equal(BookingStatus.Confirmed, zero.Status);
         var zeroRow = await s.Db.Bookings.AsNoTracking().SingleAsync(x => x.Id == zero.Id);
         Assert.Null(zeroRow.DepositDeadlineAt);
@@ -205,15 +208,15 @@ public sealed partial class BookingSqlTests(SqlServerFixture fixture)
         Assert.False((await s.Customers(s.Staff).FindAsync(other.Id, default)).IsSuccess);
         var proof = new CounterCustomerSelection(other.Id, staffProof);
         Assert.True((await service.PreviewCounterAsync(slot, proof, default)).IsSuccess);
-        Assert.Equal("BKG_FORBIDDEN", (await service.CreateCounterAsync(slot with { CourtId = s.OtherCourt.Id }, proof, CounterContact, Guid.NewGuid(), default)).Error?.Code);
+        Assert.Equal("BKG_FORBIDDEN", (await service.CreateCounterAsync(slot with { CourtId = s.OtherCourt.Id }, proof, CounterContact, NewBookingKey(), Guid.NewGuid(), default)).Error?.Code);
         other.PhoneNumber = "0900000092";
         await s.Db.SaveChangesAsync();
-        Assert.Equal("BKG_FORBIDDEN", (await service.CreateCounterAsync(slot, proof, CounterContact, Guid.NewGuid(), default)).Error?.Code);
+        Assert.Equal("BKG_FORBIDDEN", (await service.CreateCounterAsync(slot, proof, CounterContact, NewBookingKey(), Guid.NewGuid(), default)).Error?.Code);
         key = Guid.NewGuid();
         staffProof = Ok(await s.Customers(s.Staff).LookupAsync(other.PhoneNumber, key, default)).BookingSelectionProof;
         Assert.NotNull(staffProof);
         proof = new(other.Id, staffProof);
-        Assert.True((await service.CreateCounterAsync(slot, proof, CounterContact, Guid.NewGuid(), default)).IsSuccess);
+        Assert.True((await service.CreateCounterAsync(slot, proof, CounterContact, NewBookingKey(), Guid.NewGuid(), default)).IsSuccess);
         Assert.True((await service.PreviewCounterAsync(slot with { Times = At(540, 600, 1) }, selection, default)).IsSuccess);
         var manager = await s.Db.Users.SingleAsync(x => x.Username == "manager1");
         Assert.True((await s.Booking(manager).PreviewCounterAsync(slot with { Times = At(540, 600, 1) }, selection, default)).IsSuccess);
@@ -296,7 +299,7 @@ public sealed partial class BookingSqlTests(SqlServerFixture fixture)
     {
         var service = s.Booking(s.Admin);
         var pick = new CounterCustomerSelection(s.Customer.Id);
-        Task<Result<CreatedBooking>> Book(int court, int days) => service.CreateCounterAsync(new(court, At(540, 600, days)), pick, CounterContact, Guid.NewGuid(), default);
+        Task<Result<CreatedBooking>> Book(int court, int days) => service.CreateCounterAsync(new(court, At(540, 600, days)), pick, CounterContact, NewBookingKey(), Guid.NewGuid(), default);
         Assert.Equal("BK20261209-001", Ok(await Book(s.Court.Id, 0)).Code);
         Assert.Equal("BK20261209-002", Ok(await Book(s.OtherCourt.Id, 0)).Code);
         Assert.Equal("BK20261210-001", Ok(await Book(s.Court.Id, 1)).Code);
@@ -327,7 +330,7 @@ public sealed partial class BookingSqlTests(SqlServerFixture fixture)
             await s.Db.SaveChangesAsync();
         }
         var result = await s.Booking(s.Staff, interceptor: new SqlFailureAfterSave(save)).CreateCounterAsync(
-            new(s.Court.Id, At(540, 600)), new(s.Customer.Id), CounterContact, Guid.NewGuid(), default);
+            new(s.Court.Id, At(540, 600)), new(s.Customer.Id), CounterContact, NewBookingKey(), Guid.NewGuid(), default);
         Assert.Equal("BKG_INVALID_STATE", result.Error?.Code);
         Assert.Empty(await s.Db.Bookings.ToArrayAsync());
         Assert.Empty(await s.Db.BookingPriceDetails.ToArrayAsync());
@@ -336,7 +339,9 @@ public sealed partial class BookingSqlTests(SqlServerFixture fixture)
             Assert.Empty(sequences);
         else
             Assert.Equal(9, Assert.Single(sequences).LastSequence);
-        Assert.Equal(AuditOutcome.Failed, (await s.Db.AuditLogs.SingleAsync(x => x.Action == "Booking.Created")).Outcome);
+        var failure = await s.Db.AuditLogs.SingleAsync(x => x.Action == "Booking.Created");
+        Assert.Equal(AuditOutcome.Failed, failure.Outcome);
+        Assert.Null(failure.RequestKey);
         var profile = await s.Db.Customers.AsNoTracking().SingleAsync(x => x.Id == s.Customer.Id);
         Assert.Equal((s.Customer.PhoneNumber, s.Customer.PhoneVerifiedAt, s.Customer.UserId, s.Customer.TotalPoints),
             (profile.PhoneNumber, profile.PhoneVerifiedAt, profile.UserId, profile.TotalPoints));
@@ -363,12 +368,12 @@ public sealed partial class BookingSqlTests(SqlServerFixture fixture)
         await s.Db.SaveChangesAsync();
         var service = s.Booking(s.Staff);
         var slot = new BookingSlot(s.Court.Id, At(540, 600));
-        Assert.Equal("PRC_NOT_COVERED", (await service.CreateCounterAsync(slot, new(s.Customer.Id), CounterContact, Guid.NewGuid(), default)).Error?.Code);
+        Assert.Equal("PRC_NOT_COVERED", (await service.CreateCounterAsync(slot, new(s.Customer.Id), CounterContact, NewBookingKey(), Guid.NewGuid(), default)).Error?.Code);
         Assert.Empty(await s.Db.BookingCodeSequences.ToArrayAsync());
         invalid.IsActive = true;
         await s.Db.SaveChangesAsync();
-        Assert.True((await service.CreateCounterAsync(slot, new(s.Customer.Id), CounterContact, Guid.NewGuid(), default)).IsSuccess);
-        Assert.True((await service.CreateCounterAsync(slot with { Times = At(600, 660) }, new(s.Customer.Id), CounterContact, Guid.NewGuid(), default)).IsSuccess);
+        Assert.True((await service.CreateCounterAsync(slot, new(s.Customer.Id), CounterContact, NewBookingKey(), Guid.NewGuid(), default)).IsSuccess);
+        Assert.True((await service.CreateCounterAsync(slot with { Times = At(600, 660) }, new(s.Customer.Id), CounterContact, NewBookingKey(), Guid.NewGuid(), default)).IsSuccess);
         await using var connection = new SqlConnection(s.Runtime);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();

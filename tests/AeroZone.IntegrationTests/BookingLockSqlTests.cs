@@ -38,7 +38,7 @@ public sealed partial class BookingSqlTests
         {
             await lifecycle.Entered.Task.WaitAsync(ct);
             var create = s.Booking(s.Staff, interceptor: observation).CreateCounterAsync(
-                new(s.Court.Id, At(540, 600)), new(s.Customer.Id), CounterContact, Guid.NewGuid(), ct);
+                new(s.Court.Id, At(540, 600)), new(s.Customer.Id), CounterContact, NewBookingKey(), Guid.NewGuid(), ct);
             await WaitForSqlLockAsync(s, observation, ct);
             lifecycle.Release.TrySetResult();
             Assert.True((await writer).IsSuccess);
@@ -90,10 +90,10 @@ public sealed partial class BookingSqlTests
         }
         await s.Db.SaveChangesAsync(ct);
         var observation = new ObserveLock(resource);
-        var create = s.Booking(s.Staff, interceptor: observation).CreateCounterAsync(slot, pick, CounterContact, Guid.NewGuid(), ct);
+        var create = s.Booking(s.Staff, interceptor: observation).CreateCounterAsync(slot, pick, CounterContact, NewBookingKey(), Guid.NewGuid(), ct);
         await WaitForSqlLockAsync(s, observation, ct);
         await transaction.CommitAsync(ct);
-        var quote = Ok(await create).Preview.Quote;
+        var quote = Ok(await create).Snapshot.Quote;
         Assert.Equal(kind switch { "Tier" => (220000m, 187000m, 57000m), "Price" => (250000m, 225000m, 68000m),
             _ => (220000m, 198000m, 0m) }, (quote.OriginalAmount, quote.FinalAmount, quote.DepositAmount));
     });
@@ -109,7 +109,7 @@ public sealed partial class BookingSqlTests
         await LockAsync(s.Db, [key], ct);
         var observation = new ObserveLock(key);
         var create = s.Booking(s.CustomerUser, interceptor: observation).CreateOnlinePayAtCounterAsync(
-            new(s.OtherCourt.Id, At(540, 600)), OnlineContact, Guid.NewGuid(), ct);
+            new(s.OtherCourt.Id, At(540, 600)), OnlineContact, NewBookingKey(), Guid.NewGuid(), ct);
         await WaitForSqlLockAsync(s, observation, ct);
         s.Clock.Now = s.Clock.Now.AddSeconds(1);
         await transaction.CommitAsync(ct);
@@ -156,7 +156,7 @@ public sealed partial class BookingSqlTests
         await LockAsync(s.Db, [key], ct);
         var observation = new ObserveLock(key);
         var create = s.Booking(s.CustomerUser, interceptor: observation).CreateOnlinePayAtCounterAsync(
-            new(s.OtherCourt.Id, At(540, 600)), OnlineContact, Guid.NewGuid(), ct);
+            new(s.OtherCourt.Id, At(540, 600)), OnlineContact, NewBookingKey(), Guid.NewGuid(), ct);
         await WaitForSqlLockAsync(s, observation, ct);
         s.Clock.Now = s.Clock.Now.AddMilliseconds(1999);
         await transaction.CommitAsync(ct);
@@ -180,13 +180,13 @@ public sealed partial class BookingSqlTests
         var beforeCommit = new HoldAfterSave(4);
         var slot = new BookingSlot(s.Court.Id, At(540, 600));
         var first = s.Booking(s.Staff, interceptor: beforeCommit).CreateCounterAsync(
-            slot, new(s.Customer.Id), CounterContact, Guid.NewGuid(), ct);
+            slot, new(s.Customer.Id), CounterContact, NewBookingKey(), Guid.NewGuid(), ct);
         try
         {
             await beforeCommit.Entered.Task.WaitAsync(ct);
             var observation = new ObserveLock(ManagementStore.Resource("Court", s.Court.Id));
             var second = s.Booking(secondStaff, interceptor: observation).CreateCounterAsync(
-                slot, new(secondCustomer.Id), CounterContact, Guid.NewGuid(), ct);
+                slot, new(secondCustomer.Id), CounterContact, NewBookingKey(), Guid.NewGuid(), ct);
             await WaitForSqlLockAsync(s, observation, ct);
             beforeCommit.Release.TrySetResult();
             Assert.Equal("BK20261209-001", Ok(await first).Code);
@@ -201,6 +201,21 @@ public sealed partial class BookingSqlTests
         Assert.Equal(1, (await s.Db.BookingCodeSequences.SingleAsync(ct)).LastSequence);
         Assert.Equal(2, await s.Db.BookingPriceDetails.CountAsync(ct));
         Assert.Single(await s.Db.AuditLogs.Where(x => x.Action == "Booking.Created" && x.Outcome == AuditOutcome.Succeeded).ToArrayAsync(ct));
+
+        await using var maintenance = new SqlConnection(s.Db.Database.GetConnectionString());
+        await maintenance.OpenAsync(ct);
+        await using var plan = maintenance.CreateCommand();
+        plan.CommandText = """
+            SELECT COUNT(*) FROM sys.dm_exec_query_stats AS stats
+            CROSS APPLY sys.dm_exec_sql_text(stats.sql_handle) AS txt
+            CROSS APPLY sys.dm_exec_query_plan(stats.plan_handle) AS qp
+            WHERE qp.dbid = DB_ID() AND txt.text LIKE N'%READCOMMITTEDLOCK, FORCESEEK%'
+              AND qp.query_plan.exist('
+                  declare default element namespace "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+                  //RelOp[@PhysicalOp="Index Seek"]/IndexScan/Object[@Index="[UX_AuditLogs_ActorKey_Operation_RequestKey]"]
+              ') = 1;
+            """;
+        Assert.True((int)(await plan.ExecuteScalarAsync(ct))! > 0, "Expected a receipt index seek in the executed SQL plan.");
     });
 
     [Fact]
@@ -214,13 +229,15 @@ public sealed partial class BookingSqlTests
         // Use a different authenticated user/customer for the online request.
         var otherUser = await s.Db.Users.SingleAsync(x => x.Id == another.UserId, ct);
         var beforeInsert = new HoldAfterSave(1);
+        var firstKey = NewBookingKey();
+        var secondKey = NewBookingKey();
         var first = s.Booking(s.Admin, interceptor: beforeInsert).CreateCounterAsync(
-            firstSlot, new(s.Customer.Id), CounterContact, Guid.NewGuid(), ct);
+            firstSlot, new(s.Customer.Id), CounterContact, firstKey, Guid.NewGuid(), ct);
         try
         {
             await beforeInsert.Entered.Task.WaitAsync(ct);
             var observation = new ObserveLock("AeroZone:BookingCodeSequence:20261209");
-            var second = s.Booking(otherUser, interceptor: observation).CreateOnlinePayAtCounterAsync(otherSlot, OnlineContact, Guid.NewGuid(), ct);
+            var second = s.Booking(otherUser, interceptor: observation).CreateOnlinePayAtCounterAsync(otherSlot, OnlineContact, secondKey, Guid.NewGuid(), ct);
             await WaitForSqlLockAsync(s, observation, ct);
             beforeInsert.Release.TrySetResult();
             var left = await first;
@@ -230,12 +247,12 @@ public sealed partial class BookingSqlTests
             if (!left.IsSuccess)
             {
                 Assert.Equal("BKG_CONCURRENCY", left.Error.Code);
-                left = await s.Booking(s.Admin).CreateCounterAsync(firstSlot, new(s.Customer.Id), CounterContact, Guid.NewGuid(), ct);
+                left = await s.Booking(s.Admin).CreateCounterAsync(firstSlot, new(s.Customer.Id), CounterContact, firstKey, Guid.NewGuid(), ct);
             }
             if (!right.IsSuccess)
             {
                 Assert.Equal("BKG_CONCURRENCY", right.Error.Code);
-                right = await s.Booking(otherUser).CreateOnlinePayAtCounterAsync(otherSlot, OnlineContact, Guid.NewGuid(), ct);
+                right = await s.Booking(otherUser).CreateOnlinePayAtCounterAsync(otherSlot, OnlineContact, secondKey, Guid.NewGuid(), ct);
             }
             Assert.Equal(new[] { "BK20261209-001", "BK20261209-002" }, new[] { Ok(left).Code, Ok(right).Code }.Order());
         }

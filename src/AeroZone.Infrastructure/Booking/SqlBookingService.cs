@@ -9,18 +9,21 @@ using AeroZone.Infrastructure.Management;
 using AeroZone.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using static AeroZone.Infrastructure.Bookings.BookingReceipts;
 using static AeroZone.Infrastructure.Bookings.BookingReads;
 using static AeroZone.Infrastructure.Security.SqlAuthenticationService;
 
 namespace AeroZone.Infrastructure.Bookings;
 
 internal sealed class SqlBookingService(ManagementStore store, ICurrentUser current, IClock clock,
-    ExactPhoneSelectionProofs selectionProofs) : IBookingService
+    ExactPhoneSelectionProofs selectionProofs, ILogger<SqlBookingService>? logger = null) : IBookingService
 {
     private const string Action = "Booking.Created";
     private const int MaximumSequence = 999_999_999;
     private static readonly Error Concurrency = new("BKG_CONCURRENCY", "Khung giờ vừa thay đổi. Vui lòng kiểm tra lại.");
     private static readonly Error WriteFailed = new("BKG_INVALID_STATE", "Chưa thể lưu đơn đặt sân.");
+    private static readonly Error PendingLimit = new("BKG_PENDING_LIMIT", "Bạn đã đạt giới hạn đơn đặt trực tuyến đang chờ cọc.");
 
     public Task<Result<BookingPreview>> PreviewCounterAsync(BookingSlot slot, CounterCustomerSelection customer, CancellationToken ct) =>
         PreviewAsync(slot, customer, BookingChannel.Counter, ct);
@@ -29,12 +32,12 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
         PreviewAsync(slot, null, BookingChannel.Online, ct);
 
     public Task<Result<CreatedBooking>> CreateCounterAsync(BookingSlot slot, CounterCustomerSelection customer,
-        BookingContact contact, Guid correlationId, CancellationToken ct) =>
-        CreateAsync(slot, customer, contact, BookingChannel.Counter, correlationId, ct);
+        BookingContact contact, string requestKey, Guid correlationId, CancellationToken ct) =>
+        CreateAsync(slot, customer, contact, BookingChannel.Counter, requestKey, correlationId, ct);
 
     public Task<Result<CreatedBooking>> CreateOnlinePayAtCounterAsync(BookingSlot slot, BookingContact contact,
-        Guid correlationId, CancellationToken ct) =>
-        CreateAsync(slot, null, contact, BookingChannel.Online, correlationId, ct);
+        string requestKey, Guid correlationId, CancellationToken ct) =>
+        CreateAsync(slot, null, contact, BookingChannel.Online, requestKey, correlationId, ct);
 
     private async Task<Result<BookingPreview>> PreviewAsync(BookingSlot slot, CounterCustomerSelection? selection,
         BookingChannel channel, CancellationToken ct)
@@ -68,84 +71,164 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
     }
 
     private async Task<Result<CreatedBooking>> CreateAsync(BookingSlot slot, CounterCustomerSelection? selection,
-        BookingContact contact, BookingChannel channel, Guid correlationId, CancellationToken ct)
+        BookingContact contact, BookingChannel channel, string requestKey, Guid correlationId, CancellationToken ct)
     {
-        Result<CreatedBooking> result;
-        var commitStarted = false;
-        try
+        ct.ThrowIfCancellationRequested();
+        var validated = !ValidSlot(slot, selection, channel) ? Result<BookingContact>.Fail(Invalid)
+            : !BookingRequest.IsValidKey(requestKey) ? Result<BookingContact>.Fail(new Error("VAL_FORMAT",
+                "Khóa yêu cầu phải gồm 1–64 chữ cái thường ASCII hoặc chữ số.", nameof(requestKey)))
+            : BookingRequest.ValidateInterval(slot.Times) is { } invalidTime ? Result<BookingContact>.Fail(invalidTime)
+            : ValidateContact(contact, channel);
+        var result = validated.Data is { } snapshot ? await ExecuteAsync(snapshot) : Result<CreatedBooking>.Fail(validated.Error!);
+        if (result.Error is { } failure && failure != OutcomeUnknown)
         {
-            result = await CreateInTransactionAsync();
-        }
-        catch (Exception error) when (!commitStarted && !ct.IsCancellationRequested && error is DbUpdateException or SqlException)
-        {
-            var sql = (error as SqlException) ?? error.InnerException as SqlException;
-            result = Result<CreatedBooking>.Fail(sql?.Number is 1205 or 1222 or 2601 or 2627 or 51020 ? Concurrency : WriteFailed);
-        }
-
-        if (result.Error is { } failure)
-        {
-            await using var auditDb = await store.OpenAsync(ct);
-            var actor = current.Identity is { } identity
-                ? await auditDb.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == identity.Id, ct) : null;
-            store.Record(auditDb, actor, Action, null, correlationId, after: new { Reason = failure.Code },
-                outcome: failure == Forbidden ? AuditOutcome.Denied : AuditOutcome.Failed, now: LocalSecond(clock.Now));
-            await auditDb.SaveChangesAsync(ct);
+            try
+            {
+                await using var auditDb = await store.OpenAsync(ct);
+                var actor = current.Identity is { } identity
+                    ? await auditDb.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == identity.Id, ct) : null;
+                store.Record(auditDb, actor, Action, null, correlationId, after: new { Reason = failure.Code },
+                    outcome: failure == Forbidden ? AuditOutcome.Denied : AuditOutcome.Failed, now: LocalSecond(clock.Now));
+                await auditDb.SaveChangesAsync(ct);
+            }
+            catch (Exception error) when (!ct.IsCancellationRequested && BookingSqlFailures.IsDatabaseFailure(error))
+            {
+                logger?.LogWarning("Could not record the final denial or failure of a booking request.");
+            }
         }
         return result;
 
-        async Task<Result<CreatedBooking>> CreateInTransactionAsync()
+        async Task<Result<CreatedBooking>> ExecuteAsync(BookingContact snapshot)
         {
-            if (!ValidSlot(slot, selection, channel))
-                return Result<CreatedBooking>.Fail(Invalid);
-            await using var db = await store.OpenAsync(ct);
-            var identity = current.Identity;
-            if (identity is null ||
-                (channel == BookingChannel.Online ? identity.Role != Role.Customer :
-                    identity.Role is not (Role.Admin or Role.Manager or Role.Staff)))
-                return Result<CreatedBooking>.Fail(Forbidden);
+            string? expectedHash = null;
+            for (var retry = 0; ; retry++)
+            {
+                var commitStarted = false;
+                try
+                {
+                    return await AttemptAsync(snapshot, () => commitStarted = true);
+                }
+                catch (Exception error) when (!ct.IsCancellationRequested && commitStarted && BookingSqlFailures.IsUncertainCommit(error))
+                {
+                    logger?.LogWarning("Booking commit acknowledgement was not confirmed. Looking for the durable receipt.");
+                    return await RecoverAsync(snapshot);
+                }
+                catch (Exception error) when (!ct.IsCancellationRequested && BookingSqlFailures.IsReceiptDuplicate(error))
+                {
+                    return await RecoverAsync(snapshot);
+                }
+                catch (Exception error) when (!ct.IsCancellationRequested && BookingSqlFailures.IsDatabaseFailure(error))
+                {
+                    if (!BookingSqlFailures.IsTransient(error))
+                        return Result<CreatedBooking>.Fail(WriteFailed);
+                    if (retry == BookingSqlFailures.MaximumRetries)
+                        return Result<CreatedBooking>.Fail(Concurrency);
+                    logger?.LogWarning("Retrying booking creation after a rolled-back SQL attempt.");
+                    await Task.Delay(BookingSqlFailures.Backoff(retry), ct);
+                }
+            }
 
-            // Candidate IDs are read before the transaction, and confer no authorization.
-            var limitedToBranch = identity.Role is Role.Manager or Role.Staff;
-            var branchId = await db.Courts.AsNoTracking().Where(x => x.Id == slot.CourtId &&
-                    (!limitedToBranch || x.BranchId == identity.BranchId))
-                .Select(x => (int?)x.BranchId).SingleOrDefaultAsync(ct);
-            if (branchId is null)
-                return Result<CreatedBooking>.Fail(limitedToBranch ? Forbidden : Unavailable);
-            var customerId = channel == BookingChannel.Online
-                ? await OwnedCustomer(db, identity.Id).Select(x => (int?)x.Id).SingleOrDefaultAsync(ct)
-                : selection!.CustomerId;
-            if (customerId is null)
-                return Result<CreatedBooking>.Fail(Forbidden);
+            async Task<Result<CreatedBooking>> AttemptAsync(BookingContact data, Action markCommit)
+            {
+                // Candidate IDs are read without a Serializable row lock before the ordered application locks.
+                var identity = current.Identity;
+                if (!AllowedChannel(identity, channel))
+                    return Result<CreatedBooking>.Fail(Forbidden);
+                await using var db = await store.OpenAsync(ct);
+                var limitedToBranch = identity!.Role is Role.Manager or Role.Staff;
+                var branchId = await db.Courts.AsNoTracking().Where(x => x.Id == slot.CourtId &&
+                        (!limitedToBranch || x.BranchId == identity.BranchId))
+                    .Select(x => (int?)x.BranchId).SingleOrDefaultAsync(ct);
+                var customerId = await CandidateCustomerAsync(db, identity.Id, selection, channel, ct);
+                if (customerId is null)
+                    return Result<CreatedBooking>.Fail(Forbidden);
+                var hash = BookingRequest.Hash(slot, customerId.Value, channel, data);
+                expectedHash ??= hash;
+                if (!string.Equals(expectedHash, hash, StringComparison.Ordinal))
+                    return Result<CreatedBooking>.Fail(Forbidden);
+                var scope = ReceiptScope.Create(identity.Id, requestKey, hash);
+                await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+                await LockConfigurationAsync(db, ct);
+                await LockAsync(db, [scope.Resource], ct);
+                await LockAsync(db, [ManagementStore.Resource("User", identity.Id)], ct);
+                var actor = await ActorAsync(store, db, channel, LocalSecond(clock.Now), ct);
+                if (actor is null || actor.Id != identity.Id)
+                    return Result<CreatedBooking>.Fail(Forbidden);
+                if (await FindAsync(db, actor, scope, ct) is { } existing)
+                    return existing;
+                if (branchId is null)
+                    return Result<CreatedBooking>.Fail(limitedToBranch ? Forbidden : Unavailable);
+                var created = await CreateInTransactionAsync(db, actor, scope, branchId.Value, customerId.Value, data);
+                if (created.IsSuccess)
+                {
+                    markCommit();
+                    await transaction.CommitAsync(ct);
+                }
+                return created;
+            }
 
-            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-            await LockConfigurationAsync(db, ct);
-            await LockAsync(db, [ManagementStore.Resource("User", identity.Id)], ct);
-            await LockAsync(db, [ManagementStore.Resource("Branch", branchId.Value)], ct, shared: true);
-            await LockAsync(db, [ManagementStore.Resource("Customer", customerId.Value)], ct);
+            async Task<Result<CreatedBooking>> RecoverAsync(BookingContact data)
+            {
+                for (var retry = 0; ; retry++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var identity = current.Identity;
+                        if (!AllowedChannel(identity, channel))
+                            return Result<CreatedBooking>.Fail(Forbidden);
+                        await using var db = await store.OpenAsync(ct);
+                        var customerId = await CandidateCustomerAsync(db, identity!.Id, selection, channel, ct);
+                        if (customerId is null)
+                            return Result<CreatedBooking>.Fail(Forbidden);
+                        var hash = BookingRequest.Hash(slot, customerId.Value, channel, data);
+                        if (!string.Equals(expectedHash, hash, StringComparison.Ordinal))
+                            return Result<CreatedBooking>.Fail(Forbidden);
+                        var scope = ReceiptScope.Create(identity.Id, requestKey, hash);
+                        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+                        await LockAsync(db, [scope.Resource], ct);
+                        await LockAsync(db, [ManagementStore.Resource("User", identity.Id)], ct);
+                        var actor = await ActorAsync(store, db, channel, LocalSecond(clock.Now), ct);
+                        if (actor is null || actor.Id != identity.Id)
+                            return Result<CreatedBooking>.Fail(Forbidden);
+                        return await FindAsync(db, actor, scope, ct) ?? Result<CreatedBooking>.Fail(OutcomeUnknown);
+                    }
+                    catch (Exception error) when (!ct.IsCancellationRequested && BookingSqlFailures.IsDatabaseFailure(error))
+                    {
+                        if (!BookingSqlFailures.IsTransient(error) || retry == BookingSqlFailures.MaximumRecoveryRetries)
+                            return Result<CreatedBooking>.Fail(OutcomeUnknown);
+                        await Task.Delay(BookingSqlFailures.Backoff(retry), ct);
+                    }
+                }
+            }
+        }
+
+        async Task<Result<CreatedBooking>> CreateInTransactionAsync(AppDbContext db, User actor, ReceiptScope scope,
+            int branchId, int customerId, BookingContact snapshot)
+        {
+            await LockAsync(db, [ManagementStore.Resource("Branch", branchId)], ct, shared: true);
+            await LockAsync(db, [ManagementStore.Resource("Customer", customerId)], ct);
             await LockAsync(db, [ManagementStore.Resource("Court", slot.CourtId)], ct);
 
-            var now = clock.Now;
-            var actor = await ActorAsync(store, db, channel, LocalSecond(now), ct);
-            if (actor is null || actor.Id != identity.Id ||
-                channel == BookingChannel.Counter && !ManagementStore.InBranch(actor, branchId.Value))
+            if (channel == BookingChannel.Counter && !ManagementStore.InBranch(actor, branchId))
                 return Result<CreatedBooking>.Fail(Forbidden);
             var court = await Courts(db, actor, branchId, slot.CourtId).SingleOrDefaultAsync(ct);
             if (court is null)
                 return Result<CreatedBooking>.Fail(Unavailable);
             var customer = await ReadCustomerAsync(db, actor, selection, channel, clock.Now, ct);
-            if (customer is null || customer.Id != customerId.Value)
+            if (customer is null || customer.Id != customerId)
                 return Result<CreatedBooking>.Fail(Forbidden);
             var settings = await SettingsAsync(db, ct);
             if (settings is null)
                 return Result<CreatedBooking>.Fail(InvalidSettings);
-            var validatedContact = ValidateContact(contact, channel);
-            if (validatedContact.Data is not { } snapshot)
-                return Result<CreatedBooking>.Fail(validatedContact.Error!);
-
             var priced = await QuoteAsync(db, slot, court, customer, settings, clock.Now, channel, ct);
             if (priced.Data is not { } preview)
                 return Result<CreatedBooking>.Fail(priced.Error!);
             var quote = preview.Quote;
+            if (channel == BookingChannel.Online && quote.DepositAmount > 0 &&
+                await db.Bookings.CountAsync(b => b.CustomerId == customerId && b.Channel == BookingChannel.Online &&
+                    b.Status == BookingStatus.Pending, ct) >= settings.MaxPendingPerCustomer)
+                return Result<CreatedBooking>.Fail(PendingLimit);
 
             var date = quote.Interval.OperatingDate;
             var dateKey = date.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
@@ -180,20 +263,26 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
                 Amount = x.Amount, Revision = 1, IsCurrent = true
             }));
             await db.SaveChangesAsync(ct);
-            store.Record(db, actor, Action, booking.Id, correlationId, after: new
+            var audit = store.Record(db, actor, Action, booking.Id, correlationId, after: new
             {
                 booking.BookingCode, booking.CourtId, BranchId = court.BranchId, booking.StartTime, booking.EndTime,
                 Status = booking.Status.ToString(), Channel = channel.ToString(), booking.FinalAmount, booking.DepositAmount
             }, now: createdAt);
+            scope.Attach(audit, booking.Id);
             await db.SaveChangesAsync(ct);
 
-            // An ambiguous commit cannot be retried safely until a receipt exists.
-            commitStarted = true;
-            await transaction.CommitAsync(ct);
-            return Result<CreatedBooking>.Ok(new(booking.Id, booking.BookingCode, booking.Status, channel,
-                preview, booking.DepositDeadlineAt, booking.HoldExpiresAt));
+            return Result<CreatedBooking>.Ok(Snapshot(booking, court, quote.Blocks.Select(block =>
+                new BookingBlockSnapshot(block.Start, block.End, block.PricePerHour, block.Amount)), isReplay: false));
         }
     }
+
+    private static bool AllowedChannel(CurrentUserIdentity? user, BookingChannel channel) => channel == BookingChannel.Online
+        ? user is { Role: Role.Customer } : user is { Role: Role.Admin or Role.Manager or Role.Staff };
+
+    private static Task<int?> CandidateCustomerAsync(AppDbContext db, int actorId, CounterCustomerSelection? selection,
+        BookingChannel channel, CancellationToken ct) => channel == BookingChannel.Online
+        ? OwnedCustomer(db, actorId).Select(x => (int?)x.Id).SingleOrDefaultAsync(ct)
+        : Task.FromResult<int?>(selection!.CustomerId);
 
     private static bool ValidSlot(BookingSlot? slot, CounterCustomerSelection? customer, BookingChannel channel) =>
         slot is { CourtId: > 0, Times: not null } && DateOnly.FromDateTime(slot.Times.Start) != DateOnly.MaxValue &&
@@ -226,7 +315,8 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
         if (string.IsNullOrEmpty(name) || channel == BookingChannel.Online && string.IsNullOrEmpty(rawPhone))
             return Result<BookingContact>.Fail(new Error("BKG_CONTACT_REQUIRED", "Nhập thông tin liên hệ bắt buộc.",
                 string.IsNullOrEmpty(name) ? nameof(BookingContact.Name) : nameof(BookingContact.Phone)));
-        if (!ManagementStore.ValidText(name, 100) || notes is { Length: > 500 })
+        if (!ManagementStore.ValidText(name, 100) || notes is { Length: > 500 } ||
+            !BookingRequest.IsValidText(name) || !BookingRequest.IsValidText(notes))
             return Result<BookingContact>.Fail(Invalid);
         var phone = LoginIdentifier.Parse(rawPhone).Phone;
         if (!string.IsNullOrEmpty(rawPhone) && phone is null)
