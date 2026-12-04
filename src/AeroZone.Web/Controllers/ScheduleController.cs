@@ -1,0 +1,105 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using AeroZone.Application.Abstractions;
+using AeroZone.Application.Common;
+using AeroZone.Web.Identity;
+using AeroZone.Web.Resources;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace AeroZone.Web.Controllers;
+
+[Authorize(Policy = "Operations")]
+public sealed class ScheduleController(IScheduleService schedule, IClock clock) : ManagementController
+{
+    private static readonly JsonSerializerOptions ScheduleJsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) }
+    };
+
+    [HttpGet("/ops/schedule")]
+    public async Task<IActionResult> Index(CancellationToken ct)
+    {
+        var result = await schedule.ListBranchesAsync(ct);
+        if (!result.IsSuccess)
+        {
+            Response.StatusCode = Status(result.Error);
+            return View("~/Views/Management/Problem.cshtml", ScheduleText.Detail(result.Error));
+        }
+
+        return View("~/Views/Management/Schedule.cshtml",
+            new OperationsSchedulePage(result.Data!, DateOnly.FromDateTime(clock.Now.ToOffset(TimeSpan.FromHours(7)).DateTime)));
+    }
+
+    [ScheduleJson, HttpGet("/api/schedule")]
+    public async Task<IActionResult> Read([FromQuery] int? branchId, [FromQuery] string? date, CancellationToken ct)
+    {
+        if (!ModelState.IsValid || branchId is not > 0)
+            return Failure(new("VAL_FORMAT", ScheduleText.Get("InvalidBranch"), "branchId"));
+        if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) ||
+            parsed == DateOnly.MaxValue)
+            return Failure(new("VAL_FORMAT", ScheduleText.Get("InvalidDate"), "date"));
+
+        var result = await schedule.ReadAsync(branchId.Value, parsed, ct);
+        return result.IsSuccess ? new JsonResult(result.Data, ScheduleJsonOptions) : Failure(result.Error);
+    }
+
+    [ScheduleJson, HttpGet("/ops/bookings/{id:int}/panel")]
+    public async Task<IActionResult> Panel(int id, CancellationToken ct)
+    {
+        if (id <= 0)
+            return Failure(new("VAL_FORMAT", ScheduleText.Get("InvalidBooking"), "id"));
+        var result = await schedule.ReadBookingAsync(id, ct);
+        return result.IsSuccess ? new JsonResult(result.Data, ScheduleJsonOptions) : Failure(result.Error);
+    }
+
+    private ObjectResult Failure(Error error)
+    {
+        var status = Status(error);
+        return new ObjectResult(ScheduleJsonAttribute.Body(HttpContext, status, error))
+        {
+            StatusCode = status,
+            ContentTypes = { "application/problem+json" }
+        };
+    }
+
+    private static int Status(Error error) => error.Code switch
+    {
+        "BKG_FORBIDDEN" => StatusCodes.Status403Forbidden,
+        "VAL_FORMAT" => StatusCodes.Status422UnprocessableEntity,
+        "SCHEDULE_NOT_FOUND" => StatusCodes.Status404NotFound,
+        "SCHEDULE_UNAVAILABLE" => StatusCodes.Status503ServiceUnavailable,
+        _ => StatusCodes.Status409Conflict
+    };
+}
+
+public sealed record OperationsSchedulePage(ScheduleBranchList Access, DateOnly Date);
+
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class ScheduleJsonAttribute : Attribute
+{
+    internal static ProblemDetails Body(HttpContext context, int status, Error error)
+    {
+        var problem = new ProblemDetails
+        {
+            Type = $"urn:aerozone:error:{error.Code}",
+            Title = ScheduleText.Get("ReadError"),
+            Status = status,
+            Detail = ScheduleText.Detail(error),
+            Extensions = { ["code"] = error.Code, ["traceId"] = AuthenticationSetup.Correlation(context).ToString("N") }
+        };
+        if (error.Field is not null)
+            problem.Extensions["field"] = error.Field;
+        return problem;
+    }
+
+    internal static Task RejectAsync(HttpContext context, int status)
+    {
+        var error = status == StatusCodes.Status401Unauthorized
+            ? new Error("AUTH_REQUIRED", ScheduleText.Get("LoginRequired"))
+            : new Error("BKG_FORBIDDEN", ScheduleText.Get("ScopeDenied"));
+        return Results.Json(Body(context, status, error), statusCode: status, contentType: "application/problem+json")
+            .ExecuteAsync(context);
+    }
+}

@@ -1,4 +1,5 @@
 @using System.Security.Claims
+@using AeroZone.Web.Resources
 @{
     var title = ViewData["Title"] as string ?? "Vận hành";
     var admin = User.IsInRole("Admin");
@@ -16,6 +17,7 @@
     <title>@title · AeroZone</title>
     <link rel="stylesheet" href="/css/management.css">
     <script src="/js/management.js" defer></script>
+    @await RenderSectionAsync("PageAssets", required: false)
 </head>
 <body>
 <a class="skip" href="#main">Đến nội dung chính</a>
@@ -31,7 +33,7 @@
             }
             else
             {
-                <a href="/ops/schedule">Tổng quan vận hành</a>
+                <a href="/ops/schedule">@ScheduleText.Get("Title")</a>
                 <a href="/ops/customers">Khách hàng</a>
             }
             @if (admin)

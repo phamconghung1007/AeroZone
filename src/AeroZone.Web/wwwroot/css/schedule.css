@@ -1,0 +1,103 @@
+.schedule {
+    --schedule-ink: #142923;
+    --schedule-line: #dbe7df;
+    --schedule-sticky: #eaf3ee;
+    color: var(--schedule-ink);
+    min-inline-size: 0;
+}
+
+.schedule-toolbar, .schedule-overview {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: .75rem 1.25rem;
+}
+
+.schedule-toolbar {
+    border-bottom: 1px solid var(--schedule-line);
+    padding-bottom: 1rem;
+}
+
+.schedule-field { display: grid; gap: .25rem; font-weight: 650; min-inline-size: 0; }
+.schedule-field strong { display: grid; align-items: center; min-height: 2.65rem; }
+.schedule-field select { max-inline-size: 100%; }
+.schedule-date-controls { display: flex; align-items: end; gap: .35rem; }
+.schedule-date-controls button { min-height: 2.65rem; }
+.schedule-date { display: inline-grid; position: relative; }
+.schedule-date input { min-inline-size: 9rem; }
+.schedule-date input::-webkit-datetime-edit { opacity: 0; }
+.schedule-date [data-date-display] {
+    background: white;
+    position: absolute;
+    inset-inline-start: .66rem;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+    font-variant-numeric: tabular-nums;
+}
+.schedule-overview { align-items: center; margin-block: 1rem .65rem; }
+.schedule-overview h2 { margin: 0; }
+.schedule-legend { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .35rem; }
+.schedule-legend li { border-radius: .35rem; padding: .25rem .5rem; font-size: .82rem; font-weight: 650; }
+.schedule-message, .schedule-error { margin: .65rem 0; }
+.schedule-error { background: #fdeeed; border-radius: .35rem; color: #8b2e32; padding: .65rem .85rem; }
+.schedule [hidden] { display: none; }
+.schedule-scroll {
+    overflow: auto;
+    max-block-size: min(65vh, 42rem);
+    border: 1px solid var(--schedule-line);
+    border-radius: .5rem;
+    overscroll-behavior: contain;
+}
+.schedule-grid {
+    display: grid;
+    grid-template-columns: 4.6rem repeat(var(--schedule-courts), minmax(8.7rem, 1fr));
+    grid-template-rows: 3.2rem repeat(36, 3.15rem) 2.25rem;
+    isolation: isolate;
+}
+.schedule-head, .schedule-time {
+    background: var(--schedule-sticky);
+    margin: 0;
+    padding: .45rem;
+    border: solid var(--schedule-line);
+    border-width: 0 1px 1px 0;
+}
+.schedule-head { position: sticky; inset-block-start: 0; z-index: 3; font-weight: 700; overflow-wrap: anywhere; }
+.schedule-time { position: sticky; inset-inline-start: 0; z-index: 2; font-variant-numeric: tabular-nums; text-align: center; }
+.schedule-corner { inset-inline-start: 0; z-index: 4; }
+.schedule-closing { background: #e2efe7; font-weight: 700; }
+.schedule-slot { border: solid var(--schedule-line); border-width: 0 1px 1px 0; background: #f7fbf8; }
+button.schedule-slot { border-radius: 0; padding: 0; color: var(--green); }
+button.schedule-slot:hover { background: #d9f5e7; }
+button.schedule-slot:hover::after { content: "+"; }
+.schedule-past { background: repeating-linear-gradient(140deg, #eef3ef 0 6px, #e4ece7 6px 12px); }
+.schedule-booking {
+    display: grid;
+    align-content: center;
+    gap: .06rem;
+    border: 0;
+    margin: .15rem;
+    border-radius: .4rem;
+    padding: .3rem .45rem;
+    text-align: start;
+    min-inline-size: 0;
+    font-size: .81rem;
+    line-height: 1.2;
+}
+.schedule-booking span, .schedule-booking strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.schedule-booking:focus-visible, button.schedule-slot:focus-visible { outline: 3px solid #142923; outline-offset: -3px; z-index: 1; }
+.status-Pending { background: #F59E0B; color: #142923; }
+.status-Confirmed { background: #2563EB; color: #fff; }
+.status-CheckedIn { background: #10B981; color: #142923; }
+.status-Completed { background: #6B7280; color: #fff; }
+.status-NoShow { background: #EF4444; color: #111; }
+.schedule-dialog { inline-size: min(32rem, calc(100% - 2rem)); max-inline-size: none; max-block-size: calc(100% - 2rem); }
+.schedule-dialog header { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
+.schedule-dialog dl { display: grid; grid-template-columns: minmax(6.3rem, 38%) minmax(0, 1fr); gap: .5rem .75rem; }
+.schedule-dialog dt { font-weight: 650; }
+.schedule-dialog dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 500px) {
+    .schedule-date-controls { flex-wrap: wrap; }
+    .schedule-grid { grid-template-columns: 4rem repeat(var(--schedule-courts), minmax(8.7rem, 1fr)); }
+}

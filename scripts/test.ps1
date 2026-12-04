@@ -83,6 +83,12 @@ $requiredSqlTests = @(
     'BookingSqlTests.ConcurrentOnlineRequestsAcrossCourtsAndBranchesRespectGlobalCustomerCapacity'
     'BookingSqlTests.PendingLimitCountsExpiredAndExcludesOtherChannelsAndStatusesAtBoundaries'
     'BookingSqlTests.PendingCapacityWaitsForSettingsWriterAndUsesLoweredLimit'
+    'ScheduleSqlTests.ProjectsCommittedDayAndContactFinancialSnapshots'
+    'ScheduleSqlTests.EnforcesScheduleRolesBranchIdorAndNoStoreWithBoundaryAudit'
+    'ScheduleSqlTests.FailsClosedOnOverlappingAndMalformedStoredIntervals'
+    'ScheduleSqlTests.ScheduleReadWaitsForCommittedBookingAndDoesNotChangeState'
+    'ScheduleSqlTests.ConcurrentScheduleReadersReleaseLocksForRealBookingCreate'
+    'ScheduleSqlTests.MeasuresAuthenticatedScheduleCommandsAndLatencyWithRepresentativeRows'
 )
 
 function Invoke-TestSuite([string] $Project, [string] $Suite, [string] $Filter, [string[]] $Required = @()) {

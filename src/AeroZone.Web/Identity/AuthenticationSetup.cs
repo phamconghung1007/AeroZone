@@ -48,8 +48,17 @@ internal static class AuthenticationSetup
                     context.HttpContext.RequestServices.GetRequiredService<IBookingLookupSessions>().Revoke(session);
                 return Task.CompletedTask;
             };
+            var redirectToLogin = options.Events.OnRedirectToLogin;
+            options.Events.OnRedirectToLogin = context =>
+            {
+                if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<ScheduleJsonAttribute>() is not null)
+                    return ScheduleJsonAttribute.RejectAsync(context.HttpContext, StatusCodes.Status401Unauthorized);
+                return redirectToLogin(context);
+            };
             options.Events.OnRedirectToAccessDenied = context =>
             {
+                if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<ScheduleJsonAttribute>() is not null)
+                    return ScheduleJsonAttribute.RejectAsync(context.HttpContext, StatusCodes.Status403Forbidden);
                 if (context.HttpContext.Items.TryGetValue(Validated, out var entry) && entry is AccountSession { MustChangePassword: true })
                     context.Response.Redirect("/account/password-required");
                 else if (context.Request.Path.StartsWithSegments("/manage") ||

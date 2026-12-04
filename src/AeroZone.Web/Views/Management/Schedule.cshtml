@@ -1,14 +1,80 @@
+@using System.Globalization
+@using AeroZone.Web.Resources
+@model AeroZone.Web.Controllers.OperationsSchedulePage
 @{
     Layout = "~/Views/Management/_Layout.cshtml";
-    ViewData["Title"] = "Tổng quan vận hành";
+    ViewData["Title"] = ScheduleText.Get("Title");
+    var today = Model.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    var branch = Model.Access.Branches.FirstOrDefault();
 }
-<section class="panel">
-    <p>Lịch sân sẽ có ở mốc triển khai sau.</p>
-    @if (User.IsInRole("Admin") || User.IsInRole("Manager"))
+@section PageAssets {
+    <link rel="stylesheet" href="/css/schedule.css" asp-append-version="true">
+    <script type="module" src="/js/schedule-grid.mjs" asp-append-version="true"></script>
+}
+<section class="panel schedule" data-schedule data-today="@today" data-branch="@branch?.Id" data-branch-name="@branch?.Name"
+         data-schedule-labels="@ScheduleText.ClientJson">
+    @if (branch is null)
     {
-        <div class="actions">
-            <a class="button" href="/manage/courts">Quản lý sân</a>
-            <a class="button quiet" href="/manage/users">Quản lý tài khoản</a>
+        <p class="schedule-message" role="status">@ScheduleText.Get("NoBranches")</p>
+    }
+    else
+    {
+        <div class="schedule-toolbar">
+            @if (Model.Access.CanSelectBranch)
+            {
+                <label class="schedule-field">@ScheduleText.Get("Branch")
+                    <select data-branch-select>
+                        @foreach (var choice in Model.Access.Branches)
+                        {
+                            <option value="@choice.Id">@choice.Name</option>
+                        }
+                    </select>
+                </label>
+            }
+            else
+            {
+                <div class="schedule-field"><span>@ScheduleText.Get("Branch")</span><strong>@branch.Name</strong></div>
+            }
+            <div class="schedule-date-controls">
+                <button type="button" class="quiet" data-date-step="-1" aria-label="@ScheduleText.Get("Previous")">←</button>
+                <label class="schedule-field">@ScheduleText.Get("Date")
+                    <span class="schedule-date">
+                        <input type="date" value="@today" min="0001-01-01" max="9999-12-30" data-schedule-date>
+                        <span aria-hidden="true" data-date-display>@Model.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</span>
+                    </span>
+                </label>
+                <button type="button" class="quiet" data-date-step="1" aria-label="@ScheduleText.Get("Next")">→</button>
+            </div>
+            <div class="actions">
+                <button type="button" class="quiet" data-schedule-today>@ScheduleText.Get("Today")</button>
+                <button type="button" data-schedule-refresh>@ScheduleText.Get("Refresh")</button>
+            </div>
         </div>
+        <div class="schedule-overview">
+            <h2 data-schedule-caption id="schedule-caption">@ScheduleText.Get("DayCaption") @Model.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</h2>
+            <ul class="schedule-legend" aria-label="@ScheduleText.Get("Legend")">
+                <li class="status-Pending">@ScheduleText.Get("Pending")</li>
+                <li class="status-Confirmed">@ScheduleText.Get("Confirmed")</li>
+                <li class="status-CheckedIn">@ScheduleText.Get("CheckedIn")</li>
+                <li class="status-Completed">@ScheduleText.Get("Completed")</li>
+                <li class="status-NoShow">@ScheduleText.Get("NoShow")</li>
+            </ul>
+        </div>
+        <p class="schedule-message" role="status" data-schedule-message aria-live="polite">@ScheduleText.Get("Loading")</p>
+        <p class="schedule-error" role="alert" data-schedule-error hidden></p>
+        <a data-schedule-login href="/account/login?returnUrl=%2Fops%2Fschedule" hidden>@ScheduleText.Get("SignIn")</a>
+        <noscript><p>@ScheduleText.Get("EnableScript")</p></noscript>
+        <div class="schedule-scroll" role="region" aria-labelledby="schedule-caption" data-schedule-scroll hidden>
+            <div class="schedule-grid" role="group" aria-label="@ScheduleText.Get("GridLabel")" data-schedule-grid></div>
+        </div>
+        <dialog class="schedule-dialog" data-schedule-panel aria-labelledby="schedule-panel-title">
+            <header>
+                <h2 id="schedule-panel-title" data-panel-title></h2>
+                <form method="dialog">
+                    <button type="submit" class="quiet" autofocus>@ScheduleText.Get("Close")</button>
+                </form>
+            </header>
+            <div data-panel-body aria-live="polite"></div>
+        </dialog>
     }
 </section>

@@ -16,11 +16,13 @@ internal static class ManagementAuditBoundary
         context.Response.OnStarting(async () =>
         {
             var status = context.Response.StatusCode;
+            var schedule = endpoint.ControllerName == "Schedule";
             var denied = status is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden ||
                 status == StatusCodes.Status302Found &&
                 context.Response.Headers.Location == "/account/password-required";
             if (!denied && status is not (StatusCodes.Status400BadRequest or StatusCodes.Status404NotFound or
-                    StatusCodes.Status409Conflict or StatusCodes.Status413PayloadTooLarge or StatusCodes.Status429TooManyRequests))
+                    StatusCodes.Status409Conflict or StatusCodes.Status413PayloadTooLarge or StatusCodes.Status429TooManyRequests) &&
+                !(schedule && status is StatusCodes.Status422UnprocessableEntity or StatusCodes.Status503ServiceUnavailable))
                 return;
 
             var id = int.TryParse(Convert.ToString(context.Request.RouteValues["id"], CultureInfo.InvariantCulture),
@@ -34,6 +36,7 @@ internal static class ManagementAuditBoundary
                 "Tiers" => "MembershipTier",
                 "Settings" => "SystemSettings",
                 "PriceRules" => "PriceRule",
+                "Schedule" => "Schedule",
                 _ => "Management"
             };
             var operation = endpoint.ActionName switch
@@ -47,8 +50,17 @@ internal static class ManagementAuditBoundary
                 _ => endpoint.ActionName
             };
             var audit = context.RequestServices.GetRequiredService<IManagementFailureAudit>();
-            await audit.RecordBoundaryAsync($"{entity}.{operation}", id, AuthenticationSetup.Correlation(context), denied,
-                context.RequestAborted);
+            try
+            {
+                await audit.RecordBoundaryAsync($"{entity}.{operation}", schedule ? null : id,
+                    AuthenticationSetup.Correlation(context), denied, context.RequestAborted);
+            }
+            catch (Exception) when (schedule)
+            {
+                // An unavailable audit store must not replace a structured schedule denial or error.
+                context.RequestServices.GetRequiredService<ILogger<ScheduleController>>()
+                    .LogWarning("Could not record an operations schedule boundary audit.");
+            }
         });
     }
 }

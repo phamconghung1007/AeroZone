@@ -65,9 +65,6 @@ public sealed class AccountController(
         return LocalRedirect("/");
     }
 
-    [Authorize(Policy = "Operations"), HttpGet("/ops/schedule")]
-    public IActionResult Schedule() => View("~/Views/Management/Schedule.cshtml");
-
     [Authorize(Policy = "Customer"), HttpGet("/portal/search")]
     public IActionResult Portal() => View("SessionPage", "Khu vực khách hàng. Tìm sân sẽ có ở mốc triển khai sau.");
 

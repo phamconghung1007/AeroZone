@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="Title" xml:space="preserve"><value>Lịch sân</value></data>
+  <data name="NoBranches" xml:space="preserve"><value>Không có chi nhánh đang hoạt động trong phạm vi của bạn.</value></data>
+  <data name="Branch" xml:space="preserve"><value>Chi nhánh</value></data>
+  <data name="Date" xml:space="preserve"><value>Ngày xem</value></data>
+  <data name="Previous" xml:space="preserve"><value>Ngày trước</value></data>
+  <data name="Next" xml:space="preserve"><value>Ngày sau</value></data>
+  <data name="Today" xml:space="preserve"><value>Hôm nay</value></data>
+  <data name="Refresh" xml:space="preserve"><value>Tải lại</value></data>
+  <data name="Legend" xml:space="preserve"><value>Trạng thái đặt sân</value></data>
+  <data name="Pending" xml:space="preserve"><value>Chờ cọc</value></data>
+  <data name="Confirmed" xml:space="preserve"><value>Đã xác nhận</value></data>
+  <data name="CheckedIn" xml:space="preserve"><value>Đang chơi</value></data>
+  <data name="Completed" xml:space="preserve"><value>Hoàn tất</value></data>
+  <data name="NoShow" xml:space="preserve"><value>Vắng mặt</value></data>
+  <data name="Loading" xml:space="preserve"><value>Đang tải lịch sân…</value></data>
+  <data name="SignIn" xml:space="preserve"><value>Đăng nhập lại</value></data>
+  <data name="EnableScript" xml:space="preserve"><value>Bật JavaScript để xem lịch sân.</value></data>
+  <data name="GridLabel" xml:space="preserve"><value>Giờ chơi theo sân</value></data>
+  <data name="Close" xml:space="preserve"><value>Đóng</value></data>
+  <data name="DayCaption" xml:space="preserve"><value>Lịch ngày</value></data>
+  <data name="NoCourts" xml:space="preserve"><value>Chi nhánh chưa có sân đang hoạt động.</value></data>
+  <data name="InvalidQuery" xml:space="preserve"><value>Chi nhánh hoặc ngày không hợp lệ.</value></data>
+  <data name="LoginRequired" xml:space="preserve"><value>Phiên đăng nhập đã hết hạn.</value></data>
+  <data name="ScopeDenied" xml:space="preserve"><value>Bạn không có quyền xem lịch này.</value></data>
+  <data name="Missing" xml:space="preserve"><value>Lịch hoặc đơn đặt sân không còn khả dụng.</value></data>
+  <data name="Inconsistent" xml:space="preserve"><value>Dữ liệu lịch sân chưa nhất quán. Hãy tải lại.</value></data>
+  <data name="RequestFailed" xml:space="preserve"><value>Chưa thể tải dữ liệu. Hãy tải lại.</value></data>
+  <data name="Time" xml:space="preserve"><value>Giờ</value></data>
+  <data name="Standard" xml:space="preserve"><value>Tiêu chuẩn</value></data>
+  <data name="VIP" xml:space="preserve"><value>VIP</value></data>
+  <data name="EmptySlot" xml:space="preserve"><value>ô trống</value></data>
+  <data name="Detail" xml:space="preserve"><value>Chi tiết đặt sân</value></data>
+  <data name="LoadingDetail" xml:space="preserve"><value>Đang tải chi tiết…</value></data>
+  <data name="Court" xml:space="preserve"><value>Sân</value></data>
+  <data name="Start" xml:space="preserve"><value>Bắt đầu</value></data>
+  <data name="End" xml:space="preserve"><value>Kết thúc</value></data>
+  <data name="Type" xml:space="preserve"><value>Loại đơn</value></data>
+  <data name="Single" xml:space="preserve"><value>Đặt lẻ</value></data>
+  <data name="Fixed" xml:space="preserve"><value>Cố định</value></data>
+  <data name="WalkIn" xml:space="preserve"><value>Khách lẻ</value></data>
+  <data name="Channel" xml:space="preserve"><value>Kênh</value></data>
+  <data name="Online" xml:space="preserve"><value>Trực tuyến</value></data>
+  <data name="Counter" xml:space="preserve"><value>Tại quầy</value></data>
+  <data name="System" xml:space="preserve"><value>Hệ thống</value></data>
+  <data name="Contact" xml:space="preserve"><value>Liên hệ</value></data>
+  <data name="Phone" xml:space="preserve"><value>Điện thoại</value></data>
+  <data name="Status" xml:space="preserve"><value>Trạng thái</value></data>
+  <data name="Original" xml:space="preserve"><value>Giá gốc</value></data>
+  <data name="Discount" xml:space="preserve"><value>Chiết khấu</value></data>
+  <data name="Final" xml:space="preserve"><value>Tiền sân</value></data>
+  <data name="Deposit" xml:space="preserve"><value>Tiền cọc</value></data>
+  <data name="Paid" xml:space="preserve"><value>Đã thanh toán</value></data>
+  <data name="Refund" xml:space="preserve"><value>Đang chờ hoàn</value></data>
+  <data name="Payment" xml:space="preserve"><value>Thanh toán</value></data>
+  <data name="Difference" xml:space="preserve"><value>Chênh lệch tiền sân và đã thu</value></data>
+  <data name="DepositDeadline" xml:space="preserve"><value>Hạn cọc</value></data>
+  <data name="SelectedTime" xml:space="preserve"><value>Khung giờ đã chọn</value></data>
+  <data name="NextMilestone" xml:space="preserve"><value>Form đặt sân sẽ có ở mốc tiếp theo.</value></data>
+  <data name="PaymentNoCharge" xml:space="preserve"><value>Không phát sinh tiền sân</value></data>
+  <data name="PaymentFull" xml:space="preserve"><value>Đã thanh toán đủ</value></data>
+  <data name="PaymentNone" xml:space="preserve"><value>Chưa thanh toán</value></data>
+  <data name="PaymentDeposit" xml:space="preserve"><value>Đã đủ cọc</value></data>
+  <data name="PaymentReserved" xml:space="preserve"><value>Có khoản hoàn đang mở</value></data>
+  <data name="PaymentPartial" xml:space="preserve"><value>Đã thanh toán một phần</value></data>
+  <data name="ReadError" xml:space="preserve"><value>Không thể đọc lịch sân</value></data>
+  <data name="InvalidBranch" xml:space="preserve"><value>Chi nhánh không hợp lệ.</value></data>
+  <data name="InvalidDate" xml:space="preserve"><value>Ngày không hợp lệ.</value></data>
+  <data name="InvalidBooking" xml:space="preserve"><value>Mã đơn không hợp lệ.</value></data>
+</root>

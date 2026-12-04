@@ -42,6 +42,8 @@ jobs:
           node --version
           test "$(node --version)" = "v$(cat .node-version)"
           node --test tests/price-coverage.test.mjs
+      - name: Operations schedule JavaScript
+        run: node --test tests/schedule-grid.test.mjs
       - name: Unit, integration and real SQL Server tests
         shell: pwsh
         run: ./scripts/test.ps1 -Mode Full
