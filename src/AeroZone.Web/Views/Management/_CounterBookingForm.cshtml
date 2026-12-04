@@ -1,0 +1,68 @@
+@using System.Globalization
+@using AeroZone.Web.Resources
+@model AeroZone.Application.Abstractions.CounterBookingForm
+@{
+    var date = Model.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    var start = Model.Start.ToString("HH:mm", CultureInfo.InvariantCulture);
+}
+<form data-counter-form method="post" action="/ops/bookings" novalidate>
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="courtId" value="@Model.Court.Id">
+    <input type="hidden" name="date" value="@date">
+    <input type="hidden" name="start" value="@start">
+    <dl class="booking-context">
+        <dt>@ScheduleText.Get("Branch")</dt><dd>@Model.Court.BranchName</dd>
+        <dt>@ScheduleText.Get("Court")</dt><dd>@Model.Court.Name</dd>
+        <dt>@ScheduleText.Get("Date")</dt><dd>@Model.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</dd>
+        <dt>@ScheduleText.Get("Start")</dt><dd>@start</dd>
+    </dl>
+    <fieldset data-booking-inputs>
+        <label>@ScheduleText.Get("End")
+            <select name="end" aria-describedby="booking-end-error">
+                @foreach (var end in Model.Ends)
+                {
+                    var time = DateOnly.FromDateTime(end) > Model.Date ? "24:00" : end.ToString("HH:mm", CultureInfo.InvariantCulture);
+                    <option value="@time">@time</option>
+                }
+            </select>
+        </label>
+        <span class="booking-field-error" id="booking-end-error" data-booking-error="end"></span>
+        <button type="button" class="quiet" data-booking-reselect>@ScheduleText.Get("BookingReselect")</button>
+        <label>@ScheduleText.Get("BookingSearch")
+            <input type="search" data-booking-search maxlength="100" autocomplete="off" aria-describedby="booking-customer-error" aria-controls="booking-suggestions">
+        </label>
+        <ul id="booking-suggestions" data-booking-suggestions></ul>
+        <p data-booking-customer role="status"></p>
+        <span class="booking-field-error" id="booking-customer-error" data-booking-error="customerId"></span>
+        <button type="button" class="quiet" data-booking-exact>@ScheduleText.Get("BookingExact")</button>
+        <details data-booking-quick>
+            <summary>@ScheduleText.Get("BookingQuick")</summary>
+            <p>@ScheduleText.Get("BookingQuickHelp")</p>
+            <label>@ScheduleText.Get("Contact") <input data-quick-name maxlength="100" autocomplete="off"></label>
+            <label>@ScheduleText.Get("Phone") <input data-quick-phone type="tel" maxlength="20" autocomplete="off"></label>
+            <p data-quick-message role="status"></p>
+            <button type="button" data-quick-save>@ScheduleText.Get("BookingQuick")</button>
+        </details>
+        <label>@ScheduleText.Get("Contact")
+            <input name="name" maxlength="100" required autocomplete="off" aria-describedby="booking-name-error">
+        </label>
+        <span class="booking-field-error" id="booking-name-error" data-booking-error="name"></span>
+        <label>@ScheduleText.Get("BookingOptionalPhone")
+            <input name="phone" type="tel" maxlength="20" autocomplete="off" aria-describedby="booking-phone-error">
+        </label>
+        <span class="booking-field-error" id="booking-phone-error" data-booking-error="phone"></span>
+        <label>@ScheduleText.Get("BookingNotes")
+            <textarea name="notes" maxlength="500" rows="3" aria-describedby="booking-notes-error"></textarea>
+        </label>
+        <span class="booking-field-error" id="booking-notes-error" data-booking-error="notes"></span>
+    </fieldset>
+    <div data-booking-quote aria-live="polite"></div>
+    <p data-booking-status role="status" aria-live="polite"></p>
+    <div data-booking-discard hidden>
+        <p>@ScheduleText.Get("BookingDiscard")</p>
+        <button type="button" data-booking-discard-confirm>@ScheduleText.Get("Close")</button>
+        <button type="button" class="quiet" data-booking-keep>@ScheduleText.Get("BookingKeep")</button>
+    </div>
+    <button type="submit" disabled>@ScheduleText.Get("BookingCreate")</button>
+    <button type="button" data-booking-recover hidden>@ScheduleText.Get("BookingRecover")</button>
+</form>

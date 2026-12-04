@@ -2,6 +2,7 @@ using AeroZone.Application.Abstractions;
 using AeroZone.Infrastructure;
 using AeroZone.Infrastructure.Time;
 using AeroZone.Web.Identity;
+using AeroZone.Web.Controllers;
 using AeroZone.Web.Operations;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.DataProtection;
@@ -101,7 +102,20 @@ app.Use(async (context, next) =>
 });
 app.UseStaticFiles();
 app.UseRouting();
-app.UseRateLimiter();
+app.Use(async (context, next) =>
+{
+    if (context.GetEndpoint()?.Metadata.GetMetadata<BookingJsonAttribute>() is null)
+    {
+        await next(context);
+        return;
+    }
+
+    try { await next(context); }
+    catch (Exception error) when (!context.Response.HasStarted && !context.RequestAborted.IsCancellationRequested)
+    {
+        await BookingJsonAttribute.RejectUnexpectedAsync(context, error);
+    }
+});
 app.UseAuthentication();
 app.Use((context, next) =>
 {
@@ -109,6 +123,7 @@ app.Use((context, next) =>
     return next(context);
 });
 app.UseAuthorization();
+app.UseRateLimiter();
 app.MapControllers();
 app.MapMethods("/signin-google", ["GET", "POST"], () => Results.NotFound())
     .AllowAnonymous().RequireRateLimiting("google-callback");

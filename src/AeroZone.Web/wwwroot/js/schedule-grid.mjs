@@ -45,6 +45,7 @@ export function mountSchedule(root) {
     let opener;
     let clock;
     let clockTimer;
+    let recentBooking;
 
     const isPast = slot => isPastSlot(date, slot, clock.serverTime, performance.now() - clock.arrival);
     const currentDate = () => clock ? vietnamDate(clock.serverTime, performance.now() - clock.arrival) : today;
@@ -109,6 +110,10 @@ export function mountSchedule(root) {
                 button.tabIndex = -1;
                 const target = { col, row, span, court, booking, button };
                 if (booking) {
+                    if (recentBooking?.id === booking.id) {
+                        button.classList.add("schedule-recent-booking");
+                        if (dialog.open) opener = button;
+                    }
                     const fields = [booking.code, booking.customer, booking.phone || "—",
                         labels[booking.status], labels[paymentLabelKey(booking)]];
                     button.append(element("strong", "", fields[0]), ...fields.slice(1).map(value => element("span", "", value)));
@@ -158,9 +163,14 @@ export function mountSchedule(root) {
     }
 
     function refreshSchedule() {
-        const restoreFocus = grid.contains(document.activeElement) || dialog.open;
+        const formOpen = dialog.open && dialog.classList.contains("counter-booking");
+        const restoreFocus = !formOpen && (grid.contains(document.activeElement) || dialog.open);
         if (restoreFocus) refresh.focus();
-        reset();
+        if (formOpen) {
+            clearGrid();
+            error.hidden = true;
+            login.hidden = true;
+        } else reset();
         const branchId = Number(select?.value ?? root.dataset.branch);
         const requestDate = date;
         dateInput.value = requestDate;
@@ -180,6 +190,8 @@ export function mountSchedule(root) {
                 render(result, columns, restoreFocus);
             },
             problem => {
+                if (problem?.status === 401 || problem?.status === 403)
+                    root.dispatchEvent(new CustomEvent("aerozone:schedule-denied", { detail: problem.status }));
                 scroll.setAttribute("aria-busy", "false");
                 message.textContent = "";
                 error.hidden = false;
@@ -202,12 +214,14 @@ export function mountSchedule(root) {
         panelRequest.cancel();
         opener = target.button;
         if (target.booking) {
+            const saved = target.saved ? element("p", "", target.saved) : null;
+            const showDetail = content => panelBody.replaceChildren(...(saved ? [saved, content] : [content]));
             panelTitle.textContent = labels.Detail;
-            panelBody.replaceChildren(element("p", "", labels.LoadingDetail));
-            dialog.showModal();
+            showDetail(element("p", "", labels.LoadingDetail));
+            if (!dialog.open) dialog.showModal();
             void panelRequest.run(signal => requestJson(`/ops/bookings/${target.booking.id}/panel`, signal), detail => {
                 panelTitle.textContent = detail.code;
-                panelBody.replaceChildren(description([
+                showDetail(description([
                     [labels.Branch, detail.branch], [labels.Court, detail.court], [labels.Start, formatLocal(detail.start)],
                     [labels.End, formatLocal(detail.end)], [labels.Type, labels[detail.type] ?? "—"],
                     [labels.Channel, labels[detail.channel] ?? "—"], [labels.Contact, detail.customer],
@@ -219,8 +233,12 @@ export function mountSchedule(root) {
                     [labels.Difference, formatMoney(detail.final - detail.paid)], [labels.DepositDeadline, formatLocal(detail.depositDeadline)]
                 ]));
             }, problem => {
-                panelBody.replaceChildren(element("p", "schedule-error", errorText(problem)));
+                showDetail(element("p", "schedule-error", errorText(problem)));
                 if (problem?.status === 401 || problem?.status === 403) {
+                    saved?.remove();
+                    const notice = find("booking-notice");
+                    notice.textContent = "";
+                    notice.hidden = true;
                     scheduleRequest.cancel();
                     clearGrid();
                     message.textContent = "";
@@ -235,18 +253,11 @@ export function mountSchedule(root) {
                 }
             });
         } else {
-            const branchName = select?.selectedOptions[0]?.textContent ?? root.dataset.branchName;
             /** @type {{branchId: number, courtId: number, date: string, slotIndex: number, start: string}} */
             const selection = Object.freeze({
                 branchId: Number(select?.value ?? root.dataset.branch), courtId: target.court.id, date,
                 slotIndex: target.row, start: `${date}T${slotTime(target.row)}:00`
             });
-            panelTitle.textContent = labels.SelectedTime;
-            panelBody.replaceChildren(description([
-                [labels.Branch, branchName], [labels.Court, target.court.name], [labels.Date, displayDate(date)],
-                [labels.Start, slotTime(target.row)]
-            ]), element("p", "", labels.NextMilestone));
-            dialog.showModal();
             root.dispatchEvent(new CustomEvent("aerozone:schedule-select", { bubbles: true, detail: selection }));
         }
     }
@@ -268,6 +279,21 @@ export function mountSchedule(root) {
     find("schedule-today").addEventListener("click", () => changeDate(currentDate()));
     refresh.addEventListener("click", refreshSchedule);
     root.addEventListener("aerozone:schedule-invalidate", refreshSchedule);
+    root.addEventListener("aerozone:schedule-booking-saved", event => {
+        const { id, branchId, date: day, notice } = event.detail;
+        if (branchId !== Number(select?.value ?? root.dataset.branch) || day !== date) return;
+        recentBooking = { id };
+        refreshSchedule();
+        activate({ booking: { id }, button: refresh, saved: notice });
+    });
+    root.addEventListener("aerozone:booking-denied", event => {
+        scheduleRequest.cancel();
+        reset();
+        message.textContent = "";
+        error.textContent = errorText({ status: event.detail });
+        error.hidden = false;
+        login.hidden = event.detail !== 401;
+    });
     dialog.addEventListener("close", () => {
         if (dialog.open) return;
         panelRequest.cancel();

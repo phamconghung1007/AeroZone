@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using AeroZone.Domain;
+using AeroZone.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -11,10 +14,21 @@ namespace AeroZone.IntegrationTests;
 
 public sealed partial class ScheduleSqlTests
 {
-    private async Task VerifyBrowserWhenRequestedAsync(ScheduleSeed seed, WebApplicationFactory<Program> app)
+    private async Task VerifyBrowserWhenRequestedAsync(AppDbContext db, ScheduleSeed seed, WebApplicationFactory<Program> app)
     {
         if (Environment.GetEnvironmentVariable("AEROZONE_SCHEDULE_BROWSER") != "1")
             return;
+
+        // The AZ-014 snapshot test changed the live profile before reaching this optional fixture.
+        var customer = await db.Customers.FindAsync(seed.Opening.CustomerId);
+        Assert.NotNull(customer);
+        customer.FullName = "Nguyễn Văn An";
+        customer.PhoneNumber = "0900000001";
+        var day = Day.AddDays(5);
+        db.Bookings.AddRange(NewBooking(seed.Opening.CourtId, seed.Opening.CustomerId, seed.Opening.CreatedByUserId!.Value,
+            day.AddHours(8), day.AddHours(9), BookingStatus.Confirmed), NewBooking(seed.Opening.CourtId,
+            seed.Opening.CustomerId, seed.Opening.CreatedByUserId!.Value, day.AddHours(11), day.AddHours(12), BookingStatus.Confirmed));
+        await db.SaveChangesAsync();
 
         var root = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(root, "AeroZone.sln")))
@@ -28,7 +42,7 @@ public sealed partial class ScheduleSqlTests
         var origin = $"https://localhost:{port}";
         var connection = app.Services.GetRequiredService<IConfiguration>().GetConnectionString("Default")!;
         Assert.StartsWith("AeroZoneDb_Test_", new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection).InitialCatalog);
-        var outputPath = Path.Combine(root, "artifacts", "az014-browser");
+        var outputPath = Path.Combine(root, "artifacts", "az015-browser");
         Directory.CreateDirectory(outputPath);
 
         // The independent Kestrel process uses the same trusted localhost certificate and isolated
@@ -86,6 +100,7 @@ public sealed partial class ScheduleSqlTests
             browser.Environment["AEROZONE_BROWSER_BRANCH"] = seed.BranchId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_FOREIGN_BRANCH"] = seed.ForeignBranchId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_FOREIGN_BOOKING"] = seed.ForeignBooking.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            browser.Environment["AEROZONE_BROWSER_CUSTOMER"] = seed.Opening.CustomerId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_EMPTY_BRANCH"] = seed.EmptyBranchId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             using var process = Process.Start(browser)!;
             var stdout = process.StandardOutput.ReadToEndAsync(ct);
@@ -95,6 +110,16 @@ public sealed partial class ScheduleSqlTests
                 await process.WaitForExitAsync(ct);
                 output.WriteLine(await stdout);
                 Assert.True(process.ExitCode == 0, await stderr);
+                var committed = await db.Bookings.AsNoTracking()
+                    .SingleAsync(booking => booking.BookingCode == "BK20261209-001", ct);
+                Assert.Equal("Liên hệ riêng của booking", committed.ContactName);
+                Assert.Equal(4, await db.BookingPriceDetails.CountAsync(block => block.BookingId == committed.Id, ct));
+                var entityId = committed.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                Assert.Equal(1, await db.AuditLogs.CountAsync(audit => audit.EntityId == entityId &&
+                    audit.Action == "Booking.Created" && audit.Operation == "CreateBooking" &&
+                    audit.Outcome == AuditOutcome.Succeeded, ct));
+                Assert.Equal(2, await db.BookingCodeSequences.Where(sequence => sequence.BookingDate == DateOnly.FromDateTime(day))
+                    .Select(sequence => sequence.LastSequence).SingleAsync(ct));
             }
             finally
             {

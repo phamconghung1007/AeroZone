@@ -89,6 +89,11 @@ $requiredSqlTests = @(
     'ScheduleSqlTests.ScheduleReadWaitsForCommittedBookingAndDoesNotChangeState'
     'ScheduleSqlTests.ConcurrentScheduleReadersReleaseLocksForRealBookingCreate'
     'ScheduleSqlTests.MeasuresAuthenticatedScheduleCommandsAndLatencyWithRepresentativeRows'
+    'ScheduleSqlTests.CounterFormEnforcesScopeCsrfAndIndependentRateLimits'
+    'ScheduleSqlTests.CounterPreviewAndCreatePersistUatSnapshotsAndReplay'
+    'ScheduleSqlTests.CounterCustomerLookupAndQuickAddReuseScopeAndNormalizeDuplicates'
+    'ScheduleSqlTests.CounterHttpOperatorsContendAndGapReturnsFieldWithoutWrites'
+    'ScheduleSqlTests.CounterFixedRateHttpCreatesPreserveSqlIntegrity'
 )
 
 function Invoke-TestSuite([string] $Project, [string] $Suite, [string] $Filter, [string[]] $Required = @()) {

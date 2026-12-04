@@ -18,12 +18,17 @@ public sealed record CustomerLookup(int Id, string MaskedName, bool Active, stri
     public override string ToString() => nameof(CustomerLookup);
 }
 public sealed record CustomerTierChoice(int Id, string Name);
+public sealed record BookingCustomerChoice(int Id, string Name, string? Phone)
+{
+    public override string ToString() => nameof(BookingCustomerChoice);
+}
 public sealed record CustomerList(ManagementPage<CustomerRow> Page, IReadOnlyList<CustomerTierChoice> Tiers);
 
 public interface ICustomerOperations
 {
     Task<Result<CustomerList>> ListAsync(CustomerFilter filter, CancellationToken ct);
     Task<Result<CustomerRow>> FindAsync(int id, CancellationToken ct);
+    Task<Result<IReadOnlyList<BookingCustomerChoice>>> SearchForBookingAsync(string? query, CancellationToken ct);
     Task<Result<CustomerLookup>> LookupAsync(string? phone, Guid correlation, CancellationToken ct);
     Task<Result<int>> SaveAsync(int? id, CounterCustomerInput input, byte[]? version, Guid correlation, CancellationToken ct);
     Task<Result<int>> DeactivateAsync(int id, byte[] version, Guid correlation, CancellationToken ct);

@@ -17,6 +17,42 @@ internal sealed class SqlAvailabilityService(ManagementStore store, IClock clock
     public Task<Result<AvailabilityDay>> ReadOnlineAsync(AvailabilityRequest request, CancellationToken ct) =>
         ReadAsync(request, BookingChannel.Online, ct);
 
+    public async Task<Result<CounterBookingForm>> ReadCounterFormAsync(int branchId, int courtId, DateOnly date,
+        int slot, CancellationToken ct)
+    {
+        if (branchId <= 0 || courtId <= 0 || date == DateOnly.MaxValue || slot is < 0 or >= MaxRows)
+            return Result<CounterBookingForm>.Fail(Invalid);
+        await using var db = await store.OpenAsync(ct);
+        var now = clock.Now;
+        var actor = await ActorAsync(store, db, BookingChannel.Counter, LocalSecond(now), ct);
+        if (actor is null || !ManagementStore.InBranch(actor, branchId))
+            return Result<CounterBookingForm>.Fail(Forbidden);
+        var court = await Courts(db, actor, null, courtId).SingleOrDefaultAsync(ct);
+        if (court is null)
+            return Result<CounterBookingForm>.Fail(await MissingCounterCourtAsync(db, actor, courtId, ct));
+        if (court.BranchId != branchId)
+            return Result<CounterBookingForm>.Fail(Invalid);
+        var settings = await SettingsAsync(db, ct);
+        if (settings is null)
+            return Result<CounterBookingForm>.Fail(InvalidSettings);
+        var day = date.ToDateTime(TimeOnly.MinValue);
+        var start = day.AddMinutes(Opening + slot * Step);
+        var first = start.AddMinutes(settings.MinDurationMinutes);
+        var last = Math.Min(day.AddDays(1).Ticks, start.AddMinutes(settings.MaxDurationMinutes).Ticks);
+        var interval = BookingTimeRules.Validate(start, first, BookingChannel.Counter, now, settings);
+        if (!interval.IsSuccess)
+            return Result<CounterBookingForm>.Fail(interval.Error!);
+        var occupied = await OccupancyAsync(db, date, [courtId], ct);
+        if (occupied.Any(x => !BookingOccupancyRules.IsValidStoredInterval(x)))
+            return Result<CounterBookingForm>.Fail(Invalid);
+        if (occupied.Any(x => x.Start < first && x.End > start))
+            return Result<CounterBookingForm>.Fail(new("BKG_OVERLAP", "Khung giờ vừa được người khác đặt.", "end"));
+        var ends = new List<DateTime>();
+        for (var ticks = first.Ticks; ticks <= last; ticks += TimeSpan.FromMinutes(Step).Ticks)
+            ends.Add(new DateTime(ticks));
+        return Result<CounterBookingForm>.Ok(new(court, date, start, ends));
+    }
+
     private async Task<Result<AvailabilityDay>> ReadAsync(AvailabilityRequest request, BookingChannel channel, CancellationToken ct)
     {
         if (request is null || request.BranchId <= 0 || request.CourtId is <= 0 || request.Date == DateOnly.MaxValue ||

@@ -72,7 +72,18 @@ public sealed class SqlServerFixture : IAsyncLifetime
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseSqlServer(Target($"AeroZoneDb_Test_{Guid.NewGuid():N}").ConnectionString).Options;
         await using var db = new AppDbContext(options);
-        await db.Database.MigrateAsync();
+        // The local Docker SQL engine can take longer than 30 seconds to provision a fresh database.
+        // Keep the longer timeout confined to fixture DDL so the test itself uses its usual limits.
+        var commandTimeout = db.Database.GetCommandTimeout();
+        try
+        {
+            db.Database.SetCommandTimeout(TimeSpan.FromSeconds(90));
+            await db.Database.MigrateAsync();
+        }
+        finally
+        {
+            db.Database.SetCommandTimeout(commandTimeout);
+        }
         await test(db, options);
     }
 

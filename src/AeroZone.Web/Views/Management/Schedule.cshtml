@@ -9,7 +9,9 @@
 }
 @section PageAssets {
     <link rel="stylesheet" href="/css/schedule.css" asp-append-version="true">
+    <link rel="stylesheet" href="/css/booking-form.css" asp-append-version="true">
     <script type="module" src="/js/schedule-grid.mjs" asp-append-version="true"></script>
+    <script type="module" src="/js/booking-form.mjs" asp-append-version="true"></script>
 }
 <section class="panel schedule" data-schedule data-today="@today" data-branch="@branch?.Id" data-branch-name="@branch?.Name"
          data-schedule-labels="@ScheduleText.ClientJson">
@@ -62,6 +64,7 @@
         </div>
         <p class="schedule-message" role="status" data-schedule-message aria-live="polite">@ScheduleText.Get("Loading")</p>
         <p class="schedule-error" role="alert" data-schedule-error hidden></p>
+        <p role="status" data-booking-notice aria-live="polite" hidden></p>
         <a data-schedule-login href="/account/login?returnUrl=%2Fops%2Fschedule" hidden>@ScheduleText.Get("SignIn")</a>
         <noscript><p>@ScheduleText.Get("EnableScript")</p></noscript>
         <div class="schedule-scroll" role="region" aria-labelledby="schedule-caption" data-schedule-scroll hidden>

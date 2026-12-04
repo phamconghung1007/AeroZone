@@ -44,6 +44,8 @@ jobs:
           node --test tests/price-coverage.test.mjs
       - name: Operations schedule JavaScript
         run: node --test tests/schedule-grid.test.mjs
+      - name: Counter booking JavaScript
+        run: node --test tests/booking-form.test.mjs
       - name: Unit, integration and real SQL Server tests
         shell: pwsh
         run: ./scripts/test.ps1 -Mode Full

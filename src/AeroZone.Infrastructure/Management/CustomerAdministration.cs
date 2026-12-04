@@ -52,6 +52,24 @@ internal sealed class CustomerAdministration(ManagementStore store, ICurrentUser
         return Result<CustomerRow>.Fail(actor.Role == Role.Admin ? Missing : Forbidden);
     }
 
+    public async Task<Result<IReadOnlyList<BookingCustomerChoice>>> SearchForBookingAsync(string? query, CancellationToken ct)
+    {
+        var search = Clean(query);
+        if (!ValidText(search, 100) || search.Length < 2)
+            return Result<IReadOnlyList<BookingCustomerChoice>>.Fail(Invalid);
+        await using var db = await store.OpenAsync(ct);
+        var actor = await store.ReadActorAsync(db, false, ct, Role.Staff);
+        if (actor is null || actor.Role != Role.Admin && actor.BranchId is null)
+            return Result<IReadOnlyList<BookingCustomerChoice>>.Fail(Forbidden);
+        var phone = LoginIdentifier.Parse(search).Phone ?? search;
+        var matches = await Scoped(db, actor).AsNoTracking()
+            .Where(x => x.IsActive && !x.IsWalkIn &&
+                (x.FullName.Contains(search) || x.PhoneNumber != null && x.PhoneNumber.Contains(phone)))
+            .OrderBy(x => x.FullName).ThenBy(x => x.Id).Take(10)
+            .Select(x => new BookingCustomerChoice(x.Id, x.FullName, x.PhoneNumber)).ToArrayAsync(ct);
+        return Result<IReadOnlyList<BookingCustomerChoice>>.Ok(matches);
+    }
+
     public async Task<Result<CustomerLookup>> LookupAsync(string? phone, Guid correlation, CancellationToken ct)
     {
         const string action = ExactPhoneLookupAction;

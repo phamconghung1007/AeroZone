@@ -72,4 +72,36 @@
   <data name="InvalidBranch" xml:space="preserve"><value>Chi nhánh không hợp lệ.</value></data>
   <data name="InvalidDate" xml:space="preserve"><value>Ngày không hợp lệ.</value></data>
   <data name="InvalidBooking" xml:space="preserve"><value>Mã đơn không hợp lệ.</value></data>
+  <data name="BookingNew" xml:space="preserve"><value>Đặt sân tại quầy</value></data>
+  <data name="BookingSearch" xml:space="preserve"><value>Tìm khách theo tên hoặc số điện thoại</value></data>
+  <data name="BookingExact" xml:space="preserve"><value>Tra cứu đúng số điện thoại</value></data>
+  <data name="BookingQuick" xml:space="preserve"><value>Tạo nhanh khách</value></data>
+  <data name="BookingQuickHelp" xml:space="preserve"><value>Hồ sơ khách được lưu riêng và vẫn còn nếu chưa đặt được sân.</value></data>
+  <data name="BookingCustomerSaved" xml:space="preserve"><value>Đã tạo hồ sơ khách. Bạn có thể tìm lại theo số điện thoại.</value></data>
+  <data name="BookingOptionalPhone" xml:space="preserve"><value>Số điện thoại liên hệ (không bắt buộc)</value></data>
+  <data name="BookingNotes" xml:space="preserve"><value>Ghi chú</value></data>
+  <data name="BookingCreate" xml:space="preserve"><value>Tạo đơn đặt sân</value></data>
+  <data name="BookingRecover" xml:space="preserve"><value>Kiểm tra lại cùng yêu cầu</value></data>
+  <data name="BookingReselect" xml:space="preserve"><value>Chọn khung giờ khác trên lịch</value></data>
+  <data name="BookingUnknown" xml:space="preserve"><value>Chưa xác nhận được đơn đã lưu hay chưa. Hãy kiểm tra lại bằng cùng yêu cầu trước khi đóng hoặc tải lại trang.</value></data>
+  <data name="BookingCheckAfterLogin" xml:space="preserve"><value>Kết quả yêu cầu trước đó chưa rõ. Hãy kiểm tra lịch sau khi đăng nhập lại.</value></data>
+  <data name="BookingKeyConflict" xml:space="preserve"><value>Khóa đã dùng cho dữ liệu khác. Vui lòng đối chiếu lịch trước khi gửi yêu cầu mới.</value></data>
+  <data name="BookingDiscard" xml:space="preserve"><value>Bỏ thông tin đang nhập?</value></data>
+  <data name="BookingKeep" xml:space="preserve"><value>Tiếp tục nhập</value></data>
+  <data name="BookingNoCustomers" xml:space="preserve"><value>Không có khách phù hợp trong phạm vi của bạn.</value></data>
+  <data name="BookingChooseCustomer" xml:space="preserve"><value>Chọn khách để xem giá.</value></data>
+  <data name="BookingManualContact" xml:space="preserve"><value>Nhập tên liên hệ cho đơn này.</value></data>
+  <data name="BookingQuoteLoading" xml:space="preserve"><value>Đang tính giá…</value></data>
+  <data name="BookingQuoteEstimate" xml:space="preserve"><value>Giá ước tính. Khung giờ chưa được giữ.</value></data>
+  <data name="BookingSavings" xml:space="preserve"><value>Tiền giảm</value></data>
+  <data name="BookingTotal" xml:space="preserve"><value>Tổng tiền</value></data>
+  <data name="BookingDeposit" xml:space="preserve"><value>Cọc cần thu</value></data>
+  <data name="BookingDuration" xml:space="preserve"><value>Thời lượng</value></data>
+  <data name="BookingMinutes" xml:space="preserve"><value>phút</value></data>
+  <data name="BookingBlocks" xml:space="preserve"><value>Chi tiết từng 30 phút</value></data>
+  <data name="BookingSaved" xml:space="preserve"><value>Đã lưu đơn</value></data>
+  <data name="BookingPriceChanged" xml:space="preserve"><value>Giá đã thay đổi so với ước tính.</value></data>
+  <data name="BookingTaken" xml:space="preserve"><value>Khung giờ có thể vừa được đặt. Hãy chọn lại giờ và kiểm tra giá.</value></data>
+  <data name="BookingSending" xml:space="preserve"><value>Đang gửi yêu cầu…</value></data>
+  <data name="BookingRateLimit" xml:space="preserve"><value>Đã hết lượt. Hãy chờ trước khi thử lại.</value></data>
 </root>

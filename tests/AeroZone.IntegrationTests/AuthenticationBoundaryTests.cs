@@ -1,9 +1,13 @@
 using System.Net;
 using System.Security.Claims;
+using System.Text.Json;
+using AeroZone.Application.Abstractions;
+using AeroZone.Application.Common;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -11,6 +15,51 @@ namespace AeroZone.IntegrationTests;
 
 public sealed class AuthenticationBoundaryTests
 {
+    [Fact]
+    public async Task CounterAuthenticationFailureReturnsSafeNoStoreProblem()
+    {
+        using var root = new AeroZoneWebApplicationFactory();
+        using var factory = root.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<IAccountAuthentication>();
+            services.AddScoped<IAccountAuthentication, UnavailableAccountAuthentication>();
+        }));
+        using var client = AuthenticationSqlTests.NewClient(factory);
+        var formatter = factory.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get("Cookies").TicketDataFormat;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new(ClaimTypes.NameIdentifier, "42"), new(ClaimTypes.Name, "fixture"),
+            new(ClaimTypes.Role, "Admin"), new("stamp", "fixture"), new("password-change-required", "0"),
+            new("aerozone:session", Guid.NewGuid().ToString("N"))
+        ], "Cookies"));
+        var ticket = formatter.Protect(new AuthenticationTicket(principal,
+            new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5) }, "Cookies"));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/customers/search?q=fixture");
+        request.Headers.Add("Cookie", "__Host-aerozone=" + ticket);
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("private-failure-fixture", body);
+        using var json = JsonDocument.Parse(body);
+        Assert.Equal("BKG_UNEXPECTED", json.RootElement.GetProperty("code").GetString());
+        Assert.True(Guid.TryParseExact(json.RootElement.GetProperty("traceId").GetString(), "N", out _));
+    }
+
+    private sealed class UnavailableAccountAuthentication : IAccountAuthentication
+    {
+        public Task<AccountSession?> FindSessionAsync(int userId, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("private-failure-fixture");
+        public Task<Result<AccountSession>> LoginAsync(string identifier, string password, Guid correlation, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task<Result<AccountSession>> LoginWithGoogleAsync(string subject, Guid correlation, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task RecordLogoutAsync(CurrentUserIdentity identity, Guid correlation, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task RecordGoogleFailureAsync(Guid correlation, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
     [Fact]
     public async Task RegistrationUsesAnIndependentHourlyIpBudget()
     {

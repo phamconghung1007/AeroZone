@@ -60,7 +60,8 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
             return Result<BookingPreview>.Fail(Forbidden);
         var court = await Courts(db, actor, null, slot.CourtId).SingleOrDefaultAsync(ct);
         if (court is null)
-            return Result<BookingPreview>.Fail(Unavailable);
+            return Result<BookingPreview>.Fail(channel == BookingChannel.Counter
+                ? await MissingCounterCourtAsync(db, actor, slot.CourtId, ct) : Unavailable);
         var customer = await ReadCustomerAsync(db, actor, selection, channel, now, ct);
         if (customer is null)
             return Result<BookingPreview>.Fail(Forbidden);
@@ -157,7 +158,8 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
                 if (await FindAsync(db, actor, scope, ct) is { } existing)
                     return existing;
                 if (branchId is null)
-                    return Result<CreatedBooking>.Fail(limitedToBranch ? Forbidden : Unavailable);
+                    return Result<CreatedBooking>.Fail(channel == BookingChannel.Counter
+                        ? await MissingCounterCourtAsync(db, actor, slot.CourtId, ct) : Unavailable);
                 var created = await CreateInTransactionAsync(db, actor, scope, branchId.Value, customerId.Value, data);
                 if (created.IsSuccess)
                 {
@@ -221,7 +223,7 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
             var settings = await SettingsAsync(db, ct);
             if (settings is null)
                 return Result<CreatedBooking>.Fail(InvalidSettings);
-            var priced = await QuoteAsync(db, slot, court, customer, settings, clock.Now, channel, ct);
+            var priced = await QuoteAsync(db, slot, court, customer, settings, clock.Now, channel, ct, courtWriteLockHeld: true);
             if (priced.Data is not { } preview)
                 return Result<CreatedBooking>.Fail(priced.Error!);
             var quote = preview.Quote;
@@ -241,7 +243,12 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
                 await ReadCustomerAsync(db, actor, selection, channel, fresh, ct) is null)
                 return Result<CreatedBooking>.Fail(Forbidden);
 
-            var sequence = await db.BookingCodeSequences.FindAsync([date], ct);
+            // The per-date application lock covers a missing sequence as well as an existing row.
+            // A Serializable gap read would lock the same missing-key interval for unrelated dates.
+            var sequence = await db.BookingCodeSequences.FromSqlInterpolated($"""
+                SELECT * FROM dbo.BookingCodeSequences WITH (READCOMMITTEDLOCK)
+                WHERE BookingDate = {date}
+                """).SingleOrDefaultAsync(ct);
             if (sequence is null)
             {
                 sequence = new BookingCodeSequence { BookingDate = date };
@@ -288,8 +295,20 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
         slot is { CourtId: > 0, Times: not null } && DateOnly.FromDateTime(slot.Times.Start) != DateOnly.MaxValue &&
         (channel == BookingChannel.Online || customer is { CustomerId: > 0 });
 
+    // Keep the same ordinal acquisition order, timeout and transaction ownership as LockAsync.
     private static Task LockConfigurationAsync(AppDbContext db, CancellationToken ct) =>
-        LockAsync(db, [SystemConfigurationLocks.Tiers, SystemConfigurationLocks.Prices, SystemConfigurationLocks.Settings], ct, shared: true);
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            DECLARE @result int;
+            EXEC @result = sys.sp_getapplock @Resource = {SystemConfigurationLocks.Tiers},
+                @LockMode = 'Shared', @LockOwner = 'Transaction', @LockTimeout = 3000;
+            IF @result < 0 THROW 51020, 'Authentication lock unavailable.', 1;
+            EXEC @result = sys.sp_getapplock @Resource = {SystemConfigurationLocks.Prices},
+                @LockMode = 'Shared', @LockOwner = 'Transaction', @LockTimeout = 3000;
+            IF @result < 0 THROW 51020, 'Authentication lock unavailable.', 1;
+            EXEC @result = sys.sp_getapplock @Resource = {SystemConfigurationLocks.Settings},
+                @LockMode = 'Shared', @LockOwner = 'Transaction', @LockTimeout = 3000;
+            IF @result < 0 THROW 51020, 'Authentication lock unavailable.', 1;
+            """, ct);
 
     private async Task<Customer?> ReadCustomerAsync(AppDbContext db, User actor, CounterCustomerSelection? selection,
         BookingChannel channel, DateTimeOffset now, CancellationToken ct)
@@ -325,22 +344,28 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
     }
 
     private static async Task<Result<BookingPreview>> QuoteAsync(AppDbContext db, BookingSlot slot, BookingCourt court,
-        Customer customer, SettingsSnapshot settings, DateTimeOffset now, BookingChannel channel, CancellationToken ct)
+        Customer customer, SettingsSnapshot settings, DateTimeOffset now, BookingChannel channel, CancellationToken ct,
+        bool courtWriteLockHeld = false)
     {
         var checkedTime = BookingTimeRules.Validate(slot.Times.Start, slot.Times.End, channel, now, settings);
         if (checkedTime.Data is not { } time)
             return Result<BookingPreview>.Fail(checkedTime.Error!);
-        var existing = await OccupancyAsync(db, time.OperatingDate, [court.Id], ct);
+        var existing = await OccupancyAsync(db, time.OperatingDate, [court.Id], ct, courtWriteLockHeld);
         var occupancy = BookingOccupancyRules.Validate(court.Id, time, existing);
         if (!occupancy.IsSuccess)
             return Result<BookingPreview>.Fail(occupancy.Error);
-        var discount = await db.MembershipTiers.AsNoTracking().Where(x => x.Id == customer.MembershipTierId)
-            .Select(x => (decimal?)x.DiscountPercent).SingleOrDefaultAsync(ct);
-        if (discount is null)
+        var configuration = await db.MembershipTiers.AsNoTracking().Where(x => x.Id == customer.MembershipTierId)
+            .Select(x => new
+            {
+                x.DiscountPercent,
+                Prices = db.PriceRules.AsNoTracking().Where(price => price.IsActive)
+                    .OrderBy(price => price.Id)
+                    .Select(price => new PriceBand(price.DayType, price.StartMinute, price.EndMinute, price.PricePerHour)).ToArray()
+            }).SingleOrDefaultAsync(ct);
+        if (configuration is null)
             return Result<BookingPreview>.Fail(InvalidSettings);
-        var prices = await db.PriceRules.AsNoTracking().Where(x => x.IsActive)
-            .Select(x => new PriceBand(x.DayType, x.StartMinute, x.EndMinute, x.PricePerHour)).ToArrayAsync(ct);
-        var quote = PricingCalculator.Calculate(time, prices, new(BookingType.Single, false, discount.Value, settings.DepositPercent));
+        var quote = PricingCalculator.Calculate(time, configuration.Prices,
+            new(BookingType.Single, false, configuration.DiscountPercent, settings.DepositPercent));
         return quote.Data is { } priced
             ? Result<BookingPreview>.Ok(new(court, priced)) : Result<BookingPreview>.Fail(quote.Error!);
     }

@@ -51,12 +51,16 @@ internal static class AuthenticationSetup
             var redirectToLogin = options.Events.OnRedirectToLogin;
             options.Events.OnRedirectToLogin = context =>
             {
+                if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<BookingJsonAttribute>() is not null)
+                    return BookingJsonAttribute.RejectAsync(context.HttpContext, 401, new("AUTH_REQUIRED", "Vui lòng đăng nhập lại."));
                 if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<ScheduleJsonAttribute>() is not null)
                     return ScheduleJsonAttribute.RejectAsync(context.HttpContext, StatusCodes.Status401Unauthorized);
                 return redirectToLogin(context);
             };
             options.Events.OnRedirectToAccessDenied = context =>
             {
+                if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<BookingJsonAttribute>() is not null)
+                    return BookingJsonAttribute.RejectAsync(context.HttpContext, 403, new("BKG_FORBIDDEN", "Bạn không có quyền thực hiện thao tác này."));
                 if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<ScheduleJsonAttribute>() is not null)
                     return ScheduleJsonAttribute.RejectAsync(context.HttpContext, StatusCodes.Status403Forbidden);
                 if (context.HttpContext.Items.TryGetValue(Validated, out var entry) && entry is AccountSession { MustChangePassword: true })
@@ -143,6 +147,19 @@ internal static class AuthenticationSetup
             options.AddPolicy("account-send", ByConnectionIp);
             options.AddPolicy("account-verify", ByConnectionIp);
             options.AddPolicy("customer-lookup", ByConnectionIp);
+            options.AddPolicy("booking-create", context => BookingLimit(context, 30));
+            options.AddPolicy("booking-preview", context => BookingLimit(context, 90));
+            options.AddPolicy("booking-search", context => BookingLimit(context, 60));
+            options.AddPolicy("booking-quick-add", context => BookingLimit(context, 15));
+            options.OnRejected = async (rejection, ct) =>
+            {
+                var http = rejection.HttpContext;
+                if (http.GetEndpoint()?.Metadata.GetMetadata<BookingJsonAttribute>() is null)
+                    return;
+                var delay = rejection.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retry) ? retry : TimeSpan.FromMinutes(1);
+                http.Response.Headers.RetryAfter = Math.Max(1, Math.Ceiling(delay.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+                await BookingJsonAttribute.RejectAsync(http, 429, new("BKG_RATE_LIMIT", "Đã hết lượt. Vui lòng thử lại sau."));
+            };
             options.AddPolicy("registration", context => RateLimitPartition.GetSlidingWindowLimiter(ConnectionIp(context),
                 _ => new SlidingWindowRateLimiterOptions
                 {
@@ -155,6 +172,11 @@ internal static class AuthenticationSetup
     private static RateLimitPartition<string> ByConnectionIp(HttpContext context) =>
         RateLimitPartition.GetFixedWindowLimiter(ConnectionIp(context),
             _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) });
+
+    private static RateLimitPartition<string> BookingLimit(HttpContext context, int permits) => Owner(context) is { } actor
+        ? RateLimitPartition.GetSlidingWindowLimiter(actor.Id.ToString(CultureInfo.InvariantCulture),
+            _ => new SlidingWindowRateLimiterOptions { PermitLimit = permits, Window = TimeSpan.FromMinutes(1), SegmentsPerWindow = 6 })
+        : RateLimitPartition.GetNoLimiter("unauthenticated");
 
     private static string ConnectionIp(HttpContext context) =>
         context.Connection.RemoteIpAddress?.MapToIPv6().ToString() ?? "unknown";

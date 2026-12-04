@@ -86,9 +86,10 @@ try {
     async function key(key, codeValue) {
         await command("Input.dispatchKeyEvent", {
             type: "keyDown", key, code: key, windowsVirtualKeyCode: codeValue,
+            nativeVirtualKeyCode: codeValue,
             ...(key === "Enter" ? { text: "\r", unmodifiedText: "\r" } : {})
         });
-        await command("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: codeValue });
+        await command("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: codeValue, nativeVirtualKeyCode: codeValue });
     }
     const branch = Number(process.env.AEROZONE_BROWSER_BRANCH);
     const foreign = Number(process.env.AEROZONE_BROWSER_FOREIGN_BRANCH);
@@ -166,8 +167,8 @@ try {
     assert.ok(await evaluate("document.activeElement.matches('.schedule-booking,.schedule-slot')"));
     await evaluate("document.querySelector('button.schedule-slot').focus()");
     await key("Enter", 13);
-    await waitFor("document.querySelector('[data-schedule-panel]').open");
-    assert.ok(await evaluate("document.querySelector('[data-panel-body]').textContent.includes('Form đặt sân')"));
+    await waitFor("document.querySelector('[data-schedule-panel]').open && document.querySelector('[data-counter-form]')");
+    assert.ok(await evaluate("document.querySelector('[data-panel-body]').textContent.includes('Chọn khách để xem giá')"));
     await key("Escape", 27);
     await waitFor("!document.querySelector('[data-schedule-panel]').open && document.activeElement.classList.contains('schedule-slot')");
     await evaluate("document.querySelector('[data-schedule-date]').focus()");
@@ -232,6 +233,176 @@ try {
         assert.equal(await status(api(foreign)), 403);
         assert.equal(await status(foreignPanel), 403);
     }
+
+    await viewport(1280);
+    const field = (selector, value) => evaluate(`(() => {
+        const field = document.querySelector(${JSON.stringify(selector)});
+        field.value = ${JSON.stringify(value)};
+        field.dispatchEvent(new Event(field.tagName === 'SELECT' || field.type === 'date' ? 'change' : 'input', { bubbles: true }));
+    })()`);
+    const openSlot = async row => {
+        await evaluate(`[...document.querySelectorAll('button.schedule-slot')].find(button =>
+            button.style.gridColumnStart === '2' && button.style.gridRowStart === '${row}').click()`);
+        await waitFor("document.querySelector('[data-counter-form]')");
+    };
+    const quoteReady = () => waitFor("document.querySelector('[data-booking-quote] details')");
+    const chooseAn = async () => {
+        await field("[data-booking-search]", "0900000001");
+        try {
+            await waitFor("document.querySelector('[data-booking-suggestions] button')");
+        } catch (error) {
+            const diagnostics = await evaluate(`(async () => {
+                const response = await fetch('/api/customers/search?q=0900000001');
+                return { http: response.status, body: await response.text(),
+                    suggestions: document.querySelector('[data-booking-suggestions]')?.textContent,
+                    status: document.querySelector('[data-booking-status]')?.textContent,
+                    search: document.querySelector('[data-booking-search]')?.value };
+            })()`);
+            throw new Error(`${error.message}: ${JSON.stringify(diagnostics)} · ${JSON.stringify(exceptions)}`);
+        }
+        await evaluate("document.querySelector('[data-booking-suggestions] button').click()");
+    };
+    const inlineGap = "document.querySelector('[data-booking-error=end]').textContent.includes('30 phút')";
+    await field("[data-schedule-date]", "2026-12-09");
+    await waitFor("document.querySelectorAll('.schedule-booking').length === 2 && !document.querySelector('[data-schedule-scroll]').hidden");
+    await openSlot(9);
+    assert.equal(await evaluate("document.querySelector('[name=start]').value"), "09:30");
+    await chooseAn();
+    await waitFor(inlineGap);
+    await screenshot("counter-gap.png");
+    await evaluate("document.querySelector('[data-booking-reselect]').click()");
+    await waitFor("!document.querySelector('[data-schedule-panel]').open && document.querySelectorAll('.schedule-booking').length === 2");
+    await openSlot(8);
+    await quoteReady();
+    assert.equal(await evaluate("document.querySelector('[name=end]').value"), "10:00");
+    await evaluate("document.querySelector('[data-booking-reselect]').click()");
+    await waitFor("!document.querySelector('[data-schedule-panel]').open && document.querySelectorAll('.schedule-booking').length === 2");
+    await openSlot(23);
+    assert.equal(await evaluate("document.querySelector('[name=start]').value"), "16:30");
+    assert.equal(await evaluate("document.activeElement.name"), "end");
+    await quoteReady();
+    await command("Page.bringToFront");
+    const advanceEnd = () => evaluate(`(() => {
+        const button = document.querySelector('[data-end-step="1"]');
+        button.focus();
+        if (document.activeElement !== button || button.matches(':disabled')) throw new Error('End time control is not keyboard focusable');
+        button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+    })()`);
+    await advanceEnd();
+    await waitFor("document.querySelector('[name=end]').value === '18:00'");
+    await quoteReady();
+    const quoteSamples = [];
+    for (const [step, end] of [[1, "18:30"], [-1, "18:00"], [1, "18:30"], [-1, "18:00"], [1, "18:30"]]) {
+        quoteSamples.push(await evaluate(`new Promise((resolve, reject) => {
+            const button = document.querySelector('[data-end-step="${step}"]');
+            const quote = document.querySelector('[data-booking-quote]');
+            const start = performance.now();
+            const observer = new MutationObserver(() => {
+                if (!quote.querySelector('li:last-child')?.textContent.includes('${end}')) return;
+                observer.disconnect();
+                clearTimeout(timeout);
+                resolve(performance.now() - start);
+            });
+            const timeout = setTimeout(() => { observer.disconnect(); reject(new Error('Quote did not update')); }, 4000);
+            observer.observe(quote, { childList: true, subtree: true });
+            button.focus();
+            button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+        })`));
+    }
+    assert.equal(await evaluate("document.querySelectorAll('[data-booking-quote] li').length"), 4);
+    assert.ok(await evaluate(`['220.000','198.000','60.000'].every(value => document.querySelector('[data-booking-quote]').textContent.includes(value))`));
+    quoteSamples.sort((a, b) => a - b);
+    console.log(`Real Kestrel HTTPS end-time to rendered quote (250 ms debounce included); samples=${quoteSamples.length}; minMs=${quoteSamples[0].toFixed(2)}; medianMs=${quoteSamples[2].toFixed(2)}; maxMs=${quoteSamples[4].toFixed(2)}`);
+    for (const width of [1280, 820, 390]) {
+        await viewport(width);
+        assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('.counter-booking').scrollWidth <= document.querySelector('.counter-booking').clientWidth + 1"));
+        await screenshot(`counter-${width}.png`);
+    }
+    await field("[data-booking-search]", "0900000002");
+    await evaluate("document.querySelector('[data-booking-exact]').click()");
+    await waitFor("document.querySelector('[data-booking-customer]').textContent.includes('…')");
+    assert.equal(await evaluate("document.querySelector('[name=name]').value"), "");
+    await field("[data-quick-name]", "Khách trình duyệt fixture");
+    await field("[data-quick-phone]", "0911222334");
+    await evaluate("document.querySelector('[data-booking-quick]').open = true; document.querySelector('[data-quick-save]').click()");
+    await waitFor("document.querySelector('[data-booking-customer]').textContent === 'Khách trình duyệt fixture'");
+    await evaluate("document.querySelector('[data-booking-quick]').open = true; document.querySelector('[data-quick-save]').click()");
+    await waitFor("document.querySelector('[data-quick-message]').textContent.includes('đã có hồ sơ')");
+    await waitFor("document.querySelector('[data-booking-suggestions] button')");
+    await evaluate(`(() => {
+        const original = window.fetch;
+        window.fetch = async (url, options) => {
+            const result = await original(url, options);
+            if (url === '/api/customers/quick-add') {
+                await new Promise(resolve => { window.releaseQuickAdd = resolve; });
+                window.fetch = original;
+            }
+            return result;
+        };
+    })()`);
+    await field("[data-quick-name]", "Fixture phản hồi đến muộn");
+    await field("[data-quick-phone]", "0911222335");
+    await evaluate("document.querySelector('[data-quick-save]').click()");
+    await waitFor("typeof window.releaseQuickAdd === 'function'");
+    await chooseAn();
+    await evaluate("window.releaseQuickAdd()");
+    await waitFor("document.querySelector('[data-quick-message]').textContent.includes('Đã tạo hồ sơ khách')");
+    assert.equal(await evaluate("document.querySelector('[data-booking-customer]').textContent"), "Nguyễn Văn An");
+    await quoteReady();
+    await field("[name=name]", "Liên hệ riêng của booking");
+    await field("[name=phone]", "");
+    await field("[name=notes]", "Chỉ fixture Chrome");
+    await evaluate(`(() => {
+        const real = window.fetch;
+        window.bookingKeys = [];
+        window.fetch = async (url, options) => {
+            const response = await real(url, options);
+            if (url !== '/ops/bookings' || options?.method !== 'POST') return response;
+            bookingKeys.push(options.body.get('requestKey'));
+            if (bookingKeys.length === 1) throw new TypeError('Simulated loss of a committed response');
+            if (bookingKeys.length === 2) return Response.json({ id: 1, code: "Incomplete confirmation" });
+            return response;
+        };
+        const submit = document.querySelector('[data-counter-form] button[type=submit]');
+        submit.click();
+        submit.click();
+    })()`);
+    await waitFor("!document.querySelector('[data-booking-recover]').hidden && !document.querySelector('[data-booking-recover]').disabled");
+    assert.equal(await evaluate("window.bookingKeys.length"), 1);
+    assert.ok(await evaluate("document.querySelector('[data-booking-inputs]').disabled"));
+    assert.equal(await evaluate("window.dispatchEvent(new Event('beforeunload', { cancelable: true }))"), false);
+    await evaluate("document.querySelector('[data-schedule-panel]').requestClose()");
+    assert.ok(await evaluate("document.querySelector('[data-schedule-panel]').open"));
+    await evaluate("document.querySelector('[data-booking-recover]').click()");
+    await waitFor("window.bookingKeys.length === 2 && !document.querySelector('[data-booking-recover]').disabled");
+    assert.ok(await evaluate("document.querySelector('[data-booking-inputs]').disabled"));
+    await evaluate("document.querySelector('[data-booking-recover]').click()");
+    await waitFor("document.querySelector('[data-panel-body] dl')?.textContent.includes('Liên hệ riêng của booking')");
+    await waitFor("document.querySelectorAll('.schedule-booking').length === 3");
+    assert.ok(await evaluate("window.bookingKeys.length === 3 && new Set(bookingKeys).size === 1"));
+    assert.equal(await evaluate("window.dispatchEvent(new Event('beforeunload', { cancelable: true }))"), true);
+    assert.ok(await evaluate("document.querySelector('[data-booking-notice]').textContent.includes('BK20261209-')"));
+    await screenshot("counter-saved.png");
+    await evaluate("document.querySelector('[data-schedule-panel]').requestClose()");
+    await waitFor("!document.querySelector('[data-schedule-panel]').open");
+    await openSlot(14);
+    await chooseAn();
+    await quoteReady();
+    await field("[name=notes]", "Giữ ghi chú khi trùng giờ");
+    const rivalStatus = await evaluate(`(() => {
+        const form = document.querySelector('[data-counter-form]');
+        const data = new URLSearchParams(new FormData(form));
+        data.set('customerId', ${JSON.stringify(process.env.AEROZONE_BROWSER_CUSTOMER)});
+        data.set('requestKey', crypto.randomUUID().replaceAll('-', ''));
+        return fetch('/ops/bookings', { method: 'POST', body: data }).then(response => response.status);
+    })()`);
+    assert.equal(rivalStatus, 201);
+    await evaluate("document.querySelector('[data-counter-form] button[type=submit]').click()");
+    await waitFor("document.querySelector('[data-booking-error=end]').textContent.includes('đã có người đặt')");
+    await waitFor("document.querySelectorAll('.schedule-booking').length === 4");
+    assert.equal(await evaluate("document.querySelector('[name=notes]').value"), "Giữ ghi chú khi trùng giờ");
+    await evaluate("document.querySelector('[data-booking-reselect]').click()");
+    await waitFor("!document.querySelector('[data-schedule-panel]').open && document.querySelectorAll('.schedule-booking').length === 4");
     await command("Network.clearBrowserCookies");
     await evaluate("document.querySelector('.schedule-booking').click()");
     await waitFor("!document.querySelector('[data-schedule-login]').hidden");

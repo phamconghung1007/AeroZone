@@ -94,7 +94,7 @@ public sealed partial class ScheduleSqlTests(SqlServerFixture fixture, ITestOutp
         Assert.Equal(clean, await SnapshotAsync(db));
         Assert.Equal(ledger, (await db.Payments.CountAsync(), await db.RefundRequests.CountAsync(), await db.BookingCodeSequences.CountAsync()));
 
-        await VerifyBrowserWhenRequestedAsync(seed, host);
+        await VerifyBrowserWhenRequestedAsync(db, seed, host);
     });
 
     [Fact]

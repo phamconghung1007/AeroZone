@@ -9,11 +9,13 @@ public sealed record BookingCourt(int Id, string Name, CourtType Type, int Branc
 public sealed record AvailabilitySlot(DateTime Start, DateTime End, bool Occupied);
 public sealed record CourtAvailability(BookingCourt Court, IReadOnlyList<AvailabilitySlot> Slots);
 public sealed record AvailabilityDay(DateOnly Date, IReadOnlyList<CourtAvailability> Courts, Result<BookingGaps>? Candidate);
+public sealed record CounterBookingForm(BookingCourt Court, DateOnly Date, DateTime Start, IReadOnlyList<DateTime> Ends);
 
 public interface IAvailabilityService
 {
     Task<Result<AvailabilityDay>> ReadCounterAsync(AvailabilityRequest request, CancellationToken ct);
     Task<Result<AvailabilityDay>> ReadOnlineAsync(AvailabilityRequest request, CancellationToken ct);
+    Task<Result<CounterBookingForm>> ReadCounterFormAsync(int branchId, int courtId, DateOnly date, int slot, CancellationToken ct);
 }
 
 /// <summary>Outside normal branch scope, the lookup reference must come from the authorized exact-phone flow.</summary>
