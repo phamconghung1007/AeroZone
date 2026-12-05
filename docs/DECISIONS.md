@@ -41,6 +41,10 @@ Mọi quy tắc chi tiết bên dưới là phần diễn giải bắt buộc c�
 - **D-17b — Bằng chứng tài khoản:** Mỗi Payment BankTransfer lưu bất biến BIN và số tài khoản AeroZone đã xác minh; Deposit/Final là tài khoản nhận, Refund là tài khoản gửi. Cash để NULL cả hai. Thu tay yêu cầu chứng từ xác thực tại lúc ghi nhận, giữ giao dịch inbox chưa giải quyết nếu thiếu tham chiếu để khớp chính xác. Payment tự động dùng dữ liệu inbox đã xác minh đối chiếu với snapshot booking. BIN inbox có thể NULL, chỉ lưu khi adapter xác minh được, kể cả từ cấu hình tài khoản provider đã kiểm chứng. Không suy BIN từ số tài khoản hoặc giá trị chưa xác minh. Nhận diện tài khoản bằng cặp BIN và số chuẩn hóa; tài khoản lịch sử không chuyển sang branch khác. Không tự credit hay khớp khoản thu tay khi danh tính tài khoản còn mơ hồ. Audit/UI thông thường che dữ liệu tài khoản. Hợp đồng cột, CHECK và quan hệ theo DATABASE_DESIGN §2.
 - **D-17b — Khớp thu tay:** Chỉ liên kết inbox tiền vào với Payment thu tay Deposit/Final, BankTransfer, `Payment.BankTransactionId` NULL, cùng chi nhánh có thẩm quyền, và khớp chính xác số tiền, tham chiếu đã xác minh, BIN và số tài khoản snapshot. Kiểm cả hai phía chưa dùng đường hạch toán/đối soát xung đột. Thiếu hoặc sai bằng chứng thì giữ chưa giải quyết. Chứng từ bổ sung có thể dùng để xác minh tham chiếu mà không sửa Payment đã ghi. Khi đủ, gán `ManualPaymentId`, cập nhật `AppliedAmount` theo ledger và audit chứng cứ đã che. Khoản thu, `PaidAmount` và điểm chỉ được ghi một lần.
 
+## Quyết định hạ tầng kiểm thử AZ-018
+
+Ngày 05/12/2026, chủ dự án phê duyệt dùng SQL Server 2022 Developer CU27 + GDR `16.0.4315.2` trên Ubuntu 22.04 `linux/amd64`, chỉ cho Testcontainers cô lập và GitHub Actions. Tham chiếu MCR bất biến là `mcr.microsoft.com/mssql/server@sha256:11927f5edc5122658e90b3a80ee36e8aef779310bf771415c1d89271859c73fd`. Quyết định này giữ SQL development hiện có ở CU28 `16.0.4325.4` và giữ đặc tả v2.3.
+
 ## Quy tắc chi tiết v2.3 (normative)
 
 ### Quyết định bổ sung cho D-17b và R2 — thu chuyển khoản tay (AZ-016)

@@ -21,6 +21,10 @@ Container `aerozone-sql` chạy SQL Server 2022 Developer từ `mcr.microsoft.co
 
 AZ-004 đã kiểm chứng SQL Server `16.0.4325.4` trên `linux/amd64` với image `mcr.microsoft.com/mssql/server@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f`.
 
+Trong AZ-018, GitHub Actions nhận `404 MANIFEST_UNKNOWN` khi tải manifest CU28 đã pin, trước khi chạy các assertion SQL. MCR vẫn liệt kê manifest trong catalog tại thời điểm điều tra. Chủ dự án phê duyệt thay riêng image cho Testcontainers và CI bằng `mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04`, pin theo `mcr.microsoft.com/mssql/server@sha256:11927f5edc5122658e90b3a80ee36e8aef779310bf771415c1d89271859c73fd`. CI tải từ pin trong fixture và kiểm Ubuntu 22.04, `linux/amd64`. Fixture kiểm SQL Server 2022 Developer `16.0.4315.2` và ghi phiên bản thực tế trong TRX. [CI gặp lỗi](https://github.com/phamconghung1007/AeroZone/actions/runs/47498625711/job/145607337295)
+
+SQL development hiện có vẫn là CU28 `16.0.4325.4`. `2022-latest` hiện có thể tải build khác khi tạo mới. Giữ container, image CU28 trong cache, volume và `.env` đang dùng. Nếu cần phục hồi container, xác minh lại nguồn image và build CU28 trước khi dùng với volume development.
+
 ```powershell
 docker ps --filter name=aerozone-sql
 docker volume inspect aerozone-sql-data --format '{{.Name}} {{.Driver}}'

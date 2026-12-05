@@ -15,10 +15,12 @@ public sealed class SqlServerCollection : ICollectionFixture<SqlServerFixture>
 
 public sealed class SqlServerFixture : IAsyncLifetime
 {
-    private const string Image = "mcr.microsoft.com/mssql/server@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f";
+    private const string Image = "mcr.microsoft.com/mssql/server@sha256:11927f5edc5122658e90b3a80ee36e8aef779310bf771415c1d89271859c73fd";
     private readonly string hostname = $"azt-{Guid.NewGuid():N}"[..15];
     private readonly string runtimePassword = NewPassword();
     private MsSqlContainer? container;
+
+    public string EngineEvidence { get; private set; } = string.Empty;
 
     public async Task InitializeAsync()
     {
@@ -44,6 +46,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
             command.CommandText = """
                 SELECT CONVERT(nvarchar(128), SERVERPROPERTY('MachineName')),
                        CONVERT(int, SERVERPROPERTY('ProductMajorVersion')),
+                       CONVERT(nvarchar(128), SERVERPROPERTY('ProductVersion')),
                        CONVERT(nvarchar(128), SERVERPROPERTY('Edition')), @@VERSION, DB_ID(N'AeroZoneDb');
                 """;
             await using (var reader = await command.ExecuteReaderAsync(deadline.Token))
@@ -51,9 +54,16 @@ public sealed class SqlServerFixture : IAsyncLifetime
                 Assert.True(await reader.ReadAsync(deadline.Token));
                 Assert.Equal(hostname, reader.GetString(0), ignoreCase: true);
                 Assert.Equal(16, reader.GetInt32(1));
-                Assert.Contains("Developer", reader.GetString(2));
-                Assert.Contains("Linux", reader.GetString(3));
-                Assert.True(reader.IsDBNull(4));
+                var version = reader.GetString(2);
+                var edition = reader.GetString(3);
+                var platform = reader.GetString(4);
+                Assert.Equal("16.0.4315.2", version);
+                Assert.Contains("Developer", edition);
+                Assert.Contains("Linux", platform);
+                Assert.Contains("Ubuntu 22.04", platform);
+                Assert.Contains("X64", platform, StringComparison.OrdinalIgnoreCase);
+                Assert.True(reader.IsDBNull(5));
+                EngineEvidence = $"SQL fixture image: {Image}; ProductVersion={version}; Edition={edition}; @@VERSION={platform}";
             }
 
             // The password contains only a fixed prefix and random hexadecimal characters.

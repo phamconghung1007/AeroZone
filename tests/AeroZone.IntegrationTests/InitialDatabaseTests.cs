@@ -7,6 +7,7 @@ using AeroZone.Infrastructure.Time;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace AeroZone.IntegrationTests;
 
@@ -34,12 +35,13 @@ public sealed class DevelopmentDatabaseGuardTests
 
 [Collection(SqlServerCollection.Name)]
 [Trait("Category", "SqlServer")]
-public sealed class InitialDatabaseTests(SqlServerFixture fixture)
+public sealed class InitialDatabaseTests(SqlServerFixture fixture, ITestOutputHelper output)
 {
     [Fact]
     public Task InitialCreateAndRepeatedSeedPreserveFixturesAndUserEdits() =>
         fixture.WithDatabaseAsync(async (db, _) =>
         {
+            output.WriteLine(fixture.EngineEvidence);
             Assert.Single(await db.Database.GetAppliedMigrationsAsync());
             Assert.Empty(await db.Database.GetPendingMigrationsAsync());
             Assert.False(db.Database.HasPendingModelChanges());

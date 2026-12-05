@@ -50,6 +50,20 @@ jobs:
         run: node --test tests/booking-lifecycle.test.mjs
       - name: Refund and invoice JavaScript
         run: node --test tests/financial-actions.test.mjs
+      - name: Pull and verify pinned SQL Server test image
+        shell: bash
+        run: |
+          image=$(sed -nE 's/^    private const string Image = "(mcr\.microsoft\.com\/mssql\/server@sha256:[0-9a-f]{64})";\r?$/\1/p' \
+            tests/AeroZone.IntegrationTests/SqlServerFixture.cs)
+          if [[ ! "$image" =~ ^mcr\.microsoft\.com/mssql/server@sha256:[0-9a-f]{64}$ ]]; then
+            echo 'Expected one immutable Microsoft SQL Server reference in SqlServerFixture.cs.'
+            exit 1
+          fi
+          docker pull --platform linux/amd64 "$image"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64
+          docker run --rm --network none --platform linux/amd64 --entrypoint /bin/sh "$image" \
+            -ec '. /etc/os-release; test "$ID" = ubuntu; test "$VERSION_ID" = 22.04'
+          echo "Verified $image (Ubuntu 22.04, linux/amd64)."
       - name: Unit, integration and real SQL Server tests
         shell: pwsh
         run: ./scripts/test.ps1 -Mode Full

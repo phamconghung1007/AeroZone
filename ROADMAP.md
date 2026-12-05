@@ -115,6 +115,12 @@ Implementation CI run `47370887692`, verify job `145173164424`, passed all 393 t
 | 29 AZ-029 | Staging HTTPS, backup/restore, approved real bank/Google/Email/SMS gates | Verify OAuth redirect/consent, sender registration, fees/quotas/credentials/provider terms; no public .NET 8 commercial deployment |
 | 30 AZ-030 | Fix regressions, final verify, runbook, release | RC tag v1.0.0-rc.1; v1.0 only if DoD and approved deployment target |
 
+### AZ-018 SQL Server CI recovery
+
+Implementation `bee16aed1eca11294eccbe640a7a601163792294` passed the original local CU28 review. [CI run 47498625711, job 145607337295](https://github.com/phamconghung1007/AeroZone/actions/runs/47498625711/job/145607337295) passed unit and offline integration, then MCR returned `404 MANIFEST_UNKNOWN` for the pinned CU28 OCI manifest before SQL assertions. The public catalog still listed the CU28 tags during investigation. On 2026-12-05 the owner approved `mcr.microsoft.com/mssql/server@sha256:11927f5edc5122658e90b3a80ee36e8aef779310bf771415c1d89271859c73fd` (SQL Server 2022 Developer CU27 + GDR `16.0.4315.2`, Ubuntu 22.04 `linux/amd64`) for isolated tests and CI. The existing SQL development container stays on CU28 `16.0.4325.4`. Physical printer verification remains pending.
+
+Local revalidation on the approved CU27 + GDR image passed 335 Offline and 461 Full tests, including 126 real SQL tests, with 0 failures and 0 skips. All 461 AZ-018 names and 419 AZ-017 names were preserved. Application coverage was 95.50% (701/734), Node passed 66 tests and Release produced 0 warnings and 0 errors. Preview p95 was 79.36 ms over 8 SQL commands and Schedule p95 was 109.35 ms over 5. Create p95 was 178.71 ms with a populated calendar and 213.20 ms with an empty calendar. Both fixtures admitted and persisted 200/200 at an offered 50 requests/s, without retries or overlaps. The 50- and 1,000-request contention tests admitted every request and each produced one booking with zero overlaps. Trusted Chrome passed at 1280, 820 and 390 px, with a maximum preview time of 338.60 ms including debounce.
+
 ## Daily operating procedure
 Issue -> FR/BR/UC -> owner-selected checkout -> Codex plan/implement -> tests -> review diff -> owner approval -> commit -> push or fast-forward main -> verify clean/sync -> update progress. PR optional for solo; no force push. Do not mark work complete from code generation alone. Track actual dates, commit SHA/PR link if any, test evidence, blockers in GitHub Issues; roadmap stays the plan.
 
