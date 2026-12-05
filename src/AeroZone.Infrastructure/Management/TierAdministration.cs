@@ -82,7 +82,7 @@ internal sealed class TierAdministration(ManagementStore store) : ITierAdministr
                 return Result<int>.Ok(id);
             }, ct);
 
-    private static bool ValidSet(IEnumerable<MembershipTier> tiers)
+    internal static bool ValidSet(IEnumerable<MembershipTier> tiers)
     {
         var ordered = tiers.OrderBy(x => x.MinPoints).ToArray();
         return ordered.Count(x => x.MinPoints == 0) == 1 && ordered.All(x => x.MinPoints >= 0 && x.DiscountPercent is >= 0 and <= 100) &&

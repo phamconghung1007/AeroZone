@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using AeroZone.Domain;
+using AeroZone.Domain.Entities;
 using AeroZone.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -24,12 +26,60 @@ public sealed partial class ScheduleSqlTests
         Assert.NotNull(customer);
         customer.FullName = "Nguyễn Văn An";
         customer.PhoneNumber = "0900000001";
-        var day = Day.AddDays(5);
+        var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7)).DateTime;
+        var today = now.Date;
+        var todayShift = today - Day;
+        foreach (var row in await db.Bookings.ToArrayAsync())
+        {
+            row.StartTime += todayShift;
+            row.EndTime += todayShift;
+            row.CreatedAt += todayShift;
+            row.CheckedInAt += todayShift;
+            row.CompletedAt += todayShift;
+            row.DepositDeadlineAt += todayShift;
+            row.HoldExpiresAt += todayShift;
+            row.CancelledAt += todayShift;
+        }
+        foreach (var payment in await db.Payments.ToArrayAsync())
+            payment.PaymentTime += todayShift;
+        foreach (var refund in await db.RefundRequests.ToArrayAsync())
+            refund.RequestedAt += todayShift;
+
+        var daysToWednesday = ((int)DayOfWeek.Wednesday - (int)today.DayOfWeek + 7) % 7;
+        var day = today.AddDays(daysToWednesday < 2 ? daysToWednesday + 7 : daysToWednesday);
         db.Bookings.AddRange(NewBooking(seed.Opening.CourtId, seed.Opening.CustomerId, seed.Opening.CreatedByUserId!.Value,
             day.AddHours(8), day.AddHours(9), BookingStatus.Confirmed), NewBooking(seed.Opening.CourtId,
             seed.Opening.CustomerId, seed.Opening.CreatedByUserId!.Value, day.AddHours(11), day.AddHours(12), BookingStatus.Confirmed));
         var checkIn = seed.Closing;
+        var checkInHour = Math.Clamp(now.Hour, 6, 22);
+        checkIn.StartTime = today.AddHours(checkInHour);
+        checkIn.EndTime = today.AddHours(checkInHour + 2);
         checkIn.NoShowGraceMinutesSnapshot = 120;
+
+        // Settlement fixtures stay on a separate date so the accepted grid assertions still use the same population.
+        var settlementDay = today.AddDays(-1);
+        var loyaltyCustomer = await db.Customers.SingleAsync(x => x.TotalPoints == 120);
+        var ordinary = NewBooking(seed.Opening.CourtId, loyaltyCustomer.Id, seed.Opening.CreatedByUserId!.Value,
+            settlementDay.AddHours(16), settlementDay.AddHours(18), BookingStatus.CheckedIn);
+        ordinary.ContactName = loyaltyCustomer.FullName;
+        ordinary.OriginalAmount = ordinary.FinalAmount = 250_000;
+        ordinary.DepositAmount = 0;
+        ordinary.DiscountPercent = 0;
+        var zero = NewBooking(seed.Opening.CourtId, loyaltyCustomer.Id, seed.Opening.CreatedByUserId!.Value,
+            settlementDay.AddHours(19), settlementDay.AddHours(20), BookingStatus.CheckedIn);
+        zero.OriginalAmount = zero.FinalAmount = zero.DepositAmount = 0;
+        zero.DiscountPercent = 0;
+        loyaltyCustomer.TotalPoints = 480;
+        loyaltyCustomer.MembershipTierId = await db.MembershipTiers.Where(x => x.MinPoints == 0).Select(x => x.Id).SingleAsync();
+        db.PointTransactions.Add(new PointTransaction
+        {
+            CustomerId = loyaltyCustomer.Id, Kind = PointTransactionKind.Manual, Points = 360, Reason = "Browser fixture",
+            CreatedAt = now, CreatedByUserId = seed.Opening.CreatedByUserId, AdjustmentKey = "BrowserFixture:Opening480"
+        });
+        db.Bookings.AddRange(ordinary, zero);
+        var correction = await db.Bookings.SingleAsync(x => x.Status == BookingStatus.Completed);
+        var completedBeforeCorrection = correction.CompletedAt;
+        var historicalRefund = await AddBrowserRefundHistoryAsync(db, correction, customer);
         await db.SaveChangesAsync();
 
         var root = AppContext.BaseDirectory;
@@ -44,7 +94,7 @@ public sealed partial class ScheduleSqlTests
         var origin = $"https://localhost:{port}";
         var connection = app.Services.GetRequiredService<IConfiguration>().GetConnectionString("Default")!;
         Assert.StartsWith("AeroZoneDb_Test_", new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection).InitialCatalog);
-        var outputPath = Path.Combine(root, "artifacts", "az016-browser");
+        var outputPath = Path.Combine(root, "artifacts", "az017-browser");
         Directory.CreateDirectory(outputPath);
 
         // The independent Kestrel process uses the same trusted localhost certificate and isolated
@@ -54,7 +104,7 @@ public sealed partial class ScheduleSqlTests
             WorkingDirectory = content, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true
         };
-        web.ArgumentList.Add(Path.Combine(content, "bin", "Release", "net8.0", "AeroZone.Web.dll"));
+        web.ArgumentList.Add(typeof(Program).Assembly.Location);
         web.Environment["ASPNETCORE_URLS"] = origin;
         web.Environment["Authentication__PublicOrigin"] = origin;
         web.Environment["Authentication__Google__Enabled"] = "false";
@@ -105,7 +155,13 @@ public sealed partial class ScheduleSqlTests
             browser.Environment["AEROZONE_BROWSER_CUSTOMER"] = seed.Opening.CustomerId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_EMPTY_BRANCH"] = seed.EmptyBranchId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_CHECKIN_CODE"] = checkIn.BookingCode;
-            browser.Environment["AEROZONE_BROWSER_CHECKIN_DATE"] = checkIn.StartTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            browser.Environment["AEROZONE_BROWSER_CHECKIN_DATE"] = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            browser.Environment["AEROZONE_BROWSER_TOMORROW"] = today.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            browser.Environment["AEROZONE_BROWSER_CREATE_DATE"] = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            browser.Environment["AEROZONE_BROWSER_SETTLEMENT_DATE"] = settlementDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            browser.Environment["AEROZONE_BROWSER_SETTLEMENT_CODE"] = ordinary.BookingCode;
+            browser.Environment["AEROZONE_BROWSER_ZERO_CODE"] = zero.BookingCode;
+            browser.Environment["AEROZONE_BROWSER_CORRECTION_CODE"] = correction.BookingCode;
             using var process = Process.Start(browser)!;
             var stdout = process.StandardOutput.ReadToEndAsync(ct);
             var stderr = process.StandardError.ReadToEndAsync(ct);
@@ -114,8 +170,8 @@ public sealed partial class ScheduleSqlTests
                 await process.WaitForExitAsync(ct);
                 output.WriteLine(await stdout);
                 Assert.True(process.ExitCode == 0, await stderr);
-                var committed = await db.Bookings.AsNoTracking()
-                    .SingleAsync(booking => booking.BookingCode == "BK20261209-001", ct);
+                var expectedCode = FormattableString.Invariant($"BK{day:yyyyMMdd}-001");
+                var committed = await db.Bookings.AsNoTracking().SingleAsync(booking => booking.BookingCode == expectedCode, ct);
                 Assert.Equal("Liên hệ riêng của booking", committed.ContactName);
                 Assert.Equal(4, await db.BookingPriceDetails.CountAsync(block => block.BookingId == committed.Id, ct));
                 var entityId = committed.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -132,6 +188,18 @@ public sealed partial class ScheduleSqlTests
                 Assert.Equal(BookingStatus.CheckedIn, arrival.Status);
                 Assert.NotNull(arrival.CheckedInAt);
                 Assert.False(await db.Payments.AnyAsync(payment => payment.BookingId == checkIn.Id, ct));
+                Assert.Equal(new[] { 100_000m, 150_000m }, await db.Payments.Where(x => x.BookingId == ordinary.Id)
+                    .OrderBy(x => x.Id).Select(x => x.Amount).ToArrayAsync(ct));
+                Assert.Equal(25, await db.PointTransactions.Where(x => x.BookingId == ordinary.Id).SumAsync(x => x.Points, ct));
+                Assert.False(await db.Payments.AnyAsync(x => x.BookingId == zero.Id, ct));
+                Assert.Equal(2, await db.Bookings.CountAsync(x => (x.Id == zero.Id || x.Id == ordinary.Id) &&
+                    x.Status == BookingStatus.Completed, ct));
+                var corrected = await db.Bookings.AsNoTracking().SingleAsync(x => x.Id == correction.Id, ct);
+                Assert.Equal((BookingStatus.Completed, 90_000m, completedBeforeCorrection),
+                    (corrected.Status, corrected.PaidAmount, corrected.CompletedAt));
+                Assert.Equal(9, await db.PointTransactions.Where(x => x.BookingId == correction.Id).SumAsync(x => x.Points, ct));
+                Assert.Equal(RefundStatus.Completed, await db.RefundRequests.Where(x => x.PaymentId == historicalRefund)
+                    .Select(x => x.Status).SingleAsync(ct));
             }
             finally
             {
@@ -146,5 +214,39 @@ public sealed partial class ScheduleSqlTests
             if (Directory.Exists(keyPath) && Path.GetDirectoryName(Path.GetFullPath(keyPath)) == outputPath)
                 Directory.Delete(keyPath, recursive: true);
         }
+    }
+
+    private static async Task<int> AddBrowserRefundHistoryAsync(AppDbContext db, Booking booking, Customer customer)
+    {
+        var settled = booking.CompletedAt!.Value.AddMinutes(1);
+        var actor = booking.CreatedByUserId;
+        var payment = new Payment
+        {
+            BookingId = booking.Id, Amount = 10_000, PaymentType = PaymentType.Refund, PaymentMethod = PaymentMethod.Cash,
+            PaymentTime = settled, CreatedByUserId = actor, ReferenceCode = "browser-fixture-refund"
+        };
+        db.Payments.Add(payment);
+        await db.SaveChangesAsync();
+        db.RefundRequests.Add(new RefundRequest
+        {
+            BookingId = booking.Id, PaymentId = payment.Id, Amount = payment.Amount, Status = RefundStatus.Completed,
+            Reason = "Browser historical fixture", RequestedAt = settled, RequestedByUserId = actor,
+            ApprovedAt = settled, ApprovedByUserId = actor, ResolvedAt = settled, ResolvedByUserId = actor,
+            SettledAt = settled, RefundMethod = PaymentMethod.Cash, ReferenceCode = payment.ReferenceCode
+        });
+        db.PointTransactions.AddRange(new PointTransaction
+        {
+            CustomerId = customer.Id, BookingId = booking.Id, Kind = PointTransactionKind.Award, Points = 9,
+            CreatedAt = booking.CompletedAt.Value, CreatedByUserId = actor, Reason = "Browser historical fixture",
+            AdjustmentKey = FormattableString.Invariant($"Award:{booking.Id}")
+        }, new PointTransaction
+        {
+            CustomerId = customer.Id, BookingId = booking.Id, Kind = PointTransactionKind.Adjustment, Points = -1,
+            CreatedAt = settled, CreatedByUserId = actor, Reason = "Browser historical fixture",
+            AdjustmentKey = FormattableString.Invariant($"Browser:Refund:{payment.Id}")
+        });
+        booking.PaidAmount -= payment.Amount;
+        customer.TotalPoints += 8;
+        return payment.Id;
     }
 }

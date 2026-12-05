@@ -104,6 +104,17 @@ $requiredSqlTests = @(
     'ScheduleSqlTests.CounterHttpOperatorsContendAndGapReturnsFieldWithoutWrites'
     'ScheduleSqlTests.CounterFixedRateHttpCreatesPreserveSqlIntegrity'
     'ScheduleSqlTests.LifecycleHttpValidatesAuthorityAndRecoversThePersistedPayment'
+    'BookingSqlTests.FinalSettlementReplaysPartialAndZeroPaymentCompletion'
+    'BookingSqlTests.FinalSettlementRollsBackPaymentBookingPointsAndReceipt(stage: 1)'
+    'BookingSqlTests.FinalSettlementRollsBackPaymentBookingPointsAndReceipt(stage: 2)'
+    'BookingSqlTests.FinalSettlementRollsBackPaymentBookingPointsAndReceipt(stage: 3)'
+    'BookingSqlTests.FinalSettlementZeroPaymentRollsBackAndRecoversCallerCancellation'
+    'BookingSqlTests.FinalSettlementsContendOnCustomerAcrossActorsAndCourts'
+    'BookingSqlTests.FinalSettlementWaitsForTierWriterAndReadsCommittedThreshold'
+    'BookingSqlTests.FinalSettlementCompletedAdjustmentPreservesHistoryAndReusesSignedLoyalty'
+    'BookingSqlTests.FinalSettlementSeparatesOpenRefundsAndAnonymousPoints'
+    'BookingSqlTests.FinalSettlementSharesManualTransferIdentityWithDepositsAndOtherFinals'
+    'ScheduleSqlTests.FinalSettlementHttpScopesMutationAndZeroReceipt'
 )
 
 function Invoke-TestSuite([string] $Project, [string] $Suite, [string] $Filter, [string[]] $Required = @()) {

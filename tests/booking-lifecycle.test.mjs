@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { committedLifecycle, formatLifecycleMoney, lifecycleOutcome, paymentHistoryLine, validDepositAmount } from "../src/AeroZone.Web/wwwroot/js/booking-lifecycle.mjs";
+import { committedLifecycle, formatLifecycleMoney, lifecycleOutcome, paymentHistoryLine, settlementMessage, validDepositAmount } from "../src/AeroZone.Web/wwwroot/js/booking-lifecycle.mjs";
 
 const deposit = { bookingId: 8, bookingCode: "BK-DEMO", rowVersion: "AAAAAAAAAAE=", status: "Pending", isReplay: true,
     finalAmount: "198000", depositAmount: "60000", paidAmount: "20000", reservedRefund: "0", remainingDeposit: "40000",
@@ -44,4 +44,40 @@ test("payment history distinguishes recorded collections from refunds", () => {
     assert.match(paymentHistoryLine({ ...payment, type: "Deposit" }), /Cọc · 20\.000/);
     assert.match(paymentHistoryLine({ ...payment, type: "Final" }), /Thanh toán cuối · 20\.000/);
     assert.match(paymentHistoryLine({ ...payment, type: "Refund" }), /Hoàn tiền · −20\.000/);
+});
+
+const settlement = {
+    ...deposit, status: "CheckedIn", remainingSettlement: "178000", checkedInAt: "2026-12-04T16:00:00",
+    settlement: { operation: "CompleteBooking", completedByRequest: false, completionTime: null, pointDelta: 0, pointTransactionId: null },
+    loyalty: { completedAt: null, totalPoints: 480, membershipTier: "Thường" }
+};
+
+test("partial settlement keeps the committed payment separate from the booking's later completion", () => {
+    const replay = { ...settlement, status: "Completed", remainingSettlement: "0" };
+    assert.equal(committedLifecycle(replay, 8, "complete", { amount: "20000", paymentMethod: "Cash" }), replay);
+    assert.match(settlementMessage(settlement), /vẫn Đã check-in.*178\.000/);
+    assert.match(settlementMessage(replay), /chỉ ghi khoản thu/);
+    assert.throws(() => committedLifecycle({ ...settlement, payment: null }, 8, "complete"));
+});
+
+test("zero-payment receipt can confirm completion after reload and identifies any earned points", () => {
+    const time = "2026-12-04T16:30:00";
+    const zero = { ...settlement, status: "Completed", payment: null, remainingSettlement: "0",
+        settlement: { ...settlement.settlement, completedByRequest: true, completionTime: time, pointDelta: 25, pointTransactionId: 3 },
+        loyalty: { completedAt: time, totalPoints: 505, membershipTier: "Bạc" } };
+    assert.equal(committedLifecycle(zero, 8, "complete"), zero);
+    assert.equal(committedLifecycle(zero, 8, "complete", { idempotencyKey: "stablekey" }), zero);
+    assert.throws(() => committedLifecycle({ ...zero, payment: deposit.payment }, 8, "complete", { idempotencyKey: "stablekey" }));
+    assert.throws(() => committedLifecycle({ ...zero, settlement: { ...zero.settlement, pointTransactionId: null } }, 8, "complete"));
+    assert.match(settlementMessage(zero), /Đã hoàn tất.*\+25.*505.*Bạc/);
+    assert.doesNotMatch(settlementMessage(zero), /Phiếu/);
+});
+
+test("an adjustment acknowledgement requires a Final payment and the dedicated operation", () => {
+    const adjustment = { ...settlement, status: "Completed",
+        settlement: { ...settlement.settlement, operation: "AdjustCompletedPayment", pointDelta: 1, pointTransactionId: 4 } };
+    assert.equal(committedLifecycle(adjustment, 8, "completed-adjustments"), adjustment);
+    assert.throws(() => committedLifecycle(adjustment, 8, "complete"));
+    assert.throws(() => committedLifecycle({ ...adjustment, payment: null }, 8, "completed-adjustments"));
+    assert.match(settlementMessage(adjustment), /Đã ghi điều chỉnh.*\+1/);
 });

@@ -20,6 +20,7 @@ public sealed record BookingDepositBalance(decimal FinalAmount, decimal DepositA
 {
     public decimal NetPaid => PaidAmount - ReservedRefund;
     public decimal RemainingDeposit => Math.Max(0, DepositAmount - NetPaid);
+    public decimal RemainingSettlement => Math.Max(0, FinalAmount - NetPaid);
     public decimal MaximumCollectible => Math.Max(0, FinalAmount - PaidAmount);
 }
 
@@ -29,7 +30,7 @@ public static class BookingLifecycleRules
 {
     private const decimal MaximumMoney = 999_999_999_999_999_999m;
     private static readonly Error InvalidState = new("BKG_INVALID_STATE", "Trạng thái hiện tại không cho phép thao tác này.");
-    private static readonly Error InvalidLedger = new("PAY_LEDGER_INCONSISTENT", "Chưa thể xác nhận số dư đã ghi. Vui lòng kiểm tra sổ thu.");
+    public static readonly Error InvalidLedger = new("PAY_LEDGER_INCONSISTENT", "Chưa thể xác nhận số dư đã ghi. Vui lòng kiểm tra sổ thu.");
 
     /// <summary>Checks the operation-specific state edge after its separate eligibility rules are satisfied.</summary>
     public static Result<BookingStatus> Transition(BookingLifecycleOperation operation, BookingType type,
@@ -82,6 +83,30 @@ public static class BookingLifecycleRules
             : new("VAL_FORMAT", "Phương thức ghi nhận không hợp lệ.", "paymentMethod");
     }
 
+    public static Result<BookingDepositPlan> PlanSettlement(BookingType type, BookingStatus status,
+        BookingDepositBalance balance, decimal ledgerPaid, decimal amount, SettlementOperation operation)
+    {
+        var adjustment = operation == SettlementOperation.AdjustCompletedPayment;
+        if (!Enum.IsDefined(operation) || !IsMoney(amount) || adjustment && amount == 0)
+            return Result<BookingDepositPlan>.Fail(new("VAL_FORMAT", "Số tiền VND không hợp lệ.", "amount"));
+        var state = Transition(adjustment ? BookingLifecycleOperation.AdjustCompleted : BookingLifecycleOperation.Complete,
+            type, status, BookingStatus.Completed);
+        if (!state.IsSuccess)
+            return Result<BookingDepositPlan>.Fail(state.Error);
+        if (!IsMoney(balance.FinalAmount) || !IsMoney(balance.DepositAmount) || balance.DepositAmount > balance.FinalAmount ||
+            !IsMoney(balance.PaidAmount) || balance.PaidAmount != ledgerPaid ||
+            !IsMoney(balance.ReservedRefund) || balance.ReservedRefund > balance.PaidAmount)
+            return Result<BookingDepositPlan>.Fail(InvalidLedger);
+        if (amount > balance.MaximumCollectible)
+            return Result<BookingDepositPlan>.Fail(new("PAY_EXCEEDS", "Số tiền vượt quá số còn phải thu.", "amount"));
+        var updated = balance with { PaidAmount = balance.PaidAmount + amount };
+        if (!adjustment && updated.NetPaid < updated.FinalAmount && amount == 0)
+            return Result<BookingDepositPlan>.Fail(new("PAY_INVALID_STATE",
+                "Số dư ròng chưa đủ để hoàn tất. Hãy kiểm tra nghĩa vụ hoàn tiền và số tiền còn được thu."));
+        var target = adjustment || updated.NetPaid >= updated.FinalAmount ? BookingStatus.Completed : BookingStatus.CheckedIn;
+        return Result<BookingDepositPlan>.Ok(new(target, updated));
+    }
+
     public static Error? CheckDepositDeadline(BookingChannel channel, DateTime createdAt, DateTime start,
         DateTime? depositDeadline, DateTime? holdExpires, DateTimeOffset instant, bool hasPayRef = false)
     {
@@ -126,7 +151,7 @@ public static class BookingLifecycleRules
         return Result<DateTime>.Ok(now);
     }
 
-    private static bool IsMoney(decimal value) => value is >= 0 and <= MaximumMoney && decimal.Truncate(value) == value;
+    internal static bool IsMoney(decimal value) => value is >= 0 and <= MaximumMoney && decimal.Truncate(value) == value;
 
     private static bool IsLocalSecond(DateTime value) =>
         value.Kind == DateTimeKind.Unspecified && value.Ticks % TimeSpan.TicksPerSecond == 0;

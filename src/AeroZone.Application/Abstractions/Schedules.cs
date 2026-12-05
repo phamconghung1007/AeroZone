@@ -33,4 +33,6 @@ public sealed record SchedulePaymentRow(int Id, PaymentType Type, PaymentMethod 
 
 public sealed record ScheduleBookingActions(string RowVersion, DateTimeOffset ServerNow, DateTime? CheckedInAt,
     int NoShowGraceMinutes, bool CanRecordDeposit, bool CanRecordBankTransfer, bool CanCheckIn, bool DepositExpired,
-    IReadOnlyList<SchedulePaymentRow> RecentPayments, bool HasOlderPayments);
+    IReadOnlyList<SchedulePaymentRow> RecentPayments, bool HasOlderPayments, DateTime? CompletedAt = null,
+    bool CanCollectFinal = false, bool CanCompleteWithoutPayment = false, bool CanTransferFinal = false,
+    bool CompletedUnderpaid = false, long BookingPoints = 0);

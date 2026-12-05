@@ -10,6 +10,94 @@ namespace AeroZone.IntegrationTests;
 public sealed partial class ScheduleSqlTests
 {
     [Fact]
+    public Task FinalSettlementHttpScopesMutationAndZeroReceipt() => WithScheduleAsync(async (db, host, seed, _) =>
+    {
+        using var guest = NewClient(host);
+        using var customer = NewClient(host);
+        using var staff = NewClient(host);
+        using var manager = NewClient(host);
+        await SignInAsync(customer, "customer1");
+        await SignInAsync(staff, "staff1_1");
+        await SignInAsync(manager, "manager2");
+        var item = NewBooking(seed.Opening.CourtId, seed.Opening.CustomerId, seed.Opening.CreatedByUserId!.Value,
+            Day.AddHours(8), Day.AddHours(9), BookingStatus.CheckedIn);
+        item.OriginalAmount = item.FinalAmount = item.DepositAmount = 0;
+        db.Bookings.Add(item);
+        await db.SaveChangesAsync();
+
+        var complete = $"/ops/bookings/{item.Id}/complete";
+        var adjust = $"/ops/bookings/{item.Id}/completed-adjustments";
+        var receipt = $"/ops/bookings/{item.Id}/settlement/receipt";
+        var token = await TokenAsync(staff, "/ops/schedule");
+        var foreignToken = await TokenAsync(manager, "/ops/schedule");
+        KeyValuePair<string, string>[] fields = [new("rowVersion", Convert.ToBase64String(item.RowVersion)), new("idempotencyKey", "httpzero")];
+        using (var response = await guest.PostAsync(complete, new FormUrlEncodedContent(fields)))
+            await AssertBookingProblem(response, 401, "AUTH_REQUIRED");
+        using (var response = await customer.PostAsync(complete, new FormUrlEncodedContent(fields)))
+            await AssertBookingProblem(response, 403, "BKG_FORBIDDEN");
+        using (var response = await staff.PostAsync(complete, new FormUrlEncodedContent(fields)))
+            await AssertBookingProblem(response, 422, "VAL_CSRF");
+        using (var response = await PostAsync(manager, complete, foreignToken, fields))
+            await AssertBookingProblem(response, 403, "BKG_FORBIDDEN");
+        using (var response = await PostAsync(staff, complete, token, [.. fields, new("points", "30")]))
+            await AssertBookingProblem(response, 422, "VAL_FORMAT");
+        using (var response = await PostAsync(staff, complete, token, [.. fields, new("amount", "1.5")]))
+            await AssertBookingProblem(response, 422, "VAL_FORMAT");
+        using (var response = await PostAsync(staff, complete, token, [.. fields, new("amount", "1"), new("paymentMethod", "Cash")]))
+            await AssertBookingProblem(response, 422, "PAY_EXCEEDS");
+        using (var response = await PostAsync(staff, receipt, token, [fields[1], new("operation", "CompleteBooking")]))
+        {
+            response.EnsureSuccessStatusCode();
+            using var json = await JsonAsync(response);
+            Assert.Equal("missing", json.RootElement.GetProperty("outcome").GetString());
+        }
+        using var success = await PostAsync(staff, complete, token, fields);
+        Assert.Equal(HttpStatusCode.OK, success.StatusCode);
+        Assert.True(success.Headers.CacheControl?.NoStore);
+        using var document = await JsonAsync(success);
+        Assert.Equal("Completed", document.RootElement.GetProperty("status").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, document.RootElement.GetProperty("payment").ValueKind);
+        Assert.True(document.RootElement.GetProperty("settlement").GetProperty("completedByRequest").GetBoolean());
+        using (var response = await PostAsync(staff, receipt, token, [fields[1], new("operation", "CompleteBooking")]))
+        {
+            response.EnsureSuccessStatusCode();
+            using var json = await JsonAsync(response);
+            Assert.True(json.RootElement.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, json.RootElement.GetProperty("payment").ValueKind);
+        }
+        using (var response = await PostAsync(staff, complete, token, [fields[0], new("idempotencyKey", "httpstale")]))
+            await AssertBookingProblem(response, 409, "BKG_STALE");
+        var updated = new KeyValuePair<string, string>("rowVersion", document.RootElement.GetProperty("rowVersion").GetString()!);
+        using (var response = await PostAsync(staff, adjust, token, [updated, new("idempotencyKey", "httpadjust"), new("amount", "1"),
+                   new("paymentMethod", "Cash"), new("operatorVerified", "true"), new("referenceCode", "verified"), new("reason", "fixture")]))
+            await AssertBookingProblem(response, 403, "BKG_FORBIDDEN");
+        using (var response = await PostAsync(staff, receipt, token, [fields[1], new("operation", "AdjustCompletedPayment")]))
+            await AssertBookingProblem(response, 403, "BKG_FORBIDDEN");
+
+        var rateLimited = false;
+        for (var attempt = 0; attempt < 16; ++attempt)
+        {
+            using var response = await PostAsync(staff, complete, token, fields);
+            if ((int)response.StatusCode != 429)
+                continue;
+            await AssertBookingProblem(response, 429, "BKG_RATE_LIMIT");
+            Assert.NotNull(response.Headers.RetryAfter);
+            rateLimited = true;
+            break;
+        }
+        Assert.True(rateLimited);
+        using (var response = await PostAsync(staff, adjust, token, [updated, new("idempotencyKey", "httpnewadjust"),
+                   new("amount", "1"), new("paymentMethod", "Cash"), new("operatorVerified", "true"),
+                   new("referenceCode", "verified"), new("reason", "fixture")]))
+        {
+            await AssertBookingProblem(response, 429, "BKG_RATE_LIMIT");
+            Assert.NotNull(response.Headers.RetryAfter);
+        }
+        Assert.False(await db.Payments.AnyAsync(x => x.BookingId == item.Id));
+        Assert.Equal(1, await db.AuditLogs.CountAsync(x => x.Operation == "CompleteBooking"));
+    });
+
+    [Fact]
     public Task LifecycleHttpValidatesAuthorityAndRecoversThePersistedPayment() => WithScheduleAsync(async (db, host, seed, _) =>
     {
         using var guest = NewClient(host);

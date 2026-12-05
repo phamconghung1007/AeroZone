@@ -124,10 +124,18 @@ internal sealed class SqlScheduleService(ManagementStore store, IClock clock, IL
             var deadline = item.Status == BookingStatus.Pending ? BookingLifecycleRules.CheckDepositDeadline(item.Channel,
                 item.CreatedAt, item.StartTime, item.DepositDeadlineAt, item.HoldExpiresAt, now, item.PayRef is not null) : null;
             var canDeposit = item.Status == BookingStatus.Pending && deadline is null && item.DepositAmount > 0 && item.FinalAmount > item.PaidAmount;
+            var checkedIn = item.Status == BookingStatus.CheckedIn && item.CheckedInAt is not null && item.CompletedAt is null;
+            var completed = item.Status == BookingStatus.Completed && item.CompletedAt is not null;
+            var canCompleteWithoutPayment = checkedIn && item.PaidAmount - data.Reserved >= item.FinalAmount;
+            var canCollectFinal = checkedIn && !canCompleteWithoutPayment && item.PaidAmount < item.FinalAmount;
+            var bookingPoints = completed ? await db.PointTransactions.AsNoTracking().Where(x => x.BookingId == id &&
+                x.CustomerId == item.CustomerId).SumAsync(x => (long)x.Points, ct) : 0;
             var actions = new ScheduleBookingActions(Convert.ToBase64String(item.RowVersion), now, item.CheckedInAt, item.NoShowGraceMinutesSnapshot,
                 canDeposit, canDeposit && item.PayRef is null, BookingLifecycleRules.PlanCheckIn(item.BookingType, item.Status,
                     item.StartTime, item.EndTime, item.NoShowGraceMinutesSnapshot, now).IsSuccess, deadline?.Code == "PAY_INVALID_STATE",
-                payments.Take(historyPageSize).ToArray(), payments.Length > historyPageSize);
+                payments.Take(historyPageSize).ToArray(), payments.Length > historyPageSize, item.CompletedAt,
+                canCollectFinal, canCompleteWithoutPayment, item.PayRef is null, completed && item.PaidAmount < item.FinalAmount,
+                bookingPoints);
             return Result<ScheduleBookingDetail>.Ok(new(item.Id, item.BookingCode, branch, court, item.StartTime, item.EndTime,
                 item.BookingType, item.Channel, item.Status, item.ContactName, item.ContactPhone, item.OriginalAmount, item.DiscountPercent,
                 item.FinalAmount, item.DepositAmount, item.PaidAmount, data.Reserved, item.DepositDeadlineAt, actions));

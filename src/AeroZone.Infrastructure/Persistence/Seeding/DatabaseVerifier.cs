@@ -14,7 +14,7 @@ using static AeroZone.Infrastructure.Persistence.Seeding.DatabaseSchemaVerifier;
 
 namespace AeroZone.Infrastructure.Persistence.Seeding;
 
-public sealed class DatabaseVerifier(PasswordHasher hasher)
+public sealed partial class DatabaseVerifier(PasswordHasher hasher)
 {
     public async Task VerifyAsync(AppDbContext db, TextWriter output, bool fixtures, CancellationToken cancellationToken = default)
     {
@@ -68,6 +68,7 @@ public sealed class DatabaseVerifier(PasswordHasher hasher)
             .Sum(p => p.PaymentType == PaymentType.Refund ? -p.Amount : p.Amount), cancellationToken),
             "A booking balance differs from its payment ledger.");
         await VerifyBookingReceiptsAsync(db, cancellationToken);
+        await VerifySettlementAsync(db, customers, points, cancellationToken);
         Require(!await db.BookingPriceDetails.AnyAsync(d => d.IsCurrent &&
             db.Bookings.Any(b => b.Id == d.BookingId && d.Revision != b.PriceRevision), cancellationToken),
             "A current price-detail revision differs from its booking.");

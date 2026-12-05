@@ -42,6 +42,12 @@ internal static class BookingReceipts
                 ? JsonSerializer.Serialize(new PaymentReceiptResult(bookingId, id))
                 : JsonSerializer.Serialize(new ReceiptResult(bookingId));
         }
+
+        internal void Attach(AuditLog audit, SettlementReceipt receipt)
+        {
+            Attach(audit, receipt.BookingId, receipt.PaymentId);
+            audit.ResultJson = JsonSerializer.Serialize(receipt);
+        }
     }
 
     internal static async Task<Result<CreatedBooking>?> FindAsync(AppDbContext db, User actor, ReceiptScope scope, CancellationToken ct)
@@ -117,4 +123,6 @@ internal static class BookingReceipts
         string? RequestHash, string? ResultJson);
     private sealed record ReceiptResult(int BookingId);
     internal sealed record PaymentReceiptResult(int BookingId, int? PaymentId);
+    internal sealed record SettlementReceipt(int BookingId, int? PaymentId, int? PointId, DateTime? CompletionTime,
+        int? PreviousTierId, int? AwardedTierId);
 }

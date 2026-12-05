@@ -17,27 +17,58 @@ public sealed class BookingLifecycleController(IBookingLifecycleService lifecycl
         if (!OnlyFields("rowVersion", "idempotencyKey", "amount", "paymentMethod", "bankBin", "accountNumber", "referenceCode",
                 "operatorVerified", "actualReceivedAt", "backdateReason"))
             return Invalid();
-        if (input.Amount is not { Length: >= 1 and <= 18 } amountText || amountText.Any(c => c is < '0' or > '9') ||
-            !decimal.TryParse(amountText, NumberStyles.None, CultureInfo.InvariantCulture, out var amount))
-            return Invalid("amount");
-        var method = input.PaymentMethod switch
+        if (!TryPayment(input, out var amount, out var method, out var evidence, out var invalidField))
+            return Invalid(invalidField);
+        return ResponseFor(await lifecycle.RecordDepositAsync(Mutation(id, input), amount, method.GetValueOrDefault(), ct, evidence));
+    }
+
+    [HttpPost("/ops/bookings/{id:int}/complete"), EnableRateLimiting("booking-settlement")]
+    public Task<IActionResult> Complete(int id, [FromForm] SettlementMutationInput input, CancellationToken ct) =>
+        Settle(id, input, SettlementOperation.CompleteBooking, ct);
+
+    [HttpPost("/ops/bookings/{id:int}/completed-adjustments"), EnableRateLimiting("booking-settlement")]
+    public Task<IActionResult> Adjust(int id, [FromForm] SettlementMutationInput input, CancellationToken ct) =>
+        Settle(id, input, SettlementOperation.AdjustCompletedPayment, ct);
+
+    private async Task<IActionResult> Settle(int id, SettlementMutationInput input, SettlementOperation operation, CancellationToken ct)
+    {
+        if (!OnlyFields("rowVersion", "idempotencyKey", "amount", "paymentMethod", "bankBin", "accountNumber", "referenceCode",
+                "operatorVerified", "actualReceivedAt", "backdateReason", "reason"))
+            return Invalid();
+        if (!TryPayment(input, out var amount, out var method, out var evidence, out var invalidField, allowAbsentAmount: true))
+            return Invalid(invalidField);
+        return ResponseFor(await lifecycle.SettleAsync(new(Mutation(id, input), amount, method, evidence, input.Reason), operation, ct));
+    }
+
+    private static bool TryPayment(DepositMutationInput input, out decimal amount, out PaymentMethod? method,
+        out DepositEvidence? evidence, out string invalidField, bool allowAbsentAmount = false)
+    {
+        amount = 0;
+        evidence = null;
+        invalidField = "amount";
+        method = input.PaymentMethod switch
         {
             nameof(PaymentMethod.Cash) => PaymentMethod.Cash,
             nameof(PaymentMethod.BankTransfer) => PaymentMethod.BankTransfer,
+            null when allowAbsentAmount => null,
             _ => (PaymentMethod)0
         };
+        if (!(allowAbsentAmount && input.Amount is null) &&
+            (input.Amount is not { Length: >= 1 and <= 18 } amountText || amountText.Any(c => c is < '0' or > '9') ||
+             !decimal.TryParse(amountText, NumberStyles.None, CultureInfo.InvariantCulture, out amount)))
+            return false;
         DateTimeOffset? receivedAt = null;
+        invalidField = "actualReceivedAt";
         if (!string.IsNullOrEmpty(input.ActualReceivedAt))
         {
             if (!DateTimeOffset.TryParseExact(input.ActualReceivedAt, "yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out var parsed))
-                return Invalid("actualReceivedAt");
+                return false;
             receivedAt = parsed;
         }
-        var evidence = new DepositEvidence(input.OperatorVerified, input.BankBin, input.AccountNumber, input.ReferenceCode,
+        evidence = new DepositEvidence(input.OperatorVerified, input.BankBin, input.AccountNumber, input.ReferenceCode,
             receivedAt, input.BackdateReason);
-        var result = await lifecycle.RecordDepositAsync(Mutation(id, input), amount, method, ct, evidence);
-        return ResponseFor(result);
+        return true;
     }
 
     [HttpPost("/ops/bookings/{id:int}/check-in"), EnableRateLimiting("booking-check-in")]
@@ -60,6 +91,18 @@ public sealed class BookingLifecycleController(IBookingLifecycleService lifecycl
         return ResponseFor(result, audited: false);
     }
 
+    [HttpPost("/ops/bookings/{id:int}/settlement/receipt"), EnableRateLimiting("booking-settlement-status")]
+    public async Task<IActionResult> SettlementReceipt(int id, [FromForm] string? idempotencyKey, [FromForm] string? operation,
+        CancellationToken ct)
+    {
+        if (!OnlyFields("idempotencyKey", "operation") ||
+            operation is not (nameof(SettlementOperation.CompleteBooking) or nameof(SettlementOperation.AdjustCompletedPayment)))
+            return Invalid("operation");
+        var result = await lifecycle.RecoverSettlementAsync(id, idempotencyKey ?? "", Enum.Parse<SettlementOperation>(operation), ct);
+        return result.Error?.Code == "PAY_RECEIPT_MISSING"
+            ? new JsonResult(new { outcome = "missing" }) : ResponseFor(result, audited: false);
+    }
+
     private BookingMutation Mutation(int id, LifecycleMutationInput input) =>
         new(id, input.RowVersion ?? "", input.IdempotencyKey ?? "", Correlation);
 
@@ -72,7 +115,8 @@ public sealed class BookingLifecycleController(IBookingLifecycleService lifecycl
             int? status = result.Error.Code switch
             {
                 "BKG_NOT_FOUND" => StatusCodes.Status404NotFound,
-                "BKG_STALE" or "BKG_INVALID_STATE" or "PAY_INVALID_STATE" or "PAY_LEDGER_INCONSISTENT" or "PAY_DUPLICATE_TRANSFER" =>
+                "BKG_STALE" or "BKG_INVALID_STATE" or "PAY_INVALID_STATE" or "PAY_LEDGER_INCONSISTENT" or "PAY_DUPLICATE_TRANSFER"
+                    or "LOY_LEDGER_INCONSISTENT" =>
                     StatusCodes.Status409Conflict,
                 _ => null
             };
@@ -87,6 +131,12 @@ public sealed class BookingLifecycleController(IBookingLifecycleService lifecycl
             PaidAmount = Money(response.Balance.PaidAmount), ReservedRefund = Money(response.Balance.ReservedRefund),
             NetPaid = Money(response.Balance.NetPaid), RemainingDeposit = Money(response.Balance.RemainingDeposit),
             MaximumCollectible = Money(response.Balance.MaximumCollectible), response.CheckedInAt, response.IsReplay,
+            RemainingSettlement = Money(response.Balance.RemainingSettlement), response.Loyalty,
+            Settlement = response.Settlement is not { } facts ? null : new
+            {
+                Operation = facts.Operation.ToString(), facts.CompletedByRequest, facts.CompletionTime,
+                facts.PointTransactionId, facts.PointDelta, facts.PreviousTierId, facts.AwardedTierId
+            },
             Payment = response.Payment is not { } payment ? null : new
             {
                 payment.Id, Amount = Money(payment.Amount), Method = payment.Method.ToString(), payment.ReceivedAt
@@ -106,7 +156,7 @@ public class LifecycleMutationInput
     public string? IdempotencyKey { get; init; }
 }
 
-public sealed class DepositMutationInput : LifecycleMutationInput
+public class DepositMutationInput : LifecycleMutationInput
 {
     public string? Amount { get; init; }
     public string? PaymentMethod { get; init; }
@@ -116,4 +166,9 @@ public sealed class DepositMutationInput : LifecycleMutationInput
     public string? ReferenceCode { get; init; }
     public string? ActualReceivedAt { get; init; }
     public string? BackdateReason { get; init; }
+}
+
+public sealed class SettlementMutationInput : DepositMutationInput
+{
+    public string? Reason { get; init; }
 }

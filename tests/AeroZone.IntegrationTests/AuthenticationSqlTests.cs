@@ -223,7 +223,7 @@ public sealed class AuthenticationSqlTests(SqlServerFixture fixture)
                 "UPDATE dbo.ExternalLogins SET ProviderSubject='x' WHERE 1=0",
                 "UPDATE dbo.Bookings SET PriceRevision=0 WHERE 1=0",
                 "UPDATE dbo.VerificationChallenges SET CodeHash=REPLICATE('A',64) WHERE 1=0",
-                "UPDATE dbo.Customers SET TotalPoints=0 WHERE 1=0",
+                "UPDATE dbo.Customers SET IsWalkIn=0 WHERE 1=0",
                 "UPDATE dbo.Customers SET UserId=NULL, IsWalkIn=0 WHERE 1=0",
                 "DELETE FROM dbo.Customers WHERE 1=0",
                 "UPDATE dbo.SystemSettings SET Description=NULL WHERE 1=0",

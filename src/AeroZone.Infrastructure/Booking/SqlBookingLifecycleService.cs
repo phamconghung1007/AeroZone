@@ -16,7 +16,7 @@ using static AeroZone.Infrastructure.Security.SqlAuthenticationService;
 
 namespace AeroZone.Infrastructure.Bookings;
 
-internal sealed class SqlBookingLifecycleService(ManagementStore store, ICurrentUser current, IClock clock,
+internal sealed partial class SqlBookingLifecycleService(ManagementStore store, ICurrentUser current, IClock clock,
     ILogger<SqlBookingLifecycleService> logger) : IBookingLifecycleService
 {
     private const string RecordDeposit = "RecordDeposit";
@@ -48,17 +48,26 @@ internal sealed class SqlBookingLifecycleService(ManagementStore store, ICurrent
     }
 
     private async Task<Result<BookingLifecycleResult>> ExecuteAsync(BookingMutation request, string operation, string hash,
-        DepositInput? deposit, CancellationToken ct)
+        DepositInput? deposit, CancellationToken ct, BookingSettlement? settlement = null)
     {
         ct.ThrowIfCancellationRequested();
         var version = BookingLifecycleRequest.ParseVersion(request.RowVersion);
         var identity = current.Identity;
-        var validation = identity is { Role: Role.Admin or Role.Manager or Role.Staff } && !string.IsNullOrEmpty(current.SessionBinding)
-            ? Validate(request, version, deposit)
+        var validation = identity is { Role: Role.Admin or Role.Manager or Role.Staff } &&
+            (operation != Adjust || identity.Role != Role.Staff) && !string.IsNullOrEmpty(current.SessionBinding)
+            ? Validate(request, version, deposit) ?? (settlement is null ? null : BookingLifecycleRequest.ValidateSettlement(settlement,
+                Enum.Parse<SettlementOperation>(operation)))
             : Forbidden;
-        var action = operation == RecordDeposit ? "Booking.DepositRecorded" : "Booking.CheckedIn";
+        var action = operation switch
+        {
+            RecordDeposit => "Booking.DepositRecorded",
+            Complete => "Booking.FinalSettlement",
+            Adjust => "Booking.CompletedPaymentAdjusted",
+            _ => "Booking.CheckedIn"
+        };
         var result = validation is null
-            ? await WriteAsync(request, ReceiptScope.Create(identity!.Id, request.RequestKey, hash, operation), action, version!, deposit, ct)
+            ? await WriteAsync(request, ReceiptScope.Create(identity!.Id, request.RequestKey, hash, operation), action, version!, deposit,
+                settlement, ct)
             : Result<BookingLifecycleResult>.Fail(validation);
 
         if (result.Error is { } failure && failure != OutcomeUnknown)
@@ -81,7 +90,7 @@ internal sealed class SqlBookingLifecycleService(ManagementStore store, ICurrent
     }
 
     private async Task<Result<BookingLifecycleResult>> WriteAsync(BookingMutation request, ReceiptScope scope, string action,
-        byte[] version, DepositInput? deposit, CancellationToken ct)
+        byte[] version, DepositInput? deposit, BookingSettlement? settlement, CancellationToken ct)
     {
         for (var retry = 0; ; retry++)
         {
@@ -95,8 +104,10 @@ internal sealed class SqlBookingLifecycleService(ManagementStore store, ICurrent
                         return replay;
                     if (!ManagementStore.SameVersion(booking.RowVersion, version))
                         return Result<BookingLifecycleResult>.Fail(Stale);
-                    return await ApplyAsync(db, actor, booking, request, scope, action, deposit, ct);
-                }, () => commitStarted = true, ct, transfer: deposit?.Method == PaymentMethod.BankTransfer);
+                    return settlement is null
+                        ? await ApplyAsync(db, actor, booking, request, scope, action, deposit, ct)
+                        : await ApplySettlementAsync(db, actor, booking, scope, action, settlement, clock.Now, store, ct);
+                }, () => commitStarted = true, ct, transfer: (settlement?.Method ?? deposit?.Method) == PaymentMethod.BankTransfer);
                 if (result is not null)
                     return result;
             }
@@ -158,17 +169,21 @@ internal sealed class SqlBookingLifecycleService(ManagementStore store, ICurrent
         bool transfer = false)
     {
         if (current.Identity is not { Role: Role.Admin or Role.Manager or Role.Staff } identity ||
-            string.IsNullOrEmpty(current.SessionBinding))
+            string.IsNullOrEmpty(current.SessionBinding) || scope.Operation == Adjust && identity.Role == Role.Staff)
             return Result<BookingLifecycleResult>.Fail(Forbidden);
         await using var db = await store.OpenAsync(ct);
         var candidate = await LocationAsync(db, id, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         await LockAsync(db, [scope.Resource], ct);
+        var configuration = new List<string>(2);
         if (transfer)
-            await LockAsync(db, [BranchManagement.ReceivingAccounts], ct, shared: true);
+            configuration.Add(BranchManagement.ReceivingAccounts);
+        if (IsSettlement(scope.Operation))
+            configuration.Add(SystemConfigurationLocks.Tiers);
+        await LockAsync(db, configuration, ct, shared: true);
         await LockAsync(db, [ManagementStore.Resource("User", identity.Id)], ct);
         var actor = await ActorAsync(store, db, BookingChannel.Counter, LocalSecond(clock.Now), ct);
-        if (actor is null || actor.Id != identity.Id)
+        if (actor is null || actor.Id != identity.Id || scope.Operation == Adjust && actor.Role == Role.Staff)
             return Result<BookingLifecycleResult>.Fail(Forbidden);
         if (candidate is null)
             return Result<BookingLifecycleResult>.Fail(Missing);
@@ -201,21 +216,9 @@ internal sealed class SqlBookingLifecycleService(ManagementStore store, ICurrent
         DateTime accepted;
         if (deposit is not null)
         {
-            if (deposit.Method == PaymentMethod.BankTransfer)
-            {
-                if (booking.PayRef is not null)
-                    return Result<BookingLifecycleResult>.Fail(new("PAY_INVALID_STATE", "Khoản chuyển có PayRef cần đi qua đối soát."));
-                var evidence = deposit.Evidence!;
-                var location = await LocationAsync(db, booking.Id, ct);
-                if (location is null || !await BranchManagement.OwnsReceivingAccountAsync(db, location.BranchId,
-                        evidence.BankBin!, evidence.AccountNumber!, ct))
-                    return Result<BookingLifecycleResult>.Fail(new("PAY_BANK_EVIDENCE", "Chưa thể xác nhận tài khoản nhận thuộc chi nhánh."));
-                if (await db.Payments.AnyAsync(x => x.PaymentMethod == PaymentMethod.BankTransfer &&
-                    (x.PaymentType == PaymentType.Deposit || x.PaymentType == PaymentType.Final) &&
-                    x.BankBinSnapshot == evidence.BankBin && x.BankAccountNumberSnapshot == evidence.AccountNumber &&
-                    EF.Functions.Collate(x.ReferenceCode!, "Latin1_General_100_BIN2") == evidence.ReferenceCode, ct))
-                    return Result<BookingLifecycleResult>.Fail(new("PAY_DUPLICATE_TRANSFER", "Giao dịch chuyển khoản đã được ghi nhận."));
-            }
+            if (deposit.Method == PaymentMethod.BankTransfer &&
+                await ValidateTransferAsync(db, booking, deposit.Evidence!, ct) is { } transferError)
+                return Result<BookingLifecycleResult>.Fail(transferError);
             var ledger = await db.Payments.Where(x => x.BookingId == booking.Id)
                 .SumAsync(x => x.PaymentType == PaymentType.Refund ? -x.Amount : x.Amount, ct);
             var now = clock.Now;
@@ -275,6 +278,8 @@ internal sealed class SqlBookingLifecycleService(ManagementStore store, ICurrent
         var stored = await BookingReceipts.ReadAsync(db, scope, ct);
         if (stored is null)
             return null;
+        if (IsSettlement(scope.Operation))
+            return await ReplaySettlementAsync(db, actor, booking, scope, stored, ct, statusOnly);
         PaymentReceiptResult? result;
         try
         {

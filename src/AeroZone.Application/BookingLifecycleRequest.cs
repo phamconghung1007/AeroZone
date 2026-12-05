@@ -34,6 +34,39 @@ public static class BookingLifecycleRequest
 
     public static string HashCheckIn(int bookingId) => Hash(new { Version = 1, BookingId = bookingId });
 
+    public static BookingSettlement NormalizeSettlement(BookingSettlement request) => request with
+    {
+        Evidence = NormalizeEvidence(request.Evidence),
+        Reason = NullIfBlank(request.Reason)
+    };
+
+    public static string HashSettlement(BookingSettlement request, SettlementOperation operation) => Hash(new
+    {
+        Version = 1, Operation = operation.ToString(), request.Mutation.BookingId,
+        Payment = request.Method is { } method ? HashDeposit(request.Mutation.BookingId, request.Amount, method, request.Evidence) : null,
+        request.Reason
+    });
+
+    public static Error? ValidateSettlement(BookingSettlement request, SettlementOperation operation)
+    {
+        if (!Enum.IsDefined(operation))
+            return new("VAL_FORMAT", "Thao tác quyết toán không hợp lệ.");
+        var adjustment = operation == SettlementOperation.AdjustCompletedPayment;
+        if (!adjustment && request.Amount == 0)
+            return request.Method is null && request.Reason is null &&
+                   request.Evidence is null or { OperatorVerified: false, BankBin: null, AccountNumber: null,
+                       ReferenceCode: null, ActualReceivedAt: null, BackdateReason: null }
+                ? null : new("VAL_FORMAT", "Hoàn tất không thu thêm không nhận thông tin thanh toán.");
+        if ((BookingLifecycleRules.ValidateDepositInput(request.Amount, request.Method.GetValueOrDefault()) ??
+             ValidateEvidence(request.Method.GetValueOrDefault(), request.Evidence)) is { } error)
+            return error;
+        if (adjustment && (request.Reason is not { Length: >= 1 and <= 250 } reason || reason.Any(char.IsControl) ||
+                request.Evidence is not { OperatorVerified: true, ReferenceCode: not null }))
+            return new("PAY_ADJUSTMENT_EVIDENCE", "Cần đối chiếu chứng từ, nhập tham chiếu và lý do điều chỉnh.", "reason");
+        return !adjustment && request.Reason is not null
+            ? new("VAL_FORMAT", "Lý do điều chỉnh chỉ dành cho đơn đã hoàn tất.", "reason") : null;
+    }
+
     public static DepositEvidence? NormalizeEvidence(DepositEvidence? evidence) => evidence is null ? null : evidence with
     {
         BankBin = NullIfBlank(evidence.BankBin),

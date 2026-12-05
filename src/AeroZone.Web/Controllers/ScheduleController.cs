@@ -64,6 +64,9 @@ public sealed class ScheduleController(IScheduleService schedule, IClock clock) 
             {
                 action.RowVersion, action.ServerNow, action.CheckedInAt, action.NoShowGraceMinutes, action.CanRecordDeposit,
                 action.CanRecordBankTransfer, action.CanCheckIn, action.DepositExpired, action.HasOlderPayments,
+                action.CompletedAt, action.CanCollectFinal, action.CanCompleteWithoutPayment, action.CanTransferFinal,
+                action.CompletedUnderpaid, action.BookingPoints,
+                CanAdjustCompleted = action.CompletedUnderpaid && (User.IsInRole("Admin") || User.IsInRole("Manager")),
                 CanBackdate = User.IsInRole("Admin") || User.IsInRole("Manager"),
                 Original = BookingLifecycleController.Money(detail.Original), Final = BookingLifecycleController.Money(detail.Final),
                 Deposit = BookingLifecycleController.Money(detail.Deposit), Paid = BookingLifecycleController.Money(detail.Paid),

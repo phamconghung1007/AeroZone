@@ -325,3 +325,46 @@ Final review local ngày 2026-12-04 pass 229 ca Offline và 319 ca Full, gồm 9
 Kiểm chứng local ngày 04/12/2026 đạt 293 ca Offline và 393 ca Full, gồm 100 ca SQL Server thật. Không có ca fail hoặc skip. Coverage Application đạt 96,14% (548/570) và giữ đủ 319 tên test của AZ-015. Node 24.22.3 đạt 56 ca. Chrome qua Kestrel HTTPS cô lập kiểm 1280, 820 và 390 px, thu cọc từng phần, chứng từ không hợp lệ, RowVersion cũ, mất phản hồi sau commit, cùng-key replay, tra biên nhận sau reload và check-in qua panel.
 
 Final review đo lại preview qua TestServer và SQL Server cô lập. Ba lượt trên fixture 155 booking, mỗi lượt khởi động 5 request rồi đo 35 request tuần tự, dùng 8 lệnh SQL mỗi request. P95 là 96,05 ms trong Full và 134,80 ms, 111,56 ms trong hai lượt lặp. P95 phần thực thi lệnh tại SQL driver tương ứng 25,61 ms, 40,50 ms và 30,78 ms, đo trước khi đọc hết kết quả. Năm lượt preview Chrome gồm debounce đạt 313,50–368,40 ms. Benchmark create in-process tại 50 request/giây tạo 200/200 đơn ở cả fixture có dữ liệu và fixture trống, với p95 lần lượt 197,75 ms và 227,46 ms, không retry hoặc overlap. Hai ca tranh một slot với 50 và 1.000 request đều nhận đủ lượt và chỉ ghi một đơn.
+
+### Quyết toán và điểm thành viên (AZ-017)
+
+- Trong panel lịch, Staff, Manager và Admin có quyền trên chi nhánh có thể ghi khoản thực nhận cho đơn `CheckedIn`. `POST /ops/bookings/{id}/complete` tạo Payment `Final` khi số tiền dương. Thu một phần giữ `CheckedIn`. Khi số dư ròng đủ giá cuối, đơn chuyển sang `Completed` và ghi `CompletedAt` một lần. Hoàn tất đơn đã đủ tiền hoặc giá 0 bỏ trống phương thức, chứng từ và không sinh Payment.
+- `PaidAmount = SUM(Deposit + Final) − SUM(Refund)`. `NetPaid = PaidAmount − SUM(RefundRequests Pending/Approved)`. Giới hạn thu thêm là `max(0, FinalAmount − PaidAmount)`. Khi hết giới hạn mà `NetPaid < FinalAmount`, panel giải thích phần đang chờ hoàn. Mọi số tiền nhập dùng số nguyên VND. Giá chốt lấy từ snapshot của đơn.
+- Khách thông thường có điểm khi `Completed`, kể cả đơn loại `WalkIn`. Hồ sơ khách lẻ dùng chung (`IsWalkIn`) luôn 0 điểm và hạng gốc. Điểm mục tiêu là `floor(min(PaidAmount, FinalAmount) / 10.000)`. Khi hoàn tất lần đầu, `Award:{BookingId}` chỉ xuất hiện nếu điểm dương. Điều chỉnh ghi `Adjustment` theo hiệu giữa mục tiêu và tổng sổ điểm của đơn nếu hiệu khác 0.
+- Sổ điểm, `Customers.TotalPoints`, hạng, Payment, Booking và biên nhận đổi trong cùng transaction Serializable. Hạng cao nhất đủ ngưỡng được áp dụng ngay và hạng cao đã đạt được giữ lại. Khóa Shared MembershipTiers được lấy trước khóa Customer Exclusive để hai đơn cùng khách tuần tự cập nhật điểm. Giá lịch sử giữ theo snapshot.
+- `POST /ops/bookings/{id}/completed-adjustments` dành cho Manager trong chi nhánh và Admin. Khi sổ còn giới hạn thu, họ có thể ghi khoản tăng thực nhận đã đối chiếu, kèm tham chiếu và lý do. Điều chỉnh giữ `Completed`, `CheckedInAt` và `CompletedAt`. Mọi chuyển khoản tay dùng chung định danh gồm BIN, số tài khoản nhận đã chuẩn hóa và tham chiếu ngân hàng phân biệt hoa thường giữa Deposit và Final. Với PayRef, khoản chuyển đi theo đối soát. Staff ghi theo giờ hiện tại. Manager/Admin có thể nhập giờ thực nhận từ lúc tạo đơn tới hiện tại với xác nhận đối chiếu và lý do.
+- Hai thao tác dùng cùng hạn mức ghi quyết toán 15 lượt mỗi phút theo tài khoản. Tra biên nhận có hạn mức riêng 30 lượt mỗi phút theo tài khoản. Mỗi mutation yêu cầu CSRF, RowVersion Base64 và khóa yêu cầu. Receipt theo actor, operation và key được xử lý trước khi báo phiên bản cũ. Replay trả dữ kiện của giao dịch đã commit cùng tóm tắt hiện tại. Sau lỗi mạng, thử lại cùng dữ liệu và khóa hoặc tra cứu theo khóa sau reload. Biên nhận hoàn tất có thể có PaymentId null. Trình duyệt chỉ lưu loại thao tác, ID đơn và khóa để khôi phục.
+- Quyền SQL bổ sung cho `aerozone_app` gồm `INSERT PointTransactions`, `UPDATE Bookings.CompletedAt` và `UPDATE Customers.TotalPoints, MembershipTierId`. Dùng `./scripts/db-verify.ps1 -Action GrantAuthentication` rồi kiểm `VerifyPermissions` và `Verify`. Kiểm thử nghiệp vụ dùng SQL Server Testcontainers cô lập.
+
+Ma trận truy vết SRS ghi các ca kiểm thử theo yêu cầu. Hủy, trả tiền hoàn và hóa đơn thuộc AZ-018. Tích hợp ngân hàng tự động thuộc AZ-024/025. Cổng lịch sử điểm và cộng/trừ điểm thủ công nằm ngoài phạm vi AZ-017.
+
+Kiểm chứng local ngày 05/12/2026 đạt 308 ca Offline, 418 ca Full (205 unit, 103 integration offline, 110 SQL Server), 0 fail và 0 skip. Coverage Application đạt 96,14% (622/647). Đối chiếu TRX giữ đủ 393 tên test AZ-016, gồm 100 ca SQL. Node 24.22.3 đạt 59 ca. Chrome HTTPS cô lập đạt 1280, 820 và 390 px, gồm quyết toán từng phần, +25 điểm lên Bạc, hoàn tất với PaymentId null sau mất phản hồi và điều chỉnh đã xác minh của Manager.
+
+Hai ca tranh slot nhận đủ 50 và 1.000 yêu cầu và mỗi ca chỉ tạo một đơn. Benchmark create đạt 200/200 ở tốc độ chào tải 50 yêu cầu/giây, p95 301,04 ms trên lịch có dữ liệu và 307,65 ms trên lịch trống. Schedule p95 124,30 ms với 5 lệnh SQL. Thời gian tối đa của năm lượt cập nhật preview trong Chrome là 482,70 ms, gồm debounce 250 ms.
+
+Preview giữ 8 lệnh SQL. P95 là 180,81 ms ở lượt sơ bộ chạy cùng Docker build và Chrome, 170,14 ms trong Full và 162,44/114,97 ms ở hai lượt riêng. Đối chứng hai lượt trên SHA AZ-016 đã nghiệm thu, cùng máy và cùng phương pháp, cho p95 191,52/171,08 ms. Gate 150 ms vẫn chưa đạt ổn định trên máy này.
+
+#### Final review AZ-017
+
+Ba cặp đo chạy lần lượt AZ-016 → AZ-017, AZ-017 → AZ-016 và AZ-016 → AZ-017 trên cùng máy. Mỗi lượt dùng MVC TestServer đã xác thực, SQL Server Developer cô lập, fixture 155 booking, 5 warmup, 35 request tuần tự và 8 lệnh SQL mỗi request. Phiên bản SDK, EF, SqlClient và image SQL được giữ theo baseline.
+
+| Cặp | Phiên bản | HTTP p50 / p95 / max (ms) | Thực thi lệnh qua SQL driver p50 / p95 / max (ms) |
+|---|---|---:|---:|
+| 1 | AZ-016 | 126,45 / 195,86 / 208,56 | 31,98 / 55,99 / 109,68 |
+| 1 | AZ-017 | 75,55 / 152,59 / 153,22 | 24,78 / 36,65 / 50,91 |
+| 2 | AZ-017 | 136,16 / 177,88 / 184,70 | 36,35 / 54,12 / 61,15 |
+| 2 | AZ-016 | 110,99 / 194,44 / 227,12 | 26,06 / 63,49 / 91,63 |
+| 3 | AZ-016 | 133,30 / 193,69 / 224,39 | 35,75 / 53,86 / 55,53 |
+| 3 | AZ-017 | 92,41 / 157,51 / 162,74 | 22,92 / 43,65 / 44,96 |
+
+AZ-017 có p95 thấp hơn AZ-016 trong cả ba cặp. Cả sáu lượt đều vượt mục tiêu NFR-PERF-04 là 150 ms trên máy này. Rà soát theo SHA xác nhận các đường dùng trong phép đo gồm middleware, xác thực phiên, DI, factory EF, pooling, khóa, đọc giá và fixture giữ nguyên. SQL fixture của cả hai dùng `Pooling=false`. Docker báo 16 CPU và khoảng 7,60 GiB RAM. Số liệu tài nguyên tại đầu lượt chỉ ghi nhận bối cảnh, chưa xác định được nguyên nhân độ trễ. Kết quả CI tham chiếu và hiệu năng production được đánh giá riêng.
+
+Một lượt chẩn đoán tách riêng ghi dữ liệu của 35 request trên bản sao instrumented, với 2 lần mở kết nối và 8 lệnh SQL mỗi request. HTTP p50/p95/max là 144,57/189,87/220,88 ms. Tổng thời gian mở kết nối là 75,14/99,45/102,86 ms, tổng thời gian các lệnh SQL là 38,89/48,26/51,67 ms, trong đó lệnh lấy application lock là 4,71/6,96/8,10 ms. Phần thời gian còn lại gồm MVC và các công việc ngoài hai phép đo này. Mẫu RAM trống đầu lượt dao động khoảng 0,25–2,00 GiB, có ghi nhận hoạt động của tiến trình Windows, WSL và trình duyệt. Các phép đo chưa tách được nguyên nhân ở tầng hệ điều hành, Docker, mạng hay SQL.
+
+Final review sửa tình huống phản hồi ghi thu cũ về sau khi panel đã bị reset. UI bỏ qua phản hồi của yêu cầu cũ và giữ khóa của yêu cầu mới đang chờ đối chiếu. Ca SQL bổ sung xác nhận quyết toán chờ writer hạng thành viên và áp dụng ngưỡng đã commit. Các ca hiện có kiểm thêm tổng sổ điểm độc lập, điều chỉnh delta 0, khóa giống nhau giữa hai operation và hạn mức chung của hai endpoint ghi quyết toán.
+
+SQL development đã có `StartedAt` là `2026-12-05T02:07:36.285579898Z` ở lần quan sát đầu của AZ-017, so với `2026-12-04T06:48:45.678241484Z` ở baseline trước đó. Final review dùng mốc đã quan sát ngày 05/12 làm mốc đối chiếu. Container, volume, schema, seed, quyền hiệu dụng và fingerprint nghiệp vụ được kiểm bằng SQL và Docker.
+
+Final review đạt 308 ca Offline và 419 ca Full, gồm 111 ca SQL Server, với 0 fail, 0 skip và coverage Application 96,14% (622/647). TRX giữ đủ 393 tên AZ-016 và 418 tên AZ-017 trước review. Node đạt 59 ca. Chrome HTTPS đạt 1280, 820 và 390 px, kể cả tình huống phản hồi đến muộn khi yêu cầu tiếp theo đang chờ đối chiếu. Năm lượt cập nhật preview trên Chrome có max 467,30 ms gồm debounce 250 ms.
+
+Trong Full cuối, preview p95 đạt 143,40 ms với 8 lệnh SQL và schedule p95 đạt 121,72 ms với 5 lệnh SQL. Hai ca tranh slot nhận đủ 50 và 1.000 yêu cầu, mỗi ca ghi một đơn và 0 overlap. Create đạt 200/200 ở tải chào 50 request/giây trong cả hai fixture, với p95 463,32 ms trên lịch có dữ liệu và 450,93 ms trên lịch trống. Lượt Full đạt ngưỡng preview tại thời điểm đo. Ba cặp độc lập phía trên vẫn ghi nhận biến động vượt ngưỡng tại máy local.

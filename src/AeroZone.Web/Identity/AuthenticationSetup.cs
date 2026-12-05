@@ -154,6 +154,8 @@ internal static class AuthenticationSetup
             options.AddPolicy("booking-record-deposit", context => BookingLimit(context, 15));
             options.AddPolicy("booking-check-in", context => BookingLimit(context, 30));
             options.AddPolicy("booking-deposit-status", context => BookingLimit(context, 30));
+            options.AddPolicy("booking-settlement", context => BookingLimit(context, 15));
+            options.AddPolicy("booking-settlement-status", context => BookingLimit(context, 30));
             options.OnRejected = async (rejection, ct) =>
             {
                 var http = rejection.HttpContext;
