@@ -61,19 +61,25 @@ internal sealed partial class SqlBookingReversals(ManagementStore store, ICurren
                     return Result<ReversalReceipt>.Fail(Stale);
 
                 var previous = booking.Status;
-                booking.Status = BookingStatus.Cancelled;
-                booking.CancelledAt = now;
-                booking.CancelReason = reason;
-                booking.UpdatedAt = now;
-                var refund = preview.Amounts.NewRefund > 0
-                    ? AddRefund(db, location.Source, preview.Amounts.NewRefund, "Hoàn theo chính sách hủy", actor.Id, now) : null;
+                var refund = ApplyCancellation(db, booking, preview.Amounts, actor.Id, reason, now);
                 await db.SaveChangesAsync(ct);
                 return Result<ReversalReceipt>.Ok(new(CancelOperation, booking.Id, null, refund?.Id, null, refund?.Status,
                     preview.Amounts.NewRefund, now, PreviousBookingStatus: previous, Cancellation: preview.Amounts));
             }, ct);
     }
 
-    private static async Task<Result<CancellationPreview>> QuoteAsync(AppDbContext db, Booking booking, int branchId, DateTime now,
+    internal static RefundRequest? ApplyCancellation(AppDbContext db, Booking booking, CancellationAmounts amounts,
+        int actorId, string reason, DateTime now)
+    {
+        booking.Status = BookingStatus.Cancelled;
+        booking.CancelledAt = now;
+        booking.CancelReason = reason;
+        booking.UpdatedAt = now;
+        return amounts.NewRefund > 0
+            ? AddRefund(db, new(booking.Id, null), amounts.NewRefund, "Hoàn theo chính sách hủy", actorId, now) : null;
+    }
+
+    internal static async Task<Result<CancellationPreview>> QuoteAsync(AppDbContext db, Booking booking, int branchId, DateTime now,
         CancellationToken ct)
     {
         if (CancellationDeadline(booking) is not { } deadline)

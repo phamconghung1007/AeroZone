@@ -1,0 +1,64 @@
+@model AeroZone.Web.Controllers.FixedSchedulesPage
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Lịch cố định";
+    string Clock(int minute) => $"{minute / 60:00}:{minute % 60:00}";
+    string Weekday(DayOfWeek day) => day == DayOfWeek.Sunday ? "Chủ nhật" : $"Thứ {(int)day + 1}";
+}
+@section PageAssets {
+    <script type="module" src="/js/recurring-bookings.mjs" asp-append-version="true"></script>
+}
+<section class="panel">
+    <h2>Danh sách lịch</h2>
+    <ul>
+        @foreach (var row in Model.Data.Rows)
+        {
+            <li><a href="/ops/fixed-schedules/@row.Id">@row.Customer · @row.Branch · @row.Court</a>
+                <span>@Weekday(row.DayOfWeek) · @row.StartDate.ToString("dd/MM/yyyy") – @row.EndDate.ToString("dd/MM/yyyy") · @Clock(row.StartMinute)–@Clock(row.EndMinute) · @row.CreatedCount đơn · @(row.IsActive ? "Đang hoạt động" : "Đã hủy lịch")</span>
+            </li>
+        }
+    </ul>
+    @if (Model.Data.Total == 0)
+    {
+        <p>Chưa có lịch cố định.</p>
+    }
+    <div class="actions">
+        @if (Model.Data.Page > 1)
+        {
+            <a href="?page=@(Model.Data.Page - 1)">Trang trước</a>
+        }
+        @if (Model.Data.Page * Model.Data.PageSize < Model.Data.Total)
+        {
+            <a href="?page=@(Model.Data.Page + 1)">Trang sau</a>
+        }
+    </div>
+</section>
+<section class="panel">
+    <h2>Đăng ký bốn tuần</h2>
+    <form method="post" action="/ops/fixed-schedules" data-recurring-form="fixed" data-preview="/ops/fixed-schedules/preview" data-receipt="/ops/fixed-schedules/receipt">
+        @Html.AntiForgeryToken()
+        <label>Sân <select name="courtId" required>
+            <option value="">Chọn sân</option>
+            @foreach (var court in Model.Courts)
+            {
+                <option value="@court.Id" data-branch="@court.BranchId">@court.BranchName · @court.Name</option>
+            }
+        </select></label>
+        <label>Thứ <select name="weekday" required>
+            <option value="1">Thứ hai</option><option value="2">Thứ ba</option><option value="3">Thứ tư</option>
+            <option value="4">Thứ năm</option><option value="5">Thứ sáu</option><option value="6">Thứ bảy</option><option value="0">Chủ nhật</option>
+        </select></label>
+        <label>Ngày đầu <input type="date" name="startDate" required></label>
+        <label>Bắt đầu <input name="startTime" type="time" min="06:00" step="1800" required></label>
+        <label>Kết thúc <input name="endTime" placeholder="HH:mm (24:00 nếu đóng cửa)" maxlength="5" required></label>
+        @await Html.PartialAsync("~/Views/Management/_RecurringCustomer.cshtml")
+        <label>Ghi chú <textarea name="notes" maxlength="500"></textarea></label>
+        <div class="actions">
+            <button class="quiet" type="button" data-recurring-preview>Xem trước</button>
+            <button type="submit" disabled>Sinh lịch</button>
+            <button class="quiet" type="button" data-recurring-recover hidden>Kiểm tra biên nhận</button>
+        </div>
+        <p data-recurring-status role="status"></p>
+        <ul data-recurring-results aria-live="polite"></ul>
+    </form>
+</section>

@@ -59,7 +59,8 @@ internal static class BookingReceipts
         }
     }
 
-    internal static async Task<Result<CreatedBooking>?> FindAsync(AppDbContext db, User actor, ReceiptScope scope, CancellationToken ct)
+    internal static async Task<Result<CreatedBooking>?> FindAsync(AppDbContext db, User actor, ReceiptScope scope, CancellationToken ct,
+        bool verifyHash = true)
     {
         var receipt = await ReadAsync(db, scope, ct);
         if (receipt is null)
@@ -90,7 +91,7 @@ internal static class BookingReceipts
             .SingleOrDefaultAsync(ct);
         if (stored is null)
             return Result<CreatedBooking>.Fail(Forbidden);
-        if (!string.Equals(receipt.RequestHash, scope.Hash, StringComparison.Ordinal))
+        if (verifyHash && !string.Equals(receipt.RequestHash, scope.Hash, StringComparison.Ordinal))
             return Result<CreatedBooking>.Fail(Conflict);
 
         var blocks = await db.BookingPriceDetails.AsNoTracking()

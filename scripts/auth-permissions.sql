@@ -20,6 +20,8 @@ GRANT DELETE ON OBJECT::dbo.ExternalLogins TO [aerozone_app];
 -- AZ-009 permits deletion of an unreferenced non-root tier under the application configuration lock.
 GRANT DELETE ON OBJECT::dbo.MembershipTiers TO [aerozone_app];
 GRANT INSERT ON OBJECT::dbo.AuditLogs TO [aerozone_app];
+GRANT INSERT ON OBJECT::dbo.FixedSchedules TO [aerozone_app];
+GRANT UPDATE ON OBJECT::dbo.FixedSchedules (IsActive) TO [aerozone_app];
 GRANT INSERT ON OBJECT::dbo.Bookings TO [aerozone_app];
 GRANT INSERT ON OBJECT::dbo.BookingPriceDetails TO [aerozone_app];
 GRANT INSERT ON OBJECT::dbo.BookingCodeSequences TO [aerozone_app];

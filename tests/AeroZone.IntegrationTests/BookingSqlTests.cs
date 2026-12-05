@@ -384,7 +384,7 @@ public sealed partial class BookingSqlTests(SqlServerFixture fixture, ITestOutpu
             "UPDATE dbo.Payments SET Amount=Amount WHERE 1=0", "DELETE dbo.Payments WHERE 1=0",
             "UPDATE dbo.RefundRequests SET BookingId=BookingId WHERE 1=0", "DELETE dbo.RefundRequests WHERE 1=0",
             "UPDATE dbo.PointTransactions SET Points=Points WHERE 1=0", "DELETE FROM dbo.PointTransactions WHERE 1=0",
-            "UPDATE dbo.FixedSchedules SET IsActive=0 WHERE 1=0", "UPDATE dbo.BankTransactions SET Amount=Amount WHERE 1=0",
+            "UPDATE dbo.FixedSchedules SET EndDate=StartDate WHERE 1=0", "UPDATE dbo.BankTransactions SET Amount=Amount WHERE 1=0",
             "CREATE TABLE dbo.BookingPermissionProbe (Id int)" })
         {
             command.CommandText = sql;

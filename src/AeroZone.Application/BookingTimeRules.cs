@@ -99,9 +99,10 @@ public static class BookingTimeRules
         if (settings is null)
             return Fail("VAL_FORMAT", "Cấu hình thời lượng đặt sân không hợp lệ.");
 
-        var start = localNow.AddTicks(-(localNow.Ticks % SlotTicks));
-        return BookingInterval.Create(start, end, settings, isWalkIn: true);
+        return BookingInterval.Create(WalkInStart(localNow), end, settings, isWalkIn: true);
     }
+
+    public static DateTime WalkInStart(DateTime localNow) => localNow.AddTicks(-(localNow.Ticks % SlotTicks));
 
     internal static bool TryLocalSecond(DateTimeOffset instant, out DateTime local)
     {

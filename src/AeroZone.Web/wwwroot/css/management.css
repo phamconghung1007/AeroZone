@@ -47,6 +47,15 @@ th { background: #eaf3ee; white-space: nowrap; }
 .credential { display: inline-block; font-family: ui-monospace, monospace; padding: .65rem; background: #eef6f1; overflow-wrap: anywhere; }
 dialog { max-width: min(26rem, calc(100vw - 2rem)); border: 1px solid var(--line); border-radius: .65rem; padding: 1.4rem; }
 dialog::backdrop { background: #17362e80; }
+[data-recurring-form] { display: grid; gap: .75rem; max-inline-size: 38rem; min-inline-size: 0; }
+[data-recurring-form] label { display: grid; gap: .25rem; min-inline-size: 0; }
+[data-recurring-form] :is(input:not([type=hidden]), select, textarea) { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }
+[data-recurring-form] fieldset { display: grid; gap: .6rem; min-inline-size: 0; border: 1px solid var(--line); border-radius: .45rem; }
+[data-recurring-form] button { justify-self: start; max-inline-size: 100%; }
+[data-recurring-form] button[hidden] { display: none; }
+[data-recurring-form] button:disabled { opacity: .55; cursor: default; }
+[data-recurring-form] :is(p, ul) { margin-block: .1rem; overflow-wrap: anywhere; }
+[data-walk-in-dialog] { box-sizing: border-box; }
 .skip { position: absolute; left: -200vw; padding: .75rem; background: white; }
 .skip:focus { left: .75rem; top: .75rem; z-index: 1; }
 @media (max-width: 760px) {

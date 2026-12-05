@@ -50,6 +50,8 @@ jobs:
         run: node --test tests/booking-lifecycle.test.mjs
       - name: Refund and invoice JavaScript
         run: node --test tests/financial-actions.test.mjs
+      - name: Walk-in and fixed schedule JavaScript
+        run: node --test tests/recurring-bookings.test.mjs
       - name: Pull and verify pinned SQL Server test image
         shell: bash
         run: |
@@ -67,6 +69,14 @@ jobs:
       - name: Unit, integration and real SQL Server tests
         shell: pwsh
         run: ./scripts/test.ps1 -Mode Full
+      - name: Benchmark Counter Create with an empty calendar
+        env:
+          AEROZONE_LOAD_EMPTY_CALENDAR: '1'
+        run: >-
+          dotnet test tests/AeroZone.IntegrationTests --configuration Release --no-build --no-restore
+          --filter FullyQualifiedName~CounterFixedRateHttpCreatesPreserveSqlIntegrity
+          --results-directory artifacts/test-results/benchmarks
+          --logger "trx;LogFileName=create-empty.trx"
       - name: Check migration and model consistency
         run: >
           dotnet ef migrations has-pending-model-changes

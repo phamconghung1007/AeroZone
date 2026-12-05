@@ -141,7 +141,7 @@ try {
         const start = Number(merged.style.gridRowStart);
         return !buttons.some(button => button.style.gridColumnStart === merged.style.gridColumnStart &&
             Number(button.style.gridRowStart) > start && Number(button.style.gridRowStart) < start + 4);
-    })()`));
+    })()`), "Today's grid has consecutive bookable slots for the keyboard test");
     const colors = await evaluate(`[...document.querySelectorAll('.schedule-legend li')].map(item => {
         const style = getComputedStyle(item);
         const rgb = value => value.match(/\\d+/g).map(Number);
@@ -287,7 +287,7 @@ try {
     await waitFor("!document.querySelector('[data-schedule-panel]').open && document.querySelectorAll('.schedule-booking').length === 2");
     await openSlot(8);
     await quoteReady();
-    assert.equal(await evaluate("document.querySelector('[name=end]').value"), "10:00");
+    assert.equal(await evaluate("document.querySelector('[data-counter-form] [name=end]').value"), "10:00");
     await evaluate("document.querySelector('[data-booking-reselect]').click()");
     await waitFor("!document.querySelector('[data-schedule-panel]').open && document.querySelectorAll('.schedule-booking').length === 2");
     await openSlot(23);
@@ -302,7 +302,7 @@ try {
         button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
     })()`);
     await advanceEnd();
-    await waitFor("document.querySelector('[name=end]').value === '18:00'");
+    await waitFor("document.querySelector('[data-counter-form] [name=end]').value === '18:00'");
     await quoteReady();
     const quoteSamples = [];
     for (const [step, end] of [[1, "18:30"], [-1, "18:00"], [1, "18:30"], [-1, "18:00"], [1, "18:30"]]) {
@@ -334,7 +334,7 @@ try {
     await field("[data-booking-search]", "0900000002");
     await evaluate("document.querySelector('[data-booking-exact]').click()");
     await waitFor("document.querySelector('[data-booking-customer]').textContent.includes('…')");
-    assert.equal(await evaluate("document.querySelector('[name=name]').value"), "");
+    assert.equal(await evaluate("document.querySelector('[data-counter-form] [name=name]').value"), "");
     await field("[data-quick-name]", "Khách trình duyệt fixture");
     await field("[data-quick-phone]", "0911222334");
     await evaluate("document.querySelector('[data-booking-quick]').open = true; document.querySelector('[data-quick-save]').click()");
@@ -362,9 +362,9 @@ try {
     await waitFor("document.querySelector('[data-quick-message]').textContent.includes('Đã tạo hồ sơ khách')");
     assert.equal(await evaluate("document.querySelector('[data-booking-customer]').textContent"), "Nguyễn Văn An");
     await quoteReady();
-    await field("[name=name]", "Liên hệ riêng của booking");
-    await field("[name=phone]", "");
-    await field("[name=notes]", "Chỉ fixture Chrome");
+    await field("[data-counter-form] [name=name]", "Liên hệ riêng của booking");
+    await field("[data-counter-form] [name=phone]", "");
+    await field("[data-counter-form] [name=notes]", "Chỉ fixture Chrome");
     await evaluate(`(() => {
         const real = window.fetch;
         window.bookingKeys = [];
@@ -401,7 +401,7 @@ try {
     await openSlot(14);
     await chooseAn();
     await quoteReady();
-    await field("[name=notes]", "Giữ ghi chú khi trùng giờ");
+    await field("[data-counter-form] [name=notes]", "Giữ ghi chú khi trùng giờ");
     const rivalStatus = await evaluate(`(() => {
         const form = document.querySelector('[data-counter-form]');
         const data = new URLSearchParams(new FormData(form));
@@ -413,7 +413,7 @@ try {
     await evaluate("document.querySelector('[data-counter-form] button[type=submit]').click()");
     await waitFor("document.querySelector('[data-booking-error=end]').textContent.includes('đã có người đặt')");
     await waitFor("document.querySelectorAll('.schedule-booking').length === 4");
-    assert.equal(await evaluate("document.querySelector('[name=notes]').value"), "Giữ ghi chú khi trùng giờ");
+    assert.equal(await evaluate("document.querySelector('[data-counter-form] [name=notes]').value"), "Giữ ghi chú khi trùng giờ");
     await evaluate("document.querySelector('[data-booking-reselect]').click()");
     await waitFor("!document.querySelector('[data-schedule-panel]').open && document.querySelectorAll('.schedule-booking').length === 4");
 
@@ -717,7 +717,126 @@ try {
         await command("Emulation.setEmulatedMedia", { media: "" });
         await screenshot(`${name}.png`);
     }
+    await login("staff1_1");
+    await viewport(390);
+    const walkForm = '[data-recurring-form="walk"]';
+    try {
+        await waitFor(`document.querySelector(${JSON.stringify(walkForm)})?.dataset.recurringReady === "true"`);
+        await evaluate("document.querySelector('[data-walk-in-open]').click()");
+        await waitFor(`document.querySelector(${JSON.stringify(walkForm)}).elements.confirmedStart.value`);
+    } catch (error) {
+        const status = await evaluate("document.querySelector('[data-walk-in-dialog] [data-recurring-status]')?.textContent");
+        throw new Error(`WalkIn chưa sẵn sàng: ${error.message} · ${status} · ${JSON.stringify(exceptions)}`);
+    }
+    const walkCourt = await evaluate(`[...document.querySelector(${JSON.stringify(walkForm)}).elements.courtId.options].find(o => o.value && !o.disabled)?.value`);
+    assert.ok(walkCourt, "WalkIn fixture needs one eligible court");
+    await field(`${walkForm} [name=courtId]`, walkCourt);
+    await evaluate(`document.querySelector(${JSON.stringify(walkForm + " [data-recurring-preview]")}).click()`);
+    await waitFor(`!document.querySelector(${JSON.stringify(walkForm + " [type=submit]")}).disabled`);
+    assert.ok(await evaluate("(() => { const d = document.querySelector('[data-walk-in-dialog]'); return d.scrollWidth <= d.clientWidth + 1; })()"));
+    await screenshot("walk-in-mobile.png");
+    await evaluate(`document.querySelector(${JSON.stringify(walkForm + " [type=submit]")}).click()`);
+    try {
+        await waitFor("document.querySelector('[data-booking-notice]').textContent.includes('Đã nhận sân')");
+    } catch (error) {
+        const status = await evaluate("document.querySelector('[data-walk-in-dialog] [data-recurring-status]').textContent");
+        throw new Error(`${error.message} · ${status} · ${JSON.stringify(exceptions)}`);
+    }
+    await waitFor("document.querySelector('[data-panel-body]')?.textContent.includes('Khách lẻ')");
+    await lifecycleClick("Ghi nhận quyết toán");
+    await lifecycleClick("Kiểm tra trước khi ghi");
+    await lifecycleClick("Xác nhận");
+    await waitFor("document.querySelector('.booking-lifecycle')?.textContent.includes('Hoàn tất lúc')");
+
+    await viewport(1280);
+    await navigate("/ops/fixed-schedules");
+    const fixedForm = '[data-recurring-form="fixed"]';
+    async function previewFixed() {
+        await waitFor(`document.querySelector(${JSON.stringify(fixedForm)})?.dataset.recurringReady === "true"`);
+        await field(`${fixedForm} [name=courtId]`, process.env.AEROZONE_BROWSER_FIXED_COURT);
+        await field(`${fixedForm} [name=weekday]`, "3");
+        await field(`${fixedForm} [name=startDate]`, process.env.AEROZONE_BROWSER_FIXED_DATE);
+        await field(`${fixedForm} [name=startTime]`, "18:00");
+        await field(`${fixedForm} [name=endTime]`, "19:00");
+        await field("[data-customer-query]", "0900000001");
+        await evaluate("document.querySelector('[data-customer-find]').click()");
+        await waitFor("document.querySelector('[data-customer-choices] button')");
+        await evaluate("document.querySelector('[data-customer-choices] button').click()");
+        await evaluate("document.querySelector('[data-recurring-preview]').click()");
+    }
+    await previewFixed();
+    await waitFor("document.querySelectorAll('[data-recurring-results] li').length === 4");
+    assert.equal(await evaluate("[...document.querySelectorAll('[data-recurring-results] li')].filter(x => x.textContent.includes('đã có người đặt')).length"), 1);
+    await evaluate(`(() => {
+        const original = window.fetch;
+        let lost = false;
+        window.fetch = async (url, options) => {
+            const fixedCreate = new URL(url, location.href).pathname === '/ops/fixed-schedules' && options.method === 'POST';
+            if (fixedCreate && lost) return new Response(
+                JSON.stringify({ code: 'BKG_CONCURRENCY', detail: 'Lịch đang được xử lý.' }),
+                { status: 409, headers: { 'Content-Type': 'application/problem+json' } });
+            const response = await original(url, options);
+            if (fixedCreate && response.ok) {
+                lost = true;
+                throw new TypeError('Lost fixed schedule acknowledgement');
+            }
+            return response;
+        };
+    })()`);
+    await evaluate("document.querySelector('[data-recurring-form] [type=submit]').click()");
+    await waitFor("document.querySelector('[data-recurring-status]').textContent.includes('Chưa xác định')");
+    const fixedReceiptKey = "aerozone:recurring:/ops/fixed-schedules/receipt";
+    const pendingFixedKey = await evaluate(`sessionStorage.getItem(${JSON.stringify(fixedReceiptKey)})`);
+    assert.match(pendingFixedKey, /^[a-z0-9]{32}$/);
+    await evaluate("document.querySelector('[data-recurring-form] [type=submit]').click()");
+    await waitFor("document.querySelector('[data-recurring-status]').textContent.includes('đang được xử lý')");
+    assert.equal(await evaluate(`sessionStorage.getItem(${JSON.stringify(fixedReceiptKey)})`), pendingFixedKey);
+    await command("Page.reload", { ignoreCache: true });
+    await waitFor("document.querySelector('[data-recurring-recover]:not([hidden])')");
+    await evaluate("document.querySelector('[data-recurring-recover]').click()");
+    await waitFor("document.querySelector('[data-recurring-results] a')");
+    const fixedDetail = await evaluate("document.querySelector('[data-recurring-results] a').getAttribute('href')");
+    await previewFixed();
+    await waitFor("document.querySelector('[data-recurring-status]').textContent.includes('Cả bốn tuần')");
+    assert.equal(await evaluate("document.querySelector('[data-recurring-form] [type=submit]').disabled"), true);
+    await viewport(820);
+    await navigate(fixedDetail);
+    await field("[name=reason]", "Khách thay đổi lịch");
+    await evaluate("document.querySelector('[data-recurring-preview]').click()");
+    await waitFor("document.querySelector('[data-recurring-status]').textContent.includes('3 đơn đủ điều kiện')");
+    await evaluate("document.querySelector('[data-recurring-form] [type=submit]').click()");
+    await waitFor("document.querySelector('[data-recurring-status]').textContent.includes('Đã hủy 3 đơn')");
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"));
+    await screenshot("fixed-cancel-tablet.png");
+
+    const staleFixed = process.env.AEROZONE_BROWSER_STALE_FIXED_ID;
+    const fixedChildCancel = `/ops/bookings/${process.env.AEROZONE_BROWSER_STALE_FIXED_CHILD_ID}/cancel`;
+    await navigate(`/ops/fixed-schedules/${staleFixed}`);
+    await field("[name=reason]", "Ngừng lịch sau khi kiểm tra lại");
+    await evaluate("document.querySelector('[data-recurring-preview]').click()");
+    await waitFor("document.querySelector('[data-recurring-status]').textContent.includes('1 đơn đủ điều kiện')");
+    const individual = await evaluate(`(async () => {
+        const url = ${JSON.stringify(fixedChildCancel)};
+        const html = await (await fetch(url)).text();
+        const page = new DOMParser().parseFromString(html, 'text/html');
+        const body = new URLSearchParams(new FormData(page.querySelector('form[data-financial-form]')));
+        body.set('reason', 'Hủy riêng trước khi ngừng lịch');
+        body.set('idempotencyKey', crypto.randomUUID().replaceAll('-', ''));
+        const response = await fetch(url, { method: 'POST', headers: { Accept: 'application/json' }, body });
+        return { status: response.status, data: await response.json() };
+    })()`);
+    assert.equal(individual.status, 200);
+    await evaluate("document.querySelector('[data-recurring-form] [type=submit]').click()");
+    await waitFor("document.querySelector('[data-recurring-status]').textContent.includes('đã thay đổi')");
+    assert.equal(await evaluate("document.querySelector('[data-recurring-form] [type=submit]').disabled"), true);
+    await evaluate("document.querySelector('[data-recurring-preview]').click()");
+    await waitFor("document.querySelector('[data-recurring-status]').textContent.includes('0 đơn đủ điều kiện')");
+    await evaluate("document.querySelector('[data-recurring-form] [type=submit]').click()");
+    await waitFor("document.querySelector('[data-recurring-status]').textContent.includes('Đã hủy 0 đơn')");
+    await evaluate("document.querySelector('a[href=\"/ops/refunds\"]').click()");
+    await waitFor("location.pathname === '/ops/refunds' && document.querySelector('main').textContent.includes('Chờ duyệt')");
     assert.deepEqual(exceptions, []);
+    console.log("AZ-019 Chrome: nhận sân khách lẻ, quyết toán, tạo ba tuần và bỏ một, khôi phục biên nhận, cả bốn tuần xung đột, hủy lịch cố định, xác nhận lại và ngừng lịch khi còn 0 đơn.");
     console.log(`Trusted Chrome HTTPS: 1280, 820, 390; five roles; populated grid, keyboard, sticky scroll, XSS, session loss and refresh passed. Contrast: ${colors.map(entry => entry.contrast.toFixed(2)).join(", ")}.`);
 } finally {
     if (socket?.readyState === WebSocket.OPEN) {

@@ -1,5 +1,4 @@
 using System.Data;
-using System.Globalization;
 using AeroZone.Application;
 using AeroZone.Application.Abstractions;
 using AeroZone.Application.Common;
@@ -16,11 +15,10 @@ using static AeroZone.Infrastructure.Security.SqlAuthenticationService;
 
 namespace AeroZone.Infrastructure.Bookings;
 
-internal sealed class SqlBookingService(ManagementStore store, ICurrentUser current, IClock clock,
-    ExactPhoneSelectionProofs selectionProofs, ILogger<SqlBookingService>? logger = null) : IBookingService
+internal sealed partial class SqlBookingService(ManagementStore store, ICurrentUser current, IClock clock,
+    ExactPhoneSelectionProofs selectionProofs, ILogger<SqlBookingService>? logger = null) : IBookingService, IWalkInService
 {
     private const string Action = "Booking.Created";
-    private const int MaximumSequence = 999_999_999;
     private static readonly Error Concurrency = new("BKG_CONCURRENCY", "Khung giờ vừa thay đổi. Vui lòng kiểm tra lại.");
     private static readonly Error WriteFailed = new("BKG_INVALID_STATE", "Chưa thể lưu đơn đặt sân.");
     private static readonly Error PendingLimit = new("BKG_PENDING_LIMIT", "Bạn đã đạt giới hạn đơn đặt trực tuyến đang chờ cọc.");
@@ -40,9 +38,9 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
         CreateAsync(slot, null, contact, BookingChannel.Online, requestKey, correlationId, ct);
 
     private async Task<Result<BookingPreview>> PreviewAsync(BookingSlot slot, CounterCustomerSelection? selection,
-        BookingChannel channel, CancellationToken ct)
+        BookingChannel channel, CancellationToken ct, bool walkIn = false)
     {
-        if (!ValidSlot(slot, selection, channel))
+        if (!ValidSlot(slot, selection, channel, walkIn))
             return Result<BookingPreview>.Fail(Invalid);
         await using var db = await store.OpenAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
@@ -62,20 +60,20 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
         if (court is null)
             return Result<BookingPreview>.Fail(channel == BookingChannel.Counter
                 ? await MissingCounterCourtAsync(db, actor, slot.CourtId, ct) : Unavailable);
-        var customer = await ReadCustomerAsync(db, actor, selection, channel, now, ct);
+        var customer = await ReadCustomerAsync(db, actor, selection, channel, now, ct, walkIn);
         if (customer is null)
             return Result<BookingPreview>.Fail(Forbidden);
         var settings = await SettingsAsync(db, ct);
         return settings is null
             ? Result<BookingPreview>.Fail(InvalidSettings)
-            : await QuoteAsync(db, slot, court, customer, settings, now, channel, ct);
+            : await QuoteAsync(db, slot, court, customer, settings, now, channel, ct, walkIn: walkIn);
     }
 
     private async Task<Result<CreatedBooking>> CreateAsync(BookingSlot slot, CounterCustomerSelection? selection,
-        BookingContact contact, BookingChannel channel, string requestKey, Guid correlationId, CancellationToken ct)
+        BookingContact contact, BookingChannel channel, string requestKey, Guid correlationId, CancellationToken ct, bool walkIn = false)
     {
         ct.ThrowIfCancellationRequested();
-        var validated = !ValidSlot(slot, selection, channel) ? Result<BookingContact>.Fail(Invalid)
+        var validated = !ValidSlot(slot, selection, channel, walkIn) ? Result<BookingContact>.Fail(Invalid)
             : !BookingRequest.IsValidKey(requestKey) ? Result<BookingContact>.Fail(new Error("VAL_FORMAT",
                 "Khóa yêu cầu phải gồm 1–64 chữ cái thường ASCII hoặc chữ số.", nameof(requestKey)))
             : BookingRequest.ValidateInterval(slot.Times) is { } invalidTime ? Result<BookingContact>.Fail(invalidTime)
@@ -98,6 +96,14 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
             }
         }
         return result;
+
+        ReceiptScope Scope(int actorId, int customerId, BookingContact data) => walkIn
+            ? ReceiptScope.Create(actorId, requestKey, HashPayload(new
+            {
+                slot.CourtId, ConfirmedStart = slot.Times.Start.Ticks, End = slot.Times.End.Ticks,
+                CustomerId = selection?.CustomerId, data.Name, data.Phone, data.Notes
+            }), "CreateWalkInBooking")
+            : ReceiptScope.Create(actorId, requestKey, BookingRequest.Hash(slot, customerId, channel, data));
 
         async Task<Result<CreatedBooking>> ExecuteAsync(BookingContact snapshot)
         {
@@ -140,14 +146,14 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
                 var branchId = await db.Courts.AsNoTracking().Where(x => x.Id == slot.CourtId &&
                         (!limitedToBranch || x.BranchId == identity.BranchId))
                     .Select(x => (int?)x.BranchId).SingleOrDefaultAsync(ct);
-                var customerId = await CandidateCustomerAsync(db, identity.Id, selection, channel, ct);
+                var customerId = await CandidateCustomerAsync(db, identity.Id, selection, channel, ct, walkIn);
                 if (customerId is null)
                     return Result<CreatedBooking>.Fail(Forbidden);
-                var hash = BookingRequest.Hash(slot, customerId.Value, channel, data);
+                var scope = Scope(identity.Id, customerId.Value, data);
+                var hash = scope.Hash;
                 expectedHash ??= hash;
                 if (!string.Equals(expectedHash, hash, StringComparison.Ordinal))
                     return Result<CreatedBooking>.Fail(Forbidden);
-                var scope = ReceiptScope.Create(identity.Id, requestKey, hash);
                 await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
                 await LockConfigurationAsync(db, ct);
                 await LockAsync(db, [scope.Resource], ct);
@@ -180,13 +186,13 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
                         if (!AllowedChannel(identity, channel))
                             return Result<CreatedBooking>.Fail(Forbidden);
                         await using var db = await store.OpenAsync(ct);
-                        var customerId = await CandidateCustomerAsync(db, identity!.Id, selection, channel, ct);
+                        var customerId = await CandidateCustomerAsync(db, identity!.Id, selection, channel, ct, walkIn);
                         if (customerId is null)
                             return Result<CreatedBooking>.Fail(Forbidden);
-                        var hash = BookingRequest.Hash(slot, customerId.Value, channel, data);
+                        var scope = Scope(identity.Id, customerId.Value, data);
+                        var hash = scope.Hash;
                         if (!string.Equals(expectedHash, hash, StringComparison.Ordinal))
                             return Result<CreatedBooking>.Fail(Forbidden);
-                        var scope = ReceiptScope.Create(identity.Id, requestKey, hash);
                         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
                         await LockAsync(db, [scope.Resource], ct);
                         await LockAsync(db, [ManagementStore.Resource("User", identity.Id)], ct);
@@ -217,13 +223,13 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
             var court = await Courts(db, actor, branchId, slot.CourtId).SingleOrDefaultAsync(ct);
             if (court is null)
                 return Result<CreatedBooking>.Fail(Unavailable);
-            var customer = await ReadCustomerAsync(db, actor, selection, channel, clock.Now, ct);
+            var customer = await ReadCustomerAsync(db, actor, selection, channel, clock.Now, ct, walkIn);
             if (customer is null || customer.Id != customerId)
                 return Result<CreatedBooking>.Fail(Forbidden);
             var settings = await SettingsAsync(db, ct);
             if (settings is null)
                 return Result<CreatedBooking>.Fail(InvalidSettings);
-            var priced = await QuoteAsync(db, slot, court, customer, settings, clock.Now, channel, ct, courtWriteLockHeld: true);
+            var priced = await QuoteAsync(db, slot, court, customer, settings, clock.Now, channel, ct, courtWriteLockHeld: true, walkIn: walkIn);
             if (priced.Data is not { } preview)
                 return Result<CreatedBooking>.Fail(priced.Error!);
             var quote = preview.Quote;
@@ -233,43 +239,23 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
                 return Result<CreatedBooking>.Fail(PendingLimit);
 
             var date = quote.Interval.OperatingDate;
-            var dateKey = date.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
-            await LockAsync(db, [$"AeroZone:BookingCodeSequence:{dateKey}"], ct);
+            await LockAsync(db, [SequenceResource(date)], ct);
             var fresh = clock.Now;
-            var time = BookingTimeRules.Validate(slot.Times.Start, slot.Times.End, channel, fresh, settings);
+            var time = ValidateTime(slot, channel, fresh, settings, walkIn);
             if (!time.IsSuccess)
                 return Result<CreatedBooking>.Fail(time.Error);
             if (selection?.LookupProof is not null &&
                 await ReadCustomerAsync(db, actor, selection, channel, fresh, ct) is null)
                 return Result<CreatedBooking>.Fail(Forbidden);
 
-            // The per-date application lock covers a missing sequence as well as an existing row.
-            // A Serializable gap read would lock the same missing-key interval for unrelated dates.
-            var sequence = await db.BookingCodeSequences.FromSqlInterpolated($"""
-                SELECT * FROM dbo.BookingCodeSequences WITH (READCOMMITTEDLOCK)
-                WHERE BookingDate = {date}
-                """).SingleOrDefaultAsync(ct);
-            if (sequence is null)
-            {
-                sequence = new BookingCodeSequence { BookingDate = date };
-                db.BookingCodeSequences.Add(sequence);
-            }
-            if (sequence.LastSequence >= MaximumSequence)
-                return Result<CreatedBooking>.Fail(new Error("BKG_INVALID_STATE", "Đã hết mã đặt sân cho ngày chơi này."));
-            sequence.LastSequence++;
-            await db.SaveChangesAsync(ct);
+            var code = await AllocateCodeAsync(db, date, ct);
+            if (code.Data is not { } codeValue)
+                return Result<CreatedBooking>.Fail(code.Error!);
 
             var createdAt = LocalSecond(fresh);
             var booking = BuildBooking(slot, customer.Id, actor.Id, channel, snapshot, settings, quote,
-                $"BK{dateKey}-{sequence.LastSequence.ToString("D3", CultureInfo.InvariantCulture)}", createdAt);
-            db.Bookings.Add(booking);
-            await db.SaveChangesAsync(ct);
-            db.BookingPriceDetails.AddRange(quote.Blocks.Select(x => new BookingPriceDetail
-            {
-                BookingId = booking.Id, StartTime = x.Start, EndTime = x.End, PricePerHour = x.PricePerHour,
-                Amount = x.Amount, Revision = 1, IsCurrent = true
-            }));
-            await db.SaveChangesAsync(ct);
+                codeValue, createdAt, walkIn ? BookingType.WalkIn : BookingType.Single);
+            await InsertBookingAsync(db, booking, quote, ct);
             var audit = store.Record(db, actor, Action, booking.Id, correlationId, after: new
             {
                 booking.BookingCode, booking.CourtId, BranchId = court.BranchId, booking.StartTime, booking.EndTime,
@@ -287,16 +273,18 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
         ? user is { Role: Role.Customer } : user is { Role: Role.Admin or Role.Manager or Role.Staff };
 
     private static Task<int?> CandidateCustomerAsync(AppDbContext db, int actorId, CounterCustomerSelection? selection,
-        BookingChannel channel, CancellationToken ct) => channel == BookingChannel.Online
+        BookingChannel channel, CancellationToken ct, bool walkIn) => channel == BookingChannel.Online
         ? OwnedCustomer(db, actorId).Select(x => (int?)x.Id).SingleOrDefaultAsync(ct)
-        : Task.FromResult<int?>(selection!.CustomerId);
+        : walkIn && selection is null
+            ? db.Customers.AsNoTracking().Where(x => x.IsWalkIn).Select(x => (int?)x.Id).SingleOrDefaultAsync(ct)
+            : Task.FromResult<int?>(selection!.CustomerId);
 
-    private static bool ValidSlot(BookingSlot? slot, CounterCustomerSelection? customer, BookingChannel channel) =>
+    private static bool ValidSlot(BookingSlot? slot, CounterCustomerSelection? customer, BookingChannel channel, bool walkIn) =>
         slot is { CourtId: > 0, Times: not null } && DateOnly.FromDateTime(slot.Times.Start) != DateOnly.MaxValue &&
-        (channel == BookingChannel.Online || customer is { CustomerId: > 0 });
+        (channel == BookingChannel.Online || customer is { CustomerId: > 0 } || walkIn && customer is null);
 
     // Keep the same ordinal acquisition order, timeout and transaction ownership as LockAsync.
-    private static Task LockConfigurationAsync(AppDbContext db, CancellationToken ct) =>
+    internal static Task LockConfigurationAsync(AppDbContext db, CancellationToken ct) =>
         db.Database.ExecuteSqlInterpolatedAsync($"""
             DECLARE @result int;
             EXEC @result = sys.sp_getapplock @Resource = {SystemConfigurationLocks.Tiers},
@@ -310,12 +298,14 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
             IF @result < 0 THROW 51020, 'Authentication lock unavailable.', 1;
             """, ct);
 
-    private async Task<Customer?> ReadCustomerAsync(AppDbContext db, User actor, CounterCustomerSelection? selection,
-        BookingChannel channel, DateTimeOffset now, CancellationToken ct)
+    internal async Task<Customer?> ReadCustomerAsync(AppDbContext db, User actor, CounterCustomerSelection? selection,
+        BookingChannel channel, DateTimeOffset now, CancellationToken ct, bool walkIn = false)
     {
         if (channel == BookingChannel.Online)
             return await OwnedCustomer(db, actor.Id).SingleOrDefaultAsync(ct);
 
+        if (walkIn && selection is null)
+            return await ReadWalkInSingletonAsync(db, ct);
         var id = selection!.CustomerId;
         var scoped = await CustomerAdministration.Scoped(db, actor).AsNoTracking()
             .SingleOrDefaultAsync(x => x.Id == id && x.IsActive && !x.IsWalkIn, ct);
@@ -326,7 +316,7 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
             x.Id == id && x.IsActive && !x.IsWalkIn && x.PhoneNumber == phone, ct);
     }
 
-    private static Result<BookingContact> ValidateContact(BookingContact? input, BookingChannel channel)
+    internal static Result<BookingContact> ValidateContact(BookingContact? input, BookingChannel channel)
     {
         var name = input?.Name?.Trim();
         var rawPhone = input?.Phone?.Trim();
@@ -343,11 +333,11 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
         return Result<BookingContact>.Ok(new(name, phone, string.IsNullOrEmpty(notes) ? null : notes));
     }
 
-    private static async Task<Result<BookingPreview>> QuoteAsync(AppDbContext db, BookingSlot slot, BookingCourt court,
+    internal static async Task<Result<BookingPreview>> QuoteAsync(AppDbContext db, BookingSlot slot, BookingCourt court,
         Customer customer, SettingsSnapshot settings, DateTimeOffset now, BookingChannel channel, CancellationToken ct,
-        bool courtWriteLockHeld = false)
+        bool courtWriteLockHeld = false, bool walkIn = false)
     {
-        var checkedTime = BookingTimeRules.Validate(slot.Times.Start, slot.Times.End, channel, now, settings);
+        var checkedTime = ValidateTime(slot, channel, now, settings, walkIn);
         if (checkedTime.Data is not { } time)
             return Result<BookingPreview>.Fail(checkedTime.Error!);
         var existing = await OccupancyAsync(db, time.OperatingDate, [court.Id], ct, courtWriteLockHeld);
@@ -365,13 +355,15 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
         if (configuration is null)
             return Result<BookingPreview>.Fail(InvalidSettings);
         var quote = PricingCalculator.Calculate(time, configuration.Prices,
-            new(BookingType.Single, false, configuration.DiscountPercent, settings.DepositPercent));
+            new(walkIn ? BookingType.WalkIn : channel == BookingChannel.System ? BookingType.Fixed : BookingType.Single,
+                customer.IsWalkIn, configuration.DiscountPercent, settings.DepositPercent));
         return quote.Data is { } priced
             ? Result<BookingPreview>.Ok(new(court, priced)) : Result<BookingPreview>.Fail(quote.Error!);
     }
 
-    private static Booking BuildBooking(BookingSlot slot, int customer, int actor, BookingChannel channel,
-        BookingContact contact, SettingsSnapshot settings, BookingPriceQuote quote, string code, DateTime now)
+    internal static Booking BuildBooking(BookingSlot slot, int customer, int actor, BookingChannel channel,
+        BookingContact contact, SettingsSnapshot settings, BookingPriceQuote quote, string code, DateTime now,
+        BookingType type = BookingType.Single, int? fixedScheduleId = null)
     {
         var pending = quote.DepositAmount > 0;
         var depositWindow = TimeSpan.FromHours(settings.DepositDeadlineHours);
@@ -381,8 +373,10 @@ internal sealed class SqlBookingService(ManagementStore store, ICurrentUser curr
         return new Booking
         {
             BookingCode = code, CourtId = slot.CourtId, CustomerId = customer, CreatedByUserId = actor, CreatedAt = now,
-            StartTime = quote.Interval.Start, EndTime = quote.Interval.End, Channel = channel, BookingType = BookingType.Single,
-            Status = pending ? BookingStatus.Pending : BookingStatus.Confirmed,
+            StartTime = quote.Interval.Start, EndTime = quote.Interval.End, Channel = channel, BookingType = type,
+            FixedScheduleId = fixedScheduleId,
+            Status = type == BookingType.WalkIn ? BookingStatus.CheckedIn : pending ? BookingStatus.Pending : BookingStatus.Confirmed,
+            CheckedInAt = type == BookingType.WalkIn ? now : null,
             ContactName = contact.Name!, ContactPhone = contact.Phone, Notes = contact.Notes,
             OriginalAmount = quote.OriginalAmount, DiscountPercent = quote.DiscountPercent, FinalAmount = quote.FinalAmount,
             DepositAmount = quote.DepositAmount, DepositPercentSnapshot = quote.DepositPercentSnapshot, PriceRevision = 1,

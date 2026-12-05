@@ -193,6 +193,8 @@ internal sealed partial class SqlBookingLifecycleService(ManagementStore store, 
         await LockAsync(db, [ManagementStore.Resource("Branch", candidate.BranchId)], ct, shared: !transfer);
         await LockAsync(db, [ManagementStore.Resource("Customer", candidate.CustomerId)], ct);
         await LockAsync(db, [ManagementStore.Resource("Court", candidate.CourtId)], ct);
+        if (candidate.FixedScheduleId is int fixedId)
+            await LockAsync(db, [ManagementStore.Resource("FixedSchedule", fixedId)], ct);
         await LockAsync(db, [ManagementStore.Resource("Booking", id)], ct);
         if (await LocationAsync(db, id, ct) != candidate)
             return null;
@@ -336,13 +338,13 @@ internal sealed partial class SqlBookingLifecycleService(ManagementStore store, 
         (from booking in db.Bookings.AsNoTracking()
          join court in db.Courts.AsNoTracking() on booking.CourtId equals court.Id
          where booking.Id == id
-         select new BookingLocation(court.BranchId, booking.CustomerId, court.Id)).SingleOrDefaultAsync(ct);
+         select new BookingLocation(court.BranchId, booking.CustomerId, court.Id, booking.FixedScheduleId)).SingleOrDefaultAsync(ct);
 
     private static Task<decimal> ReservedAsync(AppDbContext db, int id, CancellationToken ct) =>
         db.RefundRequests.Where(x => x.BookingId == id && (x.Status == RefundStatus.Pending || x.Status == RefundStatus.Approved))
             .SumAsync(x => x.Amount, ct);
 
-    private sealed record BookingLocation(int BranchId, int CustomerId, int CourtId);
+    private sealed record BookingLocation(int BranchId, int CustomerId, int CourtId, int? FixedScheduleId);
     private static bool TryReceiptTime(DateTimeOffset actual, DateTime createdAt, out DateTime receivedAt)
     {
         receivedAt = default;

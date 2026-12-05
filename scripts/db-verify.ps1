@@ -53,7 +53,7 @@ IF (SELECT COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo')) <> 20
         SELECT 1
         FROM sys.tables AS t
         CROSS APPLY (VALUES (N'SELECT', 1),
-            (N'INSERT', CASE WHEN t.name IN (N'AuditLogs', N'Users', N'Customers', N'ExternalLogins', N'VerificationChallenges', N'Branches', N'Courts', N'MembershipTiers', N'PriceRules', N'Bookings', N'BookingPriceDetails', N'BookingCodeSequences', N'Payments', N'PointTransactions', N'RefundRequests') THEN 1 ELSE 0 END),
+            (N'INSERT', CASE WHEN t.name IN (N'AuditLogs', N'Users', N'Customers', N'ExternalLogins', N'VerificationChallenges', N'Branches', N'Courts', N'MembershipTiers', N'PriceRules', N'FixedSchedules', N'Bookings', N'BookingPriceDetails', N'BookingCodeSequences', N'Payments', N'PointTransactions', N'RefundRequests') THEN 1 ELSE 0 END),
             (N'UPDATE', 0), (N'DELETE', CASE WHEN t.name IN (N'ExternalLogins', N'MembershipTiers') THEN 1 ELSE 0 END),
             (N'ALTER', 0), (N'CONTROL', 0), (N'TAKE OWNERSHIP', 0)) AS p(permission_name, expected)
         WHERE t.schema_id = SCHEMA_ID(N'dbo')
@@ -73,6 +73,7 @@ IF EXISTS (
                  OR t.name = N'SystemSettings' AND c.name = N'Value'
                  OR t.name = N'PriceRules' AND c.name = N'IsActive'
                  OR t.name = N'BookingCodeSequences' AND c.name = N'LastSequence'
+                 OR t.name = N'FixedSchedules' AND c.name = N'IsActive'
                  OR t.name = N'Bookings' AND c.name IN (N'PaidAmount', N'Status', N'UpdatedAt', N'CheckedInAt', N'CompletedAt', N'CancelledAt', N'CancelReason')
                  OR t.name = N'RefundRequests' AND c.name IN (N'Status', N'ApprovedAt', N'ApprovedByUserId', N'ResolvedAt', N'ResolvedByUserId', N'ResolutionNote', N'PaymentId', N'RefundMethod', N'ReferenceCode', N'SettledAt')
                  OR t.name = N'BankTransactions' AND c.name = N'RefundedAmount'

@@ -30,6 +30,32 @@ docker ps --filter name=aerozone-sql
 docker volume inspect aerozone-sql-data --format '{{.Name}} {{.Driver}}'
 ```
 
+## Nhận sân nhanh và lịch cố định (AZ-019)
+
+- Trong **Lịch sân**, chọn **Nhận sân nhanh**, thời lượng, sân và khách. Ví dụ 17:18 dùng khung bắt đầu 17:00. Máy chủ kiểm cả phần đã trôi qua của khung và hai đơn kề bên. Nếu chờ khóa làm đổi khung, hệ thống yêu cầu xem lại trước khi ghi. Có thể chọn hồ sơ thường, tra chính xác số điện thoại hoặc dùng hồ sơ **Khách lẻ** dùng chung. Điện thoại liên hệ là tùy chọn. Đơn vào thẳng `CheckedIn`, cọc 0, và giữ tỷ lệ cọc snapshot. Khách thường được áp dụng chiết khấu hạng và có thể nhận điểm khi hoàn tất trên panel hiện có. Khách lẻ dùng chung không có chiết khấu hoặc điểm.
+- Trong **Lịch cố định**, chọn sân, khách, thứ, giờ và ngày chơi đầu tiên. Xem trước bốn ngày cách nhau bảy ngày. **Sinh lịch** ghi một lịch và các tuần hợp lệ trong cùng transaction. Kết quả hiển thị tuần bị bỏ và lý do đã lưu. Nếu cả bốn không hợp lệ, không ghi lịch hay tăng sequence. Quy tắc chủ dự án phê duyệt yêu cầu cùng sân, thứ, giờ bắt đầu và kết thúc, khoảng ngày giao nhau, lịch đang active và chưa qua ngày kết thúc theo giờ Việt Nam thì mới từ chối trùng chuỗi. Khung giờ giao một phần và các đơn hiện có thuộc lịch inactive hoặc hết hạn vẫn được kiểm theo từng booking thực tế.
+- Để hủy lịch, mở chi tiết và xem trước từng booking, tiền đã trả, khoản hoàn đang mở, tiền giữ theo chính sách và nghĩa vụ hoàn mới. Xác nhận lại nếu trạng thái, version hoặc kết quả tài chính thay đổi. Chỉ hủy đơn Pending/Confirmed còn trước Start. Lịch active có thể hủy với 0 đơn đủ điều kiện. Hủy lịch, các nghĩa vụ hoàn, audit và receipt ghi nguyên tử. Yêu cầu hoàn đi qua duyệt và thực trả do Manager/Admin xử lý.
+- Nếu mất phản hồi, **Kiểm tra biên nhận** tra đúng yêu cầu trong phạm vi quyền hiện tại. Cùng key trả kết quả đã ghi. Trình duyệt chỉ lưu key trong session storage của tab. Payload dùng để thử lại còn trong bộ nhớ của trang hiện tại. Sau reload có thể tra receipt, còn tab đã đóng hoặc tab khác có thể không có key để phục hồi.
+- Hai quyền runtime mới là `INSERT FixedSchedules` và `UPDATE FixedSchedules.IsActive`. Chạy `GrantAuthentication` rồi `VerifyPermissions` cho môi trường development đã có. Dùng `Verify` để kiểm liên kết lịch/đơn, bốn ngày, trạng thái WalkIn, block giá và receipt. Gia hạn, worker và realtime thuộc phạm vi sau.
+
+Final review bổ sung SQL tests quan sát `APPLICATION WAIT` trước khi nhả khóa. Hủy cả lịch được kiểm với thu cọc, check-in và hủy từng đơn ở cả hai thứ tự commit. Kiểm riêng tranh khóa Court giữa sinh lịch và Counter Create, rollback ở biên ghi dữ liệu/receipt và phục hồi kết quả khi mất xác nhận commit. Với mẻ 4 tuần tạo 3 đơn, test ghi nhận 44 lệnh SQL trong 160,17 ms ở lượt tập trung và 220,51 ms trong Full. Browser giữ key còn chờ đối soát nếu lần gửi lại nhận `BKG_CONCURRENCY`.
+
+Final review local đạt 338 Offline và 487 Full, gồm 149 ca SQL Server Developer `16.0.4315.2`, với 0 fail, 0 skip và Application coverage 96,07% (734/764). Ba bộ TRX giữ đủ 461 tên AZ-018 và 477 tên AZ-019 trước final review. Node đạt 69 ca. Trong Full cuối, Preview p95 123,45 ms với 8 lệnh SQL, Schedule 69,97 ms với 5 lệnh và Create có dữ liệu 143,40 ms.
+
+Lượt triển khai local ban đầu đo Schedule p95 138,25 ms với 5 lệnh SQL. Preview với 8 lệnh là 167,87 ms trong Full và 107,50 ms khi đo riêng. Create là 330,81 ms với lịch có dữ liệu, 1.027,03 ms với lịch trống ở lượt đầu và 300,96 ms ở lượt đo lại. Hai lần đầu vượt ngưỡng tương ứng. Ba lượt đối chiếu ghép dùng SHA AZ-018 `4e8600025fd9153f80233f6ec4674e398ec23513`, cùng dữ liệu, warmup, số mẫu và tải chào 50 yêu cầu/giây.
+
+| Lượt | Preview AZ-018 p95 (ms) | Preview AZ-019 p95 (ms) | Create lịch trống AZ-018 p95 (ms) | Create lịch trống AZ-019 p95 (ms) |
+|---|---:|---:|---:|---:|
+| 1 | 77,15 | 94,21 | 169,00 | 162,82 |
+| 2 | 91,01 | 70,16 | 177,46 | 157,88 |
+| 3 | 113,28 | 48,11 | 159,07 | 178,27 |
+
+Mỗi lần Create ghi 200/200 booking mới, không retry hay overlap. Mọi lần Preview đều dùng 8 lệnh SQL. Chênh lệch đổi chiều theo lượt và chưa cho thấy suy giảm có hệ thống trong so sánh ghép. Chưa xác định được nguyên nhân của hai số đo ban đầu. CI có bước đo riêng lịch trống để đối chiếu với ngưỡng, còn hiệu năng production chưa được đo.
+
+Final review đối chiếu SQL development với `StartedAt=2026-12-05T12:41:58.202622313Z`. Lần nghiệm thu trước quan sát `2026-12-05T02:07:36.285579898Z`. Chưa xác định nguyên nhân chênh lệch trước final review. Đối chiếu đầu kỳ xác nhận cùng container, image, volume, InitialCreate, dữ liệu và quyền runtime sau hai grant AZ-019 đã phê duyệt.
+
+Chrome qua Kestrel HTTPS cô lập ở 1280, 820 và 390 px. Đã kiểm nhận sân khách lẻ và quyết toán, sinh lịch ba tuần và bỏ một tuần, giữ key khi mất phản hồi rồi gặp tranh khóa, tra receipt sau reload, bốn tuần xung đột, xác nhận hủy lỗi thời và ngừng lịch khi còn 0 đơn đủ điều kiện. Ca hủy riêng tạo đúng một nghĩa vụ hoàn và vẫn truy cập được danh sách hoàn. Không có cuộn ngang trong hộp thoại nhận sân tại 390 px hoặc trang hủy tại 820 px. Preview chậm nhất trong lượt final review là 342,20 ms, gồm debounce.
+
 ## Migration, seed và verify
 
 Migration nằm tại `src/AeroZone.Infrastructure/Persistence/Migrations/`. Seeder nằm tại `src/AeroZone.Infrastructure/Persistence/Seeding/DatabaseSeeder.cs`. Sinh SQL review vào thư mục `artifacts/` đã được Git bỏ qua.

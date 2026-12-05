@@ -157,7 +157,7 @@ public class CounterSlotInput
         return null;
     }
 
-    internal static Error Invalid(string? field) => new("VAL_FORMAT", "Kiểm tra lại dữ liệu đặt sân.", field);
+    internal static Error Invalid(string? field = null) => new("VAL_FORMAT", "Kiểm tra lại dữ liệu đặt sân.", field);
 }
 
 public sealed class CounterCreateInput : CounterSlotInput
@@ -168,7 +168,7 @@ public sealed class CounterCreateInput : CounterSlotInput
     public string? RequestKey { get; init; }
 }
 
-[AttributeUsage(AttributeTargets.Class)]
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
 internal sealed class BookingJsonAttribute : Attribute, IAlwaysRunResultFilter
 {
     internal static readonly object AuditedByService = new();
@@ -179,9 +179,10 @@ internal sealed class BookingJsonAttribute : Attribute, IAlwaysRunResultFilter
         {
             "AUTH_REQUIRED" => 401,
             "BKG_FORBIDDEN" or "MANAGE_FORBIDDEN" => 403,
-            "BKG_COURT_NOT_FOUND" or "MANAGE_NOT_FOUND" => 404,
+            "BKG_COURT_NOT_FOUND" or "BKG_NOT_FOUND" or "MANAGE_NOT_FOUND" => 404,
             "BKG_OVERLAP" or "BKG_CONCURRENCY" or "BKG_COMMIT_UNKNOWN" or "IDEMPOTENCY_CONFLICT" or
-                "CUS_PHONE_DUP" or "CUS_CONTACT_DUP" or "MANAGE_CONFLICT" => 409,
+                "CUS_PHONE_DUP" or "CUS_CONTACT_DUP" or "MANAGE_CONFLICT" or "BKG_STALE" or "BKG_WALKIN_CHANGED" or
+                "FIX_DUPLICATE" or "FIX_ALL_CONFLICT" or "FIX_INACTIVE" => 409,
             "BKG_RATE_LIMIT" or "CUSTOMER_LOOKUP_LIMIT" => 429,
             "BKG_UNEXPECTED" or "BKG_INVALID_STATE" => 500,
             _ => 422

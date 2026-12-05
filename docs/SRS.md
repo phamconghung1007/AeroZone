@@ -440,7 +440,7 @@ Các use case dưới đây có rủi ro nghiệp vụ cao nhất. Use case CRUD
 |---|---|
 | Luồng chính | 1) Chọn khách, sân, thứ, giờ, ngày bắt đầu. 2) Sinh 4 ngày ứng viên. 3) Mỗi ngày kiểm BR-01..05 độc lập. 4) Tạo `FixedSchedule` + đơn cho tuần hợp lệ (`Fixed`, `Pending` nếu cọc > 0 hoặc `Confirmed` nếu cọc bằng 0). 5) Hiển thị kết quả từng tuần. |
 | Luồng thay thế | Cả 4 tuần xung đột → không tạo, báo `FIX_ALL_CONFLICT`. |
-| Ngoại lệ | Đã có lịch cố định cùng sân/thứ/giờ còn hiệu lực → từ chối. |
+| Ngoại lệ | Từ chối chuỗi active chưa qua EndDate theo ngày Việt Nam nếu cùng sân, thứ, cả hai mốc giờ và hai khoảng ngày hiệu lực giao nhau. Khung giờ chỉ giao một phần được xét overlap/gap từng booking. |
 | Hậu điều kiện | Toàn bộ trong một giao dịch; chạy lại không sinh trùng. |
 
 ### UC-16 – Ghi nhận tiền cọc / duyệt đơn (tại quầy)
@@ -549,7 +549,7 @@ Admin cấu hình theo R3/R4/D-17b, kiểm cặp BIN và số tài khoản chu�
 | BR-16 | Tự nâng hạng trong cùng giao dịch | Hạng cao nhất có `MinPoints ≤ TotalPoints` (không hạ – A-08) | – |
 | BR-17 | Điều chỉnh điểm ròng | delta=target-sum ledger booking; chỉ ghi delta khác 0, TotalPoints>=0 | – |
 | BR-18 | Lịch cố định sinh 4 tuần, mỗi tuần kiểm BR-01..05 | – | `FIX_ALL_CONFLICT` |
-| BR-19 | Hủy lịch cố định: hủy đơn tương lai chưa chơi, giữ đơn quá khứ | – | – |
+| BR-19 | Hủy lịch fixed đang active và chỉ hủy đơn con Pending/Confirmed khi now < Start. Nếu không có đơn đủ điều kiện, deactivate với CancelledCount = 0, ghi audit/receipt, giữ nguyên các đơn và không phát sinh yêu cầu hoàn. | – | – |
 | BR-20 | Email và SĐT chuẩn hóa duy nhất kể cả soft-delete | Filtered unique từng cột có giá trị. Có thể chỉ có một liên hệ; khách lẻ không có liên hệ. | CUS_PHONE_DUP / CUS_CONTACT_DUP |
 | BR-21 | Xóa mềm khách hàng | `IsActive = false`, cấm `DELETE` | – |
 | BR-22 | Hạn cọc Online Pending | now>=H hủy, hoàn toàn bộ; Counter/System Pending hủy tại Start theo R1 | – |
@@ -787,6 +787,12 @@ Chi tiết R4, including gán tay, trạng thái Received và Resolved.
 Quy tắc chung: Manager không tạo/sửa/khóa Admin hoặc Manager khác; không ai tự nâng quyền cho mình; mọi từ chối quyền được ghi audit.
 
 ## 11. Ma trận truy vết yêu cầu (RTM)
+
+| Phạm vi AZ-019 | Yêu cầu | Kiểm thử |
+|---|---|---|
+| Nhận sân nhanh, khách thường và khách lẻ | UC-13, FR-BKG-06, BR-03/04/05/07–11, phần nhận sân/liên hệ của UAT-38 | `WalkInCreatesCheckedInAndReplaysAfterTimeMoves`, `WalkInAnonymousSingletonHasNoDiscountOrPoints`, `WalkInChecksElapsedOccupancyAndFreshTimeAfterSequenceWait`. |
+| Sinh bốn tuần, kết quả từng tuần, chống trùng | UC-14, FR-FIX-01/02/04, BR-18, UAT-09, phần Fixed của UAT-29 | `FourWeeksCrossYearAndMidnight`, `FixedGenerationPersistsOriginalPartialOutcomeAndRejectsDuplicateChain`, `FixedAllConflictDoesNotAllocateScheduleSequenceOrReceipt`, `FixedConcurrentKeysAndPartiallyOverlappingTimeUseActualOccupancy`, `FixedGenerationAndCounterCreateContendOnCourt`, `FixedBatchRollsBackAtEveryWriteBoundary`. |
+| Hủy lịch và nghĩa vụ hoàn | UC-15, FR-FIX-03, BR-14/19, R2/R3 | `FixedBatchRecoversTrueCommitAndZeroEligibleCancellationPreservesHistory`, `FixedCancellationRechecksCutoffCreatesObligationAndRollsBack`, `FixedCancellationSerializesWithChildMutation`, `FixedCancellationRollsBackParentChildrenAndReceipt`, `RecurringHttpEnforcesScopeCsrfAndReadsFixedCancellationPreview`. |
 | Nhóm yêu cầu | Chức năng | Thiết kế (SDS) | Kiểm thử chính |
 |---|---|---|---|
 | Xác thực, tài khoản, OTP | FR-AUTH-01…17, UC-03/04/36–39, BR-25–27, DC-12/13/15, UAT-31…35 | SDS 7.1, 8.1–8.4, 8.9, 15 | `AuthenticationSqlTests`, `AuthenticationBoundaryTests`, `GoogleOidcTests`, `AccountLifecycleSqlTests`, `AccountLifecyclePolicyTests`, `OtpCryptographyTests`, `SqlServerModelTests` |
@@ -895,6 +901,9 @@ D-01…D-22 và các quy tắc chi tiết R1–R7 nằm tại [DECISIONS.md](DEC
 | `PAY_EXCEEDS` | Số tiền vượt quá số còn phải thu. | BR-12 |
 | `PAY_INVALID_STATE` | Đơn ở trạng thái hiện tại không thể ghi nhận khoản thanh toán này. | BR-12, 13 |
 | `FIX_ALL_CONFLICT` | Cả 4 tuần đều xung đột, không tạo được lịch cố định. | BR-18 |
+| `FIX_DUPLICATE` | Đã có chuỗi active còn hiệu lực trùng sân, thứ, cả hai mốc giờ và có khoảng ngày giao nhau. | UC-14, FR-FIX-04 |
+| `FIX_INACTIVE` | Yêu cầu hủy mới nhắm vào lịch đã inactive. | UC-15, BR-19 |
+| `BKG_WALKIN_CHANGED` | Khung nhận sân theo giờ server đã đổi. Xem lại và xác nhận khung mới. | UC-13, BR-05 |
 | `CUS_PHONE_DUP` | Số điện thoại đã tồn tại trong hệ thống. | BR-20 |
 | `AUTH_INVALID` | Định danh hoặc mật khẩu không đúng. | FR-AUTH-01 |
 | `AUTH_OTP_INVALID` | Mã xác thực không dùng được cho thao tác này. | BR-26 |

@@ -47,6 +47,11 @@ Ngày 05/12/2026, chủ dự án phê duyệt dùng SQL Server 2022 Developer CU
 
 ## Quy tắc chi tiết v2.3 (normative)
 
+### Bổ sung AZ-019 cho UC-14/15 và BR-18/19 — chủ dự án phê duyệt
+
+- Chặn trùng chuỗi khi cùng sân, thứ, phút bắt đầu và phút kết thúc, khoảng ngày hiệu lực giao nhau, lịch hiện có active và chưa qua `EndDate` theo ngày Việt Nam. Khung giờ giao một phần kiểm overlap và Gap Rule trên từng booking. Không tự đổi `IsActive` của lịch hết hạn. Booking hiện có vẫn được kiểm occupancy theo trạng thái riêng.
+- Cho phép hủy chủ động lịch đang active dù không có booking con đủ điều kiện. Chỉ hủy booking con Pending/Confirmed còn trước Start. Khi không có booking đủ điều kiện, trả `CancelledCount = 0`, giữ nguyên mọi booking và ledger, không tạo yêu cầu hoàn. Deactivate, audit và durable receipt nằm trong cùng transaction. Giữ kiểm quyền, lý do, RowVersion và xác nhận preview. Replay cùng key trả kết quả gốc khi còn quyền; yêu cầu mới trên lịch inactive bị từ chối.
+
 ### Quyết định bổ sung cho D-17b và R2 — thu chuyển khoản tay (AZ-016)
 
 Chủ dự án phê duyệt trực tiếp ngày 04/12/2026 trong hai câu trả lời của AZ-016 về định danh giao dịch và chứng từ. Khoản thu BankTransfer Deposit/Final được nhận diện trên toàn ledger bằng BIN nhận, số tài khoản nhận đã chuẩn hóa và mã tham chiếu ngân hàng đã xác minh là duy nhất trong phạm vi tài khoản nhận. Từ chối trùng dù đơn, người thao tác, số tiền hay request key khác nhau. Soát trùng và ghi Payment trong cùng giao dịch dưới khóa Branch Exclusive, giữ khóa cấu hình tài khoản đọc khi cần kiểm chứng quyền sở hữu. Không thay đổi schema. Đường đối soát `ManualPaymentId` tiếp tục áp dụng D-17b.

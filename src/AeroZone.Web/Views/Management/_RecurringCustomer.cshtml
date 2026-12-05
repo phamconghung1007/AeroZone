@@ -1,0 +1,14 @@
+<fieldset data-recurring-customer>
+    <legend>Khách đặt sân</legend>
+    <input type="hidden" name="customerId">
+    <input type="hidden" name="lookupProof">
+    <label>Tên hoặc số điện thoại <input data-customer-query maxlength="100" autocomplete="off"></label>
+    <div class="actions">
+        <button type="button" class="quiet" data-customer-find>Tìm khách</button>
+        <button type="button" class="quiet" data-customer-exact>Tra cứu đúng số điện thoại</button>
+    </div>
+    <p data-customer-selection role="status"></p>
+    <ul data-customer-choices></ul>
+    <label>Tên liên hệ <input name="name" maxlength="100" autocomplete="off"></label>
+    <label>Số điện thoại liên hệ <input name="phone" type="tel" maxlength="20" autocomplete="off"></label>
+</fieldset>

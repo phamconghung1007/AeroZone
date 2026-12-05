@@ -1,0 +1,52 @@
+@model AeroZone.Application.Abstractions.FixedCancellationPreview
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Chi tiết lịch cố định";
+}
+@section PageAssets {
+    <script type="module" src="/js/recurring-bookings.mjs" asp-append-version="true"></script>
+}
+<section class="panel">
+    <p><a href="/ops/fixed-schedules">Về danh sách lịch cố định</a></p>
+    <h2>@Model.Schedule.Customer · @Model.Schedule.Branch · @Model.Schedule.Court</h2>
+    <p>@Model.Schedule.StartDate.ToString("dd/MM/yyyy") – @Model.Schedule.EndDate.ToString("dd/MM/yyyy") · @(Model.Schedule.IsActive ? "Đang hoạt động" : "Đã hủy lịch")</p>
+    <a href="/ops/refunds">Danh sách yêu cầu hoàn tiền</a>
+    @if (Model.CreatedWeeks.Count > 0)
+    {
+        <h3>Kết quả sinh lịch ban đầu</h3>
+        <ul>
+            @foreach (var week in Model.CreatedWeeks)
+            {
+                <li>@week.Date.ToString("dd/MM/yyyy") · @(week.BookingCode ?? (week.SkipCode switch
+                {
+                    "BKG_OVERLAP" => "Trùng đơn đã đặt",
+                    "BKG_GAP_30" => "Để lại khoảng trống 30 phút",
+                    "BKG_PAST" => "Đã qua giờ bắt đầu",
+                    "BKG_DURATION_MAX" => "Vượt thời lượng tối đa",
+                    _ => "Không tạo đơn"
+                }))</li>
+            }
+        </ul>
+    }
+    <ul>
+        @foreach (var week in Model.Weeks)
+        {
+            <li>@week.Code · @week.Start.ToString("dd/MM/yyyy HH:mm") · @week.Status · @(week.Eligible ? "Có thể hủy" : "Giữ nguyên")</li>
+        }
+    </ul>
+    <form method="post" action="/ops/fixed-schedules/@Model.Schedule.Id/cancel" data-recurring-form="cancel"
+          data-preview="/ops/fixed-schedules/@Model.Schedule.Id/preview-cancel" data-receipt="/ops/fixed-schedules/@Model.Schedule.Id/cancel-receipt">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="rowVersion">
+        <input type="hidden" name="confirmation">
+        @if (Model.Schedule.IsActive)
+        {
+            <label>Lý do hủy <textarea name="reason" maxlength="250" required></textarea></label>
+            <button class="quiet" type="button" data-recurring-preview>Xem trước hủy và hoàn tiền</button>
+            <button type="submit" disabled>Xác nhận hủy lịch</button>
+        }
+        <button class="quiet" type="button" data-recurring-recover hidden>Kiểm tra biên nhận</button>
+        <p data-recurring-status role="status"></p>
+        <ul data-recurring-results aria-live="polite"></ul>
+    </form>
+</section>

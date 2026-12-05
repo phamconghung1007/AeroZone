@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="/css/booking-form.css" asp-append-version="true">
     <script type="module" src="/js/schedule-grid.mjs" asp-append-version="true"></script>
     <script type="module" src="/js/booking-form.mjs" asp-append-version="true"></script>
+    <script type="module" src="/js/recurring-bookings.mjs" asp-append-version="true"></script>
 }
 <section class="panel schedule" data-schedule data-today="@today" data-branch="@branch?.Id" data-branch-name="@branch?.Name"
          data-can-request-completed="@(User.IsInRole("Admin") || User.IsInRole("Manager") ? "true" : "false")"
@@ -50,10 +51,38 @@
                 <button type="button" class="quiet" data-date-step="1" aria-label="@ScheduleText.Get("Next")">→</button>
             </div>
             <div class="actions">
+                <button type="button" data-walk-in-open>Nhận sân nhanh</button>
                 <button type="button" class="quiet" data-schedule-today>@ScheduleText.Get("Today")</button>
                 <button type="button" data-schedule-refresh>@ScheduleText.Get("Refresh")</button>
             </div>
         </div>
+        <dialog class="schedule-dialog" data-walk-in-dialog aria-labelledby="walk-in-title">
+            <header>
+                <h2 id="walk-in-title">Nhận sân nhanh</h2>
+                <form method="dialog"><button class="quiet" type="submit">Đóng</button></form>
+            </header>
+            <form method="post" action="/ops/bookings/walk-in" data-recurring-form="walk"
+                  data-preview="/ops/bookings/walk-in/preview" data-receipt="/ops/bookings/walk-in/receipt">
+                @Html.AntiForgeryToken()
+                <label>Thời lượng (phút) <input data-walk-duration type="number" min="60" max="1080" step="30" value="60"></label>
+                <button class="quiet" type="button" data-walk-availability>Kiểm tra sân trống</button>
+                <label>Sân <select name="courtId" required></select></label>
+                <input type="hidden" name="confirmedStart">
+                <input type="hidden" name="end">
+                <p data-walk-time></p>
+                @await Html.PartialAsync("~/Views/Management/_RecurringCustomer.cshtml")
+                <button class="quiet" type="button" data-walk-anonymous>Khách lẻ</button>
+                <button class="quiet" type="button" data-walk-quick-add>Tạo khách từ thông tin liên hệ</button>
+                <label>Ghi chú <textarea name="notes" maxlength="500"></textarea></label>
+                <div class="actions">
+                    <button class="quiet" type="button" data-recurring-preview>Xem giá</button>
+                    <button type="submit" disabled>Xác nhận nhận sân</button>
+                    <button class="quiet" type="button" data-recurring-recover hidden>Kiểm tra biên nhận</button>
+                </div>
+                <p data-recurring-status role="status"></p>
+                <ul data-recurring-results aria-live="polite"></ul>
+            </form>
+        </dialog>
         <div class="schedule-overview">
             <h2 data-schedule-caption id="schedule-caption">@ScheduleText.Get("DayCaption") @Model.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</h2>
             <ul class="schedule-legend" aria-label="@ScheduleText.Get("Legend")">

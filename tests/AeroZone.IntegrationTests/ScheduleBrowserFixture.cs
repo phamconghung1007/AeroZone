@@ -26,8 +26,10 @@ public sealed partial class ScheduleSqlTests
         Assert.NotNull(customer);
         customer.FullName = "Nguyễn Văn An";
         customer.PhoneNumber = "0900000001";
-        var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7)).DateTime;
-        var today = now.Date;
+        var vietnamOffset = TimeSpan.FromHours(7);
+        var today = DateTimeOffset.UtcNow.ToOffset(vietnamOffset).Date;
+        // Preserve time for the grid and WalkIn checkpoints even when run near closing time.
+        var now = today.AddHours(21).AddMinutes(10);
         var todayShift = today - Day;
         foreach (var row in await db.Bookings.ToArrayAsync())
         {
@@ -50,6 +52,8 @@ public sealed partial class ScheduleSqlTests
         db.Bookings.AddRange(NewBooking(seed.Opening.CourtId, seed.Opening.CustomerId, seed.Opening.CreatedByUserId!.Value,
             day.AddHours(8), day.AddHours(9), BookingStatus.Confirmed), NewBooking(seed.Opening.CourtId,
             seed.Opening.CustomerId, seed.Opening.CreatedByUserId!.Value, day.AddHours(11), day.AddHours(12), BookingStatus.Confirmed));
+        db.Bookings.Add(NewBooking(seed.Opening.CourtId, seed.Opening.CustomerId, seed.Opening.CreatedByUserId!.Value,
+            day.AddDays(14).AddHours(18), day.AddDays(14).AddHours(19), BookingStatus.Confirmed));
         var checkIn = seed.Closing;
         var checkInHour = Math.Clamp(now.Hour, 6, 22);
         checkIn.StartTime = today.AddHours(checkInHour);
@@ -85,6 +89,20 @@ public sealed partial class ScheduleSqlTests
         var lateStart = today.AddDays(1).AddHours(6);
         var early = await AddBrowserCancellationAsync(db, seed, earlyStart, now, 24);
         var late = await AddBrowserCancellationAsync(db, seed, lateStart, now, 48);
+        var fixedChild = await AddBrowserCancellationAsync(db, seed, day.AddDays(1).AddHours(16), now, 24);
+        var fixedDate = DateOnly.FromDateTime(fixedChild.StartTime);
+        var fixedSchedule = new FixedSchedule
+        {
+            CourtId = fixedChild.CourtId, CustomerId = fixedChild.CustomerId, DayOfWeek = fixedDate.DayOfWeek,
+            StartMinute = 16 * 60, EndMinute = 17 * 60, StartDate = fixedDate, EndDate = fixedDate.AddDays(21),
+            IsActive = true, CreatedByUserId = fixedChild.CreatedByUserId!.Value, CreatedAt = fixedChild.CreatedAt
+        };
+        db.FixedSchedules.Add(fixedSchedule);
+        await db.SaveChangesAsync();
+        fixedChild.FixedScheduleId = fixedSchedule.Id;
+        fixedChild.BookingType = BookingType.Fixed;
+        fixedChild.Channel = BookingChannel.System;
+        await db.SaveChangesAsync();
 
         var root = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(root, "AeroZone.sln")))
@@ -122,6 +140,9 @@ public sealed partial class ScheduleSqlTests
         web.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
         web.Environment["DOTNET_ENVIRONMENT"] = "Development";
         web.Environment["Authentication__DevelopmentKeyDirectory"] = keyPath;
+        web.Environment["DOTNET_STARTUP_HOOKS"] = typeof(StartupHook).Assembly.Location;
+        web.Environment["AEROZONE_BROWSER_FIXTURE_CLOCK"] = new DateTimeOffset(now, vietnamOffset)
+            .ToString("O", CultureInfo.InvariantCulture);
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var ct = timeout.Token;
@@ -162,6 +183,8 @@ public sealed partial class ScheduleSqlTests
             browser.Environment["AEROZONE_BROWSER_CHECKIN_DATE"] = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_TOMORROW"] = today.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_CREATE_DATE"] = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            browser.Environment["AEROZONE_BROWSER_FIXED_DATE"] = day.AddDays(7).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            browser.Environment["AEROZONE_BROWSER_FIXED_COURT"] = seed.Opening.CourtId.ToString(CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_SETTLEMENT_DATE"] = settlementDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_SETTLEMENT_CODE"] = ordinary.BookingCode;
             browser.Environment["AEROZONE_BROWSER_ZERO_CODE"] = zero.BookingCode;
@@ -170,6 +193,8 @@ public sealed partial class ScheduleSqlTests
             browser.Environment["AEROZONE_BROWSER_CANCEL_EARLY_CODE"] = early.BookingCode;
             browser.Environment["AEROZONE_BROWSER_CANCEL_EARLY_DATE"] = early.StartTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_CANCEL_LATE_ID"] = late.Id.ToString(CultureInfo.InvariantCulture);
+            browser.Environment["AEROZONE_BROWSER_STALE_FIXED_ID"] = fixedSchedule.Id.ToString(CultureInfo.InvariantCulture);
+            browser.Environment["AEROZONE_BROWSER_STALE_FIXED_CHILD_ID"] = fixedChild.Id.ToString(CultureInfo.InvariantCulture);
             using var process = Process.Start(browser)!;
             var stdout = process.StandardOutput.ReadToEndAsync(ct);
             var stderr = process.StandardError.ReadToEndAsync(ct);
@@ -216,6 +241,11 @@ public sealed partial class ScheduleSqlTests
                 Assert.Equal((RefundStatus.Pending, 138000m, (int?)null), (lateRefund.Status, lateRefund.Amount, lateRefund.PaymentId));
                 Assert.Equal(2, await db.AuditLogs.CountAsync(x => x.Operation == "PrintInvoice" &&
                     x.EntityId == early.Id.ToString(CultureInfo.InvariantCulture), ct));
+                Assert.False(await db.FixedSchedules.Where(x => x.Id == fixedSchedule.Id).Select(x => x.IsActive).SingleAsync(ct));
+                var fixedChildAfter = await db.Bookings.AsNoTracking().SingleAsync(x => x.Id == fixedChild.Id, ct);
+                Assert.Equal((BookingStatus.Cancelled, 198000m, "Hủy riêng trước khi ngừng lịch"),
+                    (fixedChildAfter.Status, fixedChildAfter.PaidAmount, fixedChildAfter.CancelReason));
+                Assert.Equal(198000m, await db.RefundRequests.Where(x => x.BookingId == fixedChild.Id).Select(x => x.Amount).SingleAsync(ct));
             }
             finally
             {
