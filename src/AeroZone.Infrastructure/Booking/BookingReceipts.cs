@@ -48,6 +48,15 @@ internal static class BookingReceipts
             Attach(audit, receipt.BookingId, receipt.PaymentId);
             audit.ResultJson = JsonSerializer.Serialize(receipt);
         }
+
+        internal void AttachResult<T>(AuditLog audit, T result)
+        {
+            audit.ActorKey = ActorKey;
+            audit.Operation = Operation;
+            audit.RequestKey = Key;
+            audit.RequestHash = Hash;
+            audit.ResultJson = JsonSerializer.Serialize(result);
+        }
     }
 
     internal static async Task<Result<CreatedBooking>?> FindAsync(AppDbContext db, User actor, ReceiptScope scope, CancellationToken ct)

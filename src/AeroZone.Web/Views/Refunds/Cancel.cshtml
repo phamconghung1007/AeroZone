@@ -1,0 +1,57 @@
+@using System.Globalization
+@model AeroZone.Web.Controllers.CancelPage
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    var quote = Model.Preview;
+    ViewData["Title"] = $"Hủy đơn {quote.BookingCode}";
+    var action = (Model.Portal ? "/portal" : "/ops") + $"/bookings/{quote.BookingId}/cancel";
+    var culture = CultureInfo.GetCultureInfo("vi-VN");
+    string Money(decimal amount) => amount.ToString("N0", culture) + " ₫";
+}
+<p>Bắt đầu @quote.Start.ToString("HH:mm dd/MM/yyyy"). Miễn phí hủy đến @quote.FreeUntil.ToString("HH:mm:ss dd/MM/yyyy").</p>
+@if (quote.CancelledAt is { } cancelledAt)
+{
+    <p>Đã hủy lúc @cancelledAt.ToString("HH:mm:ss dd/MM/yyyy").</p>
+    <p>@quote.CancelReason</p>
+}
+else
+{
+<dl>
+    <dt>Tiền thực còn trong sổ</dt><dd>@Money(quote.Amounts.Paid)</dd>
+    <dt>Đang chờ hoàn</dt><dd>@Money(quote.Amounts.Reserved)</dd>
+    <dt>Giữ lại theo chính sách</dt><dd>@Money(quote.Amounts.PolicyRetention)</dd>
+    <dt>Yêu cầu hoàn mới</dt><dd>@Money(quote.Amounts.NewRefund)</dd>
+    <dt>Còn lại sau các nghĩa vụ hoàn</dt><dd>@Money(quote.Amounts.RemainingAfterObligations)</dd>
+</dl>
+}
+@if (quote.Eligible)
+{
+    <p>Yêu cầu hoàn phát sinh sẽ chờ xử lý.</p>
+    <form method="post" action="@action" data-financial-form data-result="cancel" data-recovery-scope="cancel-@quote.BookingId">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="rowVersion" value="@quote.RowVersion">
+        <input type="hidden" name="paid" value="@quote.Amounts.Paid.ToString("0", CultureInfo.InvariantCulture)">
+        <input type="hidden" name="reserved" value="@quote.Amounts.Reserved.ToString("0", CultureInfo.InvariantCulture)">
+        <input type="hidden" name="retention" value="@quote.Amounts.PolicyRetention.ToString("0", CultureInfo.InvariantCulture)">
+        <input type="hidden" name="newRefund" value="@quote.Amounts.NewRefund.ToString("0", CultureInfo.InvariantCulture)">
+        <label>Lý do <textarea name="reason" maxlength="250" required="@(!Model.Portal)"></textarea></label>
+        <button type="submit">Xác nhận hủy đơn</button>
+        <button type="button" class="quiet" data-financial-recover hidden>Kiểm tra biên nhận</button>
+        <p role="status" data-financial-status></p>
+    </form>
+}
+else
+{
+    <p>Đơn hiện không thể hủy.</p>
+    <form method="post" action="@action" data-financial-form data-result="cancel" data-recovery-only data-recovery-scope="cancel-@quote.BookingId">
+        @Html.AntiForgeryToken()
+        <button type="button" data-financial-recover hidden>Kiểm tra biên nhận hủy đơn</button>
+        <p role="status" data-financial-status></p>
+    </form>
+}
+@if (!Model.Portal)
+{
+    <a href="/ops/schedule?branchId=@quote.BranchId&amp;date=@quote.Start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">Về lịch sân</a>
+    <a href="/ops/refunds">Yêu cầu hoàn tiền</a>
+}
+<script type="module" src="~/js/financial-actions.mjs" asp-append-version="true"></script>

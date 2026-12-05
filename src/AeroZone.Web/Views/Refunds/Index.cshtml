@@ -1,0 +1,49 @@
+@using System.Globalization
+@using AeroZone.Domain
+@model AeroZone.Web.Controllers.RefundListPage
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Yêu cầu hoàn tiền";
+    var culture = CultureInfo.GetCultureInfo("vi-VN");
+}
+<form method="get" action="/ops/refunds">
+    <label>Trạng thái
+        <select name="status">
+            <option value="">Tất cả</option>
+            <option value="Pending" selected="@(Model.Filter.Status == RefundStatus.Pending)">Chờ duyệt</option>
+            <option value="Approved" selected="@(Model.Filter.Status == RefundStatus.Approved)">Đã duyệt</option>
+            <option value="Completed" selected="@(Model.Filter.Status == RefundStatus.Completed)">Đã hoàn</option>
+            <option value="Rejected" selected="@(Model.Filter.Status == RefundStatus.Rejected)">Từ chối</option>
+        </select>
+    </label>
+    <label>Từ ngày <input type="date" name="from" value="@Model.Filter.From?.ToString("yyyy-MM-dd")"></label>
+    <label>Đến ngày <input type="date" name="through" value="@Model.Filter.Through?.ToString("yyyy-MM-dd")"></label>
+    @if (User.IsInRole(nameof(Role.Admin)))
+    {
+        <label>Mã chi nhánh <input type="number" min="1" name="branchId" value="@Model.Filter.BranchId"></label>
+    }
+    <button type="submit">Lọc</button>
+</form>
+<p>@Model.Data.Total yêu cầu</p>
+<ul>
+@foreach (var row in Model.Data.Rows)
+{
+    <li>
+        <a href="/ops/refunds/@row.Id">#@row.Id · @(row.BookingCode ?? $"Giao dịch ngân hàng #{row.Source.BankTransactionId}")</a>
+        <span>@row.Amount.ToString("N0", culture) ₫ · @AeroZone.Web.Controllers.RefundText.Status(row.Status)</span>
+        <time>@row.RequestedAt.ToString("HH:mm dd/MM/yyyy")</time>
+    </li>
+}
+</ul>
+@if (Model.Data.Page > 1)
+{
+    <a asp-action="Index" asp-controller="BookingReversals" asp-route-page="@(Model.Data.Page - 1)"
+       asp-route-status="@Model.Filter.Status" asp-route-from="@Model.Filter.From?.ToString("yyyy-MM-dd")"
+       asp-route-through="@Model.Filter.Through?.ToString("yyyy-MM-dd")" asp-route-branchId="@Model.Filter.BranchId">Trang trước</a>
+}
+@if ((long)Model.Data.Page * Model.Data.PageSize < Model.Data.Total)
+{
+    <a asp-action="Index" asp-controller="BookingReversals" asp-route-page="@(Model.Data.Page + 1)"
+       asp-route-status="@Model.Filter.Status" asp-route-from="@Model.Filter.From?.ToString("yyyy-MM-dd")"
+       asp-route-through="@Model.Filter.Through?.ToString("yyyy-MM-dd")" asp-route-branchId="@Model.Filter.BranchId">Trang sau</a>
+}

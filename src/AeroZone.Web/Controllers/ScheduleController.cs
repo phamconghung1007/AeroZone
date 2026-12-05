@@ -19,7 +19,7 @@ public sealed class ScheduleController(IScheduleService schedule, IClock clock) 
     };
 
     [HttpGet("/ops/schedule")]
-    public async Task<IActionResult> Index(CancellationToken ct)
+    public async Task<IActionResult> Index([FromQuery] int? branchId, [FromQuery] DateOnly? date, CancellationToken ct)
     {
         var result = await schedule.ListBranchesAsync(ct);
         if (!result.IsSuccess)
@@ -28,8 +28,13 @@ public sealed class ScheduleController(IScheduleService schedule, IClock clock) 
             return View("~/Views/Management/Problem.cshtml", ScheduleText.Detail(result.Error));
         }
 
-        return View("~/Views/Management/Schedule.cshtml",
-            new OperationsSchedulePage(result.Data!, DateOnly.FromDateTime(clock.Now.ToOffset(TimeSpan.FromHours(7)).DateTime)));
+        if (!ModelState.IsValid || date == DateOnly.MaxValue || branchId is <= 0)
+            return BadRequest();
+        var access = result.Data!;
+        if (branchId is int selected && !access.Branches.Any(branch => branch.Id == selected))
+            return Forbid();
+        var today = DateOnly.FromDateTime(clock.Now.ToOffset(TimeSpan.FromHours(7)).DateTime);
+        return View("~/Views/Management/Schedule.cshtml", new OperationsSchedulePage(access, date ?? today, today, branchId));
     }
 
     [ScheduleJson, HttpGet("/api/schedule")]
@@ -97,7 +102,7 @@ public sealed class ScheduleController(IScheduleService schedule, IClock clock) 
     };
 }
 
-public sealed record OperationsSchedulePage(ScheduleBranchList Access, DateOnly Date);
+public sealed record OperationsSchedulePage(ScheduleBranchList Access, DateOnly Date, DateOnly Today, int? BranchId);
 
 [AttributeUsage(AttributeTargets.Method)]
 internal sealed class ScheduleJsonAttribute : Attribute

@@ -4,8 +4,9 @@
 @{
     Layout = "~/Views/Management/_Layout.cshtml";
     ViewData["Title"] = ScheduleText.Get("Title");
-    var today = Model.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-    var branch = Model.Access.Branches.FirstOrDefault();
+    var selectedDate = Model.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    var today = Model.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    var branch = Model.Access.Branches.FirstOrDefault(x => Model.BranchId is null || x.Id == Model.BranchId);
 }
 @section PageAssets {
     <link rel="stylesheet" href="/css/schedule.css" asp-append-version="true">
@@ -14,6 +15,7 @@
     <script type="module" src="/js/booking-form.mjs" asp-append-version="true"></script>
 }
 <section class="panel schedule" data-schedule data-today="@today" data-branch="@branch?.Id" data-branch-name="@branch?.Name"
+         data-can-request-completed="@(User.IsInRole("Admin") || User.IsInRole("Manager") ? "true" : "false")"
          data-schedule-labels="@ScheduleText.ClientJson">
     @if (branch is null)
     {
@@ -28,7 +30,7 @@
                     <select data-branch-select>
                         @foreach (var choice in Model.Access.Branches)
                         {
-                            <option value="@choice.Id">@choice.Name</option>
+                            <option value="@choice.Id" selected="@(choice.Id == branch.Id)">@choice.Name</option>
                         }
                     </select>
                 </label>
@@ -41,7 +43,7 @@
                 <button type="button" class="quiet" data-date-step="-1" aria-label="@ScheduleText.Get("Previous")">←</button>
                 <label class="schedule-field">@ScheduleText.Get("Date")
                     <span class="schedule-date">
-                        <input type="date" value="@today" min="0001-01-01" max="9999-12-30" data-schedule-date>
+                        <input type="date" value="@selectedDate" min="0001-01-01" max="9999-12-30" data-schedule-date>
                         <span aria-hidden="true" data-date-display>@Model.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</span>
                     </span>
                 </label>
@@ -80,5 +82,19 @@
             <div data-panel-body aria-live="polite"></div>
         </dialog>
         <template data-lifecycle-token>@Html.AntiForgeryToken()</template>
+        <template data-cancel-template>
+            <form method="post" data-financial-form data-result="cancel">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="rowVersion">
+                <input type="hidden" name="paid">
+                <input type="hidden" name="reserved">
+                <input type="hidden" name="retention">
+                <input type="hidden" name="newRefund">
+                <label>Lý do hủy <textarea name="reason" maxlength="250" required></textarea></label>
+                <button type="submit">Xác nhận hủy đơn</button>
+                <button type="button" class="quiet" data-financial-recover hidden>Kiểm tra biên nhận</button>
+                <p role="status" data-financial-status></p>
+            </form>
+        </template>
     }
 </section>

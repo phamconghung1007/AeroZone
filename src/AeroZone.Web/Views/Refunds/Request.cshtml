@@ -1,0 +1,22 @@
+@model AeroZone.Application.Abstractions.CancellationPreview
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = $"Tạo yêu cầu hoàn tiền · {Model.BookingCode}";
+}
+<p>Chỉ yêu cầu khoản hoàn có căn cứ từ sổ tiền hoặc chính sách. Yêu cầu mới sẽ chờ duyệt.</p>
+<form method="post" action="/ops/bookings/@Model.BookingId/refunds/request" data-financial-form data-result="request" data-recovery-scope="request-@Model.BookingId">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="rowVersion" value="@Model.RowVersion">
+    <label>Số tiền (₫) <input name="amount" required inputmode="numeric" pattern="[0-9]{1,18}" maxlength="18"></label>
+    <label>Lý do <textarea name="reason" maxlength="250" required></textarea></label>
+    @if (Model.Status == AeroZone.Domain.BookingStatus.Completed)
+    {
+        <label>Tham chiếu chứng từ <input name="correctionReference" maxlength="100" required autocomplete="off"></label>
+        <label><input type="checkbox" name="evidenceVerified" value="true" required> Tôi đã đối chiếu chứng từ điều chỉnh.</label>
+    }
+    <button type="submit">Tạo yêu cầu chờ duyệt</button>
+    <button type="button" class="quiet" data-financial-recover hidden>Kiểm tra biên nhận</button>
+    <p role="status" data-financial-status></p>
+</form>
+<a href="/ops/refunds">Về danh sách hoàn tiền</a>
+<script type="module" src="~/js/financial-actions.mjs" asp-append-version="true"></script>

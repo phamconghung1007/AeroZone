@@ -171,7 +171,14 @@ try {
     await waitFor("!document.querySelector('[data-schedule-panel]').open && document.activeElement.classList.contains('schedule-booking')");
     await key("ArrowDown", 40);
     assert.ok(await evaluate("document.activeElement.matches('.schedule-booking,.schedule-slot')"));
-    await evaluate("document.querySelector('button.schedule-slot').focus()");
+    assert.ok(await evaluate(`(() => {
+        const slots = [...document.querySelectorAll('button.schedule-slot')];
+        const slot = slots.find(current => slots.some(next =>
+            next.style.gridColumnStart === current.style.gridColumnStart &&
+            Number(next.style.gridRowStart) === Number(current.style.gridRowStart) + 1));
+        slot?.focus();
+        return Boolean(slot);
+    })()`));
     await key("Enter", 13);
     await waitFor("document.querySelector('[data-schedule-panel]').open && document.querySelector('[data-counter-form]')");
     assert.ok(await evaluate("document.querySelector('[data-panel-body]').textContent.includes('Chọn khách để xem giá')"));
@@ -633,6 +640,83 @@ try {
     await login("customer1");
     assert.equal(await status(api(branch)), 403);
     await navigate("/ops/schedule", "/error/403");
+    const early = process.env.AEROZONE_BROWSER_CANCEL_EARLY_ID;
+    const late = process.env.AEROZONE_BROWSER_CANCEL_LATE_ID;
+    const earlyCode = process.env.AEROZONE_BROWSER_CANCEL_EARLY_CODE;
+    const earlyDay = process.env.AEROZONE_BROWSER_CANCEL_EARLY_DATE;
+    await login("staff1_1");
+    await field("[data-schedule-date]", earlyDay);
+    await lifecycleBooking(earlyCode);
+    await evaluate("[...document.querySelectorAll('[data-panel-body] button')].find(b => b.textContent === 'Hủy đơn').click()");
+    await waitFor("document.querySelector('[data-panel-body] form[data-financial-form]')");
+    assert.equal(await evaluate("document.querySelector('[data-panel-body] [name=newRefund]').value"), "198000");
+    assert.ok(await evaluate("window.invalid === undefined"));
+    await field("[data-panel-body] [name=reason]", "Xác nhận hủy sớm");
+    await viewport(1280);
+    await screenshot("cancellation-preview-desktop.png");
+    await evaluate("document.querySelector('[data-panel-body] [type=submit]').click()");
+    await waitFor("document.querySelector('[data-booking-notice] a')");
+    const earlyRefund = await evaluate("document.querySelector('[data-booking-notice] a').getAttribute('href')");
+    await waitFor(`!document.querySelector('[data-schedule-scroll]').hidden && ![...document.querySelectorAll('.schedule-booking')].some(b => b.textContent.includes(${JSON.stringify(earlyCode)}))`);
+    await navigate(`/ops/bookings/${late}/cancel`);
+    await waitFor("document.querySelector('form[data-financial-form]')");
+    assert.equal(await evaluate("document.querySelector('[name=retention]').value"), "60000");
+    assert.equal(await evaluate("document.querySelector('[name=newRefund]').value"), "138000");
+    await field("textarea[name=reason]", "Xác nhận hủy muộn");
+    await evaluate("document.querySelector('form[data-financial-form] button[type=submit]').click()");
+    await waitFor("document.querySelector('[data-financial-status]').textContent.includes('Đã hủy đơn')");
+    await navigate(earlyRefund);
+    await waitFor("document.querySelector('main').textContent.includes('Chờ duyệt')");
+    const approve = JSON.stringify("form[action$='/approve']");
+    const settle = JSON.stringify("form[action$='/settle']");
+    assert.equal(await evaluate(`Boolean(document.querySelector(${approve}))`), false);
+    await login("manager1");
+    await navigate(earlyRefund);
+    await waitFor(`document.querySelector(${approve})`);
+    await evaluate(`document.querySelector(${approve}).querySelector('button[type=submit]').click()`);
+    await waitFor(`document.querySelector(${settle})?.querySelector('[name=confirmedPaid]')`);
+    await viewport(820);
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"));
+    await screenshot("refund-approved-tablet.png");
+    await field("[name=reference]", "LOCAL-BROWSER-REFUND");
+    await field("form[action$='/settle'] [name=reason]", "Đã kiểm tra biên nhận mô phỏng");
+    await evaluate("document.querySelector('[name=confirmedPaid]').click()");
+    await evaluate(`(() => {
+        const original = window.fetch;
+        window.fetch = async (url, options) => {
+            const response = await original(url, options);
+            if (String(url).endsWith('/settle') && response.ok) throw new TypeError('Lost committed payout response');
+            return response;
+        };
+    })()`);
+    await evaluate(`document.querySelector(${settle}).querySelector('button[type=submit]').click()`);
+    await waitFor(`document.querySelector(${settle}).querySelector('[data-financial-status]').textContent.includes('Chưa xác định')`);
+    assert.ok(await evaluate(`(() => {
+        const entry = Object.keys(sessionStorage).find(k => k.startsWith('aerozone:finance:refund-'));
+        return Object.keys(JSON.parse(sessionStorage.getItem(entry))).sort().join(',') === 'action,key';
+    })()`));
+    await command("Page.reload", { ignoreCache: true });
+    await waitFor("document.querySelector('form[data-recovery-only] button:not([hidden])')");
+    await evaluate("document.querySelector('form[data-recovery-only] button').click()");
+    await waitFor("document.querySelector('main').textContent.includes('Đã hoàn') && !Object.keys(sessionStorage).some(k => k.startsWith('aerozone:finance:refund-'))");
+    await viewport(390);
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"));
+    await screenshot("refund-recovered-mobile.png");
+    for (const [format, width, name, copy] of [["A5", 1280, "invoice-a5", "Bản phát hành"], ["Thermal80", 390, "invoice-80mm", "BẢN IN LẠI"]]) {
+        const invoice = `/ops/invoices/${early}`;
+        await viewport(width);
+        await navigate(`${invoice}?format=${format}`, invoice);
+        await waitFor("document.querySelector('[data-invoice-copy]')?.textContent === 'Xem trước'");
+        assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth && window.invalid === undefined"));
+        await evaluate("document.querySelector('form[data-financial-form] button[type=submit]').click()");
+        await waitFor(`document.querySelector('[data-invoice-copy]').textContent === ${JSON.stringify(copy)}`);
+        await command("Emulation.setEmulatedMedia", { media: "print" });
+        assert.equal(await evaluate("getComputedStyle(document.querySelector('.invoice-controls')).display"), "none");
+        const pdf = await command("Page.printToPDF", { printBackground: false, preferCSSPageSize: true });
+        await writeFile(join(artifacts, `${name}.pdf`), Buffer.from(pdf.data, "base64"));
+        await command("Emulation.setEmulatedMedia", { media: "" });
+        await screenshot(`${name}.png`);
+    }
     assert.deepEqual(exceptions, []);
     console.log(`Trusted Chrome HTTPS: 1280, 820, 390; five roles; populated grid, keyboard, sticky scroll, XSS, session loss and refresh passed. Contrast: ${colors.map(entry => entry.contrast.toFixed(2)).join(", ")}.`);
 } finally {

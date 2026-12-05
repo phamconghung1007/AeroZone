@@ -52,6 +52,8 @@ public static class DependencyInjection
         services.AddScoped<IAvailabilityService, Bookings.SqlAvailabilityService>();
         services.AddScoped<IBookingService, Bookings.SqlBookingService>();
         services.AddScoped<IBookingLifecycleService, Bookings.SqlBookingLifecycleService>();
+        services.AddScoped<IBookingReversalService, Bookings.SqlBookingReversals>();
+        services.AddScoped<IInvoiceService, Bookings.SqlBookingReversals>();
         services.AddScoped<IScheduleService, Bookings.SqlScheduleService>();
         services.AddScoped<DatabaseSeeder>();
         services.AddScoped<DatabaseVerifier>();

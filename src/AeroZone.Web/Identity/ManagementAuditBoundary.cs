@@ -41,6 +41,10 @@ internal static class ManagementAuditBoundary
                 "PriceRules" => "PriceRule",
                 "Schedule" => "Schedule",
                 "CounterBookings" or "BookingLifecycle" => "Booking",
+                "BookingReversals" when endpoint.ActionName.Contains("Cancel", StringComparison.Ordinal) ||
+                    endpoint.ActionName.EndsWith("Preview", StringComparison.Ordinal) => "Booking",
+                "BookingReversals" => "RefundRequest",
+                "Invoices" => "Invoice",
                 _ => "Management"
             };
             var operation = endpoint.ActionName switch

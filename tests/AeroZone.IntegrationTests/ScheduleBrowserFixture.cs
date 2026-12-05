@@ -81,6 +81,10 @@ public sealed partial class ScheduleSqlTests
         var completedBeforeCorrection = correction.CompletedAt;
         var historicalRefund = await AddBrowserRefundHistoryAsync(db, correction, customer);
         await db.SaveChangesAsync();
+        var earlyStart = day.AddDays(2).AddHours(16);
+        var lateStart = today.AddDays(1).AddHours(6);
+        var early = await AddBrowserCancellationAsync(db, seed, earlyStart, now, 24);
+        var late = await AddBrowserCancellationAsync(db, seed, lateStart, now, 48);
 
         var root = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(root, "AeroZone.sln")))
@@ -94,7 +98,7 @@ public sealed partial class ScheduleSqlTests
         var origin = $"https://localhost:{port}";
         var connection = app.Services.GetRequiredService<IConfiguration>().GetConnectionString("Default")!;
         Assert.StartsWith("AeroZoneDb_Test_", new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection).InitialCatalog);
-        var outputPath = Path.Combine(root, "artifacts", "az017-browser");
+        var outputPath = Path.Combine(root, "artifacts", "az018-browser");
         Directory.CreateDirectory(outputPath);
 
         // The independent Kestrel process uses the same trusted localhost certificate and isolated
@@ -162,6 +166,10 @@ public sealed partial class ScheduleSqlTests
             browser.Environment["AEROZONE_BROWSER_SETTLEMENT_CODE"] = ordinary.BookingCode;
             browser.Environment["AEROZONE_BROWSER_ZERO_CODE"] = zero.BookingCode;
             browser.Environment["AEROZONE_BROWSER_CORRECTION_CODE"] = correction.BookingCode;
+            browser.Environment["AEROZONE_BROWSER_CANCEL_EARLY_ID"] = early.Id.ToString(CultureInfo.InvariantCulture);
+            browser.Environment["AEROZONE_BROWSER_CANCEL_EARLY_CODE"] = early.BookingCode;
+            browser.Environment["AEROZONE_BROWSER_CANCEL_EARLY_DATE"] = early.StartTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            browser.Environment["AEROZONE_BROWSER_CANCEL_LATE_ID"] = late.Id.ToString(CultureInfo.InvariantCulture);
             using var process = Process.Start(browser)!;
             var stdout = process.StandardOutput.ReadToEndAsync(ct);
             var stderr = process.StandardError.ReadToEndAsync(ct);
@@ -200,6 +208,14 @@ public sealed partial class ScheduleSqlTests
                 Assert.Equal(9, await db.PointTransactions.Where(x => x.BookingId == correction.Id).SumAsync(x => x.Points, ct));
                 Assert.Equal(RefundStatus.Completed, await db.RefundRequests.Where(x => x.PaymentId == historicalRefund)
                     .Select(x => x.Status).SingleAsync(ct));
+                var earlyAfter = await db.Bookings.AsNoTracking().SingleAsync(x => x.Id == early.Id, ct);
+                var lateAfter = await db.Bookings.AsNoTracking().SingleAsync(x => x.Id == late.Id, ct);
+                Assert.Equal((BookingStatus.Cancelled, 0m), (earlyAfter.Status, earlyAfter.PaidAmount));
+                Assert.Equal((BookingStatus.Cancelled, 198000m), (lateAfter.Status, lateAfter.PaidAmount));
+                var lateRefund = await db.RefundRequests.AsNoTracking().SingleAsync(x => x.BookingId == late.Id, ct);
+                Assert.Equal((RefundStatus.Pending, 138000m, (int?)null), (lateRefund.Status, lateRefund.Amount, lateRefund.PaymentId));
+                Assert.Equal(2, await db.AuditLogs.CountAsync(x => x.Operation == "PrintInvoice" &&
+                    x.EntityId == early.Id.ToString(CultureInfo.InvariantCulture), ct));
             }
             finally
             {
@@ -214,6 +230,37 @@ public sealed partial class ScheduleSqlTests
             if (Directory.Exists(keyPath) && Path.GetDirectoryName(Path.GetFullPath(keyPath)) == outputPath)
                 Directory.Delete(keyPath, recursive: true);
         }
+    }
+
+    private static async Task<Booking> AddBrowserCancellationAsync(AppDbContext db, ScheduleSeed seed, DateTime start, DateTime now,
+        int freeCancellationHours)
+    {
+        var booking = NewBooking(seed.Opening.CourtId, seed.Opening.CustomerId, seed.Opening.CreatedByUserId!.Value,
+            start, start.AddHours(1), BookingStatus.Confirmed);
+        booking.CreatedAt = now.Date.AddDays(-2);
+        booking.OriginalAmount = booking.FinalAmount = 198000;
+        booking.DepositAmount = 60000;
+        booking.DiscountPercent = 0;
+        booking.FreeCancelHoursSnapshot = freeCancellationHours;
+        booking.PaidAmount = 198000;
+        booking.ContactName = "Khách thử nghiệm <script>window.invalid = true</script>";
+        db.Bookings.Add(booking);
+        await db.SaveChangesAsync();
+        foreach (var offset in new[] { 0, 30 })
+        {
+            db.BookingPriceDetails.Add(new BookingPriceDetail
+            {
+                BookingId = booking.Id, StartTime = start.AddMinutes(offset), EndTime = start.AddMinutes(offset + 30),
+                Revision = 1, IsCurrent = true, PricePerHour = 198000, Amount = 99000
+            });
+        }
+        db.Payments.Add(new Payment
+        {
+            BookingId = booking.Id, Amount = 198000, PaymentType = PaymentType.Final, PaymentMethod = PaymentMethod.Cash,
+            PaymentTime = booking.CreatedAt, CreatedByUserId = booking.CreatedByUserId
+        });
+        await db.SaveChangesAsync();
+        return booking;
     }
 
     private static async Task<int> AddBrowserRefundHistoryAsync(AppDbContext db, Booking booking, Customer customer)

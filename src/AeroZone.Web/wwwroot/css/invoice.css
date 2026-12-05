@@ -1,0 +1,30 @@
+@page invoice-a5 { size: A5 portrait; margin: 8mm; }
+@page invoice-thermal { size: 80mm 200mm; margin: 3mm; }
+
+body { color: #171717; background: #fff; font: 1rem/1.45 system-ui, sans-serif; margin: 0; }
+.invoice, .invoice-controls { box-sizing: border-box; margin-inline: auto; padding: 1rem; }
+.invoice-a5 .invoice { max-width: 148mm; page: invoice-a5; }
+.invoice-thermal .invoice { max-width: 80mm; page: invoice-thermal; }
+.invoice-controls { max-width: 148mm; border-bottom: 1px solid #555; }
+.invoice-controls a, .invoice-controls button { margin: .2rem .4rem .2rem 0; }
+.invoice-controls [aria-current] { font-weight: bold; }
+.invoice h1 { font-size: 1.35em; margin: 0; }
+.invoice p { margin: .35em 0; }
+.invoice dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .25em .6em; }
+.invoice dd { margin: 0; }
+.invoice table { border-collapse: collapse; width: 100%; text-align: left; }
+.invoice caption { font-weight: bold; text-align: left; }
+.invoice th, .invoice td { border-bottom: 1px solid #777; padding: .3em; }
+.invoice th:last-child, .invoice td:last-child { text-align: right; }
+.invoice { overflow-wrap: anywhere; }
+.invoice-thermal .invoice { font-size: .85rem; }
+
+@media print {
+    .invoice-controls { display: none; }
+    .invoice { padding: 0; }
+    .invoice-thermal .invoice { width: 74mm; max-width: 100%; font-size: 9pt; }
+    .invoice-a5 .invoice { font-size: 10pt; }
+    .invoice header, .invoice dl, .invoice tr { break-inside: avoid; }
+    .invoice thead { display: table-header-group; }
+    body { color: #000; }
+}

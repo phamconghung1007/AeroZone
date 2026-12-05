@@ -48,6 +48,8 @@ jobs:
         run: node --test tests/booking-form.test.mjs
       - name: Booking lifecycle JavaScript
         run: node --test tests/booking-lifecycle.test.mjs
+      - name: Refund and invoice JavaScript
+        run: node --test tests/financial-actions.test.mjs
       - name: Unit, integration and real SQL Server tests
         shell: pwsh
         run: ./scripts/test.ps1 -Mode Full
@@ -73,6 +75,23 @@ jobs:
               exit 1
             fi
             echo "Production rejected fake $channel (exit 2)."
+          done
+      - name: Verify startup rejects missing and invalid OTP HMAC keys
+        shell: bash
+        run: |
+          expected="AeroZone startup configuration rejected: OTP HMAC keys must be base64 and contain 32 to 128 bytes."
+          for mode in missing invalid; do
+            settings=(-e ASPNETCORE_ENVIRONMENT=Production -e Otp__Enabled=true -e Otp__ActiveKeyVersion=guard)
+            if [[ "$mode" == invalid ]]; then
+              settings+=(-e Otp__HmacKeys__guard=invalid)
+            fi
+            status=0
+            output=$(docker run --rm --network none "${settings[@]}" aerozone-web:ci 2>&1) || status=$?
+            if [[ "$status" != 2 || "$output" != "$expected" ]]; then
+              echo "Unexpected OTP startup guard result for $mode HMAC key (exit $status)."
+              exit 1
+            fi
+            echo "Startup rejected $mode HMAC key (exit 2)."
           done
       - name: Upload test reports
         if: success()

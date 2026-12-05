@@ -217,7 +217,7 @@ Dùng attribute routing. **Mặc định mọi endpoint yêu cầu đăng nhập
 | `BookingsController` (Ops) | `/ops/bookings/*` | `Operations` | Danh sách, chi tiết, hành động (POST) |
 | `FixedSchedulesController` | `/ops/fixed-schedules` | `Operations` | – |
 | `CustomersController` (Ops) | `/ops/customers` | `Operations` | R3; soft-delete Admin only |
-| `RefundsController` | `/ops/refunds` | `Operations` request, `ManagerUp` approve/settle | R2/R3 |
+| `BookingReversalsController` | `/ops/refunds` | `Operations` xem và yêu cầu, `ManagerUp` duyệt/từ chối/xác nhận thực trả | R2/R3 |
 | `InvoicesController` | `/ops/invoices/{bookingId}` | `Operations` | Trang in |
 | `BranchesController` (Manage) | `/manage/branches` | `Admin` | Gồm cấu hình tài khoản nhận tiền |
 | `CourtsController`, `UsersController` | `/manage/courts`, `/manage/users` | `ManagerUp` | Service lọc theo chi nhánh |
@@ -361,15 +361,22 @@ Draft phía server trong cache/session có TTL, khóa vào Customer + session, c
 | `/ops/bookings/{id}/payments` | POST | Operations | AZ-016 chỉ ghi cọc, có `idempotencyKey`, `rowVersion` và antiforgery. Thu tay BankTransfer theo quyết định AZ-016 cho D-17b/R2. |
 | `/ops/bookings/{id}/payments/receipt` | POST | Operations | Tra cứu chỉ đọc receipt của người thao tác hiện tại theo đơn và `idempotencyKey`, có antiforgery. Chưa thấy receipt không xác nhận yêu cầu trước đã thất bại. |
 | `/ops/bookings/{id}/check-in` | POST | Operations | Check-in, có `idempotencyKey`, `rowVersion` và antiforgery. |
-| `/ops/bookings/{id}/cancel`, `/ops/bookings/{id}/reschedule` | POST | Operations | Hủy (+ yêu cầu hoàn), đổi lịch |
-| `/portal/bookings/{id}/cancel`, `/portal/bookings/{id}/reschedule` | POST | Customer | Chỉ chủ đơn |
+| `/ops/bookings/{id}/cancel`, `/portal/bookings/{id}/cancel` | GET/POST | Operations / Customer | Xem trước và xác nhận hủy. Portal trả 404 với đơn ngoài quyền sở hữu. Hai POST dùng version, key và số tiền đã xác nhận để phát hiện thay đổi kể từ lần xem trước. |
+| `/ops/bookings/{id}/reschedule`, `/portal/bookings/{id}/reschedule` | POST | Operations / Customer | Đổi lịch theo phạm vi và chính sách. |
+| `/ops/refunds`, `/ops/refunds/{id}` | GET | Operations | Lọc và phân trang sau khi giới hạn theo chi nhánh. Branch null chỉ Admin thấy. |
+| `/ops/bookings/{id}/refunds/request`, `/ops/bank-transactions/{id}/refunds/request` | POST | Operations / ManagerUp | Tạo Pending theo nguồn XOR. Với đơn đang hoạt động Staff chỉ được yêu cầu trong trần `max(0, PaidAmount - FinalAmount - ReservedRefund)`. Manager/Admin xử lý yêu cầu từ nguồn ngân hàng theo R4. |
 | `/ops/refunds/{id}/approve`, `/reject`, `/settle` | POST | ManagerUp | R2/R3, đúng nguồn/scope |
+| `/ops/invoices/{id}`, `/ops/invoices/{id}/print` | GET / POST | Operations | Xem trước A5/80 mm. POST ghi lần phát hành `Invoice.Print` theo key, đếm trong khóa Booking. Hộp thoại in do người dùng mở. |
 | `/portal/bookings/{id}/qr.png` | GET | Customer | Mã VietQR của đơn mình |
 | `/portal/bookings/{id}/payment-status` | GET | Customer | Trạng thái thanh toán (polling) |
 | `/reports/data/{kpi, daily, branches, courts, top-customers}` | GET | ManagerUp | Dữ liệu cho Chart.js |
 | `/webhooks/bank/{provider}` | POST | Khóa API | Thông báo chuyển khoản (mục 18.6) |
 
 Mọi request ghi dùng cookie đều mang token chống CSRF qua header `RequestVerificationToken` (từ thẻ meta, nạp bởi `http.js`).
+
+Các form AZ-018 gửi token chống CSRF trong form body. Mutation dùng chung bucket `booking-settlement` với quyết toán. Tra cứu biên nhận bằng POST `/receipt` dùng `booking-settlement-status`, chỉ đọc. Chưa thấy biên nhận vẫn cần đối soát chứng từ trước khi ghi lại. Audit `Invoice.Print` ghi việc phát hành để in, không xác nhận kết quả tại máy in.
+
+Khi xác nhận khoản đã thực trả trước đó, Manager/Admin nhập giờ Việt Nam trên chứng từ đã đối chiếu. `SettledAt` và `PaymentTime` ghi cùng thời điểm thực trả. `ResolvedAt` và audit ghi thời điểm thao tác. Giờ thực trả phải từ lúc duyệt đến lúc ghi sổ.
 
 **Ánh xạ `Result` → HTTP** (một hàm `Problem(Result)` dùng chung):
 | Mã lỗi nghiệp vụ | HTTP | Ghi chú |

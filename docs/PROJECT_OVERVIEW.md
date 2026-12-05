@@ -175,6 +175,7 @@ BR-01…BR-29 giữ tại SRS §6; chi tiết chuẩn tại DECISIONS R1–R7. G
 - **Xác thực và đăng ký**: Customer dùng username hiện có hoặc email/SĐT đã xác thực với mật khẩu theo R6, hoặc Google. Đăng ký email, SĐT hoặc Google với họ tên và ít nhất một liên hệ verified; username nội bộ tự sinh. Google-only không cần local password. Nhân sự giữ username/mật khẩu. Email/SMS OTP hỗ trợ xác thực liên hệ, đổi liên hệ và reset; không dùng thay mật khẩu đăng nhập.
 - **Liên hệ trên đơn**: Phone tự điền nếu có, chỉnh được. Checkbox cập nhật vào profile mặc định tắt. Khi bật và cần đổi/xác minh, SMS OTP gắn draft; chỉ đổi hồ sơ và SecurityStamp nếu Booking commit. Đơn cũ giữ snapshot khi profile đổi.
 - **Quản lý lịch sử đặt sân**: Theo dõi các đơn đã đặt, **chuyển khoản cọc bằng mã VietQR, hệ thống tự xác nhận khi tiền về** (kèm **đồng hồ đếm ngược theo deadline/hold R1**), hỗ trợ tự hủy đơn (hoàn theo snapshot policy R2) hoặc đổi lịch chơi sang ngày khác.
+- **Hoàn tiền và phiếu nội bộ**: Hủy đơn có xem trước khoản giữ lại và khoản hoàn theo snapshot. Staff tạo yêu cầu trong chi nhánh cho phần hoàn theo chính sách hoặc thu thừa theo sổ tiền. Manager/Admin tách bước duyệt và ghi nhận khoản đã thực trả. Phiếu A5/80 mm thể hiện riêng khoản chờ hoàn và khoản đã trả.
 - **Quản lý điểm thưởng & Hạng thẻ**: Xem huy hiệu hạng thẻ, % chiết khấu đang hưởng, thanh tiến trình thăng hạng (Progress Bar) và bảng chi tiết từng lượt cộng/trừ điểm.
 
 ### 7.3. Phân hệ Quản Trị Hệ Thống Toàn Diện (Admin)

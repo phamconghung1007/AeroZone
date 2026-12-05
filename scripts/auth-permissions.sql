@@ -25,5 +25,9 @@ GRANT INSERT ON OBJECT::dbo.BookingPriceDetails TO [aerozone_app];
 GRANT INSERT ON OBJECT::dbo.BookingCodeSequences TO [aerozone_app];
 GRANT UPDATE ON OBJECT::dbo.BookingCodeSequences (LastSequence) TO [aerozone_app];
 GRANT INSERT ON OBJECT::dbo.Payments TO [aerozone_app];
-GRANT UPDATE ON OBJECT::dbo.Bookings (PaidAmount, Status, UpdatedAt, CheckedInAt, CompletedAt) TO [aerozone_app];
+GRANT UPDATE ON OBJECT::dbo.Bookings (PaidAmount, Status, UpdatedAt, CheckedInAt, CompletedAt, CancelledAt, CancelReason) TO [aerozone_app];
 GRANT INSERT ON OBJECT::dbo.PointTransactions TO [aerozone_app];
+GRANT INSERT ON OBJECT::dbo.RefundRequests TO [aerozone_app];
+GRANT UPDATE ON OBJECT::dbo.RefundRequests (Status, ApprovedAt, ApprovedByUserId, ResolvedAt, ResolvedByUserId,
+    ResolutionNote, PaymentId, RefundMethod, ReferenceCode, SettledAt) TO [aerozone_app];
+GRANT UPDATE ON OBJECT::dbo.BankTransactions (RefundedAmount) TO [aerozone_app];

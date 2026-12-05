@@ -1,0 +1,90 @@
+@using System.Globalization
+@using AeroZone.Domain
+@model AeroZone.Application.Abstractions.RefundDetails
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = $"Hoàn tiền #{Model.Id}";
+    var canProcess = User.IsInRole(nameof(Role.Admin)) || User.IsInRole(nameof(Role.Manager));
+    var amount = Model.Amount.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) + " ₫";
+    var source = Model.BookingCode ?? $"Giao dịch ngân hàng #{Model.Source.BankTransactionId}";
+}
+<dl>
+    <dt>Nguồn tiền</dt><dd>@source</dd>
+    <dt>Chi nhánh</dt><dd>@(Model.BranchId?.ToString() ?? "Chưa xác định")</dd>
+    <dt>Số tiền</dt><dd>@amount</dd>
+    <dt>Trạng thái</dt><dd>@AeroZone.Web.Controllers.RefundText.Status(Model.Status)</dd>
+    <dt>Lý do</dt><dd>@Model.Reason</dd>
+    <dt>Thời điểm yêu cầu</dt><dd>@Model.RequestedAt.ToString("HH:mm dd/MM/yyyy")</dd>
+    <dt>Mục tiêu xử lý</dt><dd>Trước 24:00 ngày @Model.DueAt.AddDays(-1).ToString("dd/MM/yyyy")</dd>
+    <dt>Đã duyệt lúc</dt><dd>@(Model.ApprovedAt?.ToString("HH:mm dd/MM/yyyy") ?? "—")</dd>
+    <dt>Thời điểm xử lý</dt><dd>@(Model.ResolvedAt?.ToString("HH:mm dd/MM/yyyy") ?? "—")</dd>
+    <dt>Thời điểm thực trả</dt><dd>@(Model.SettledAt?.ToString("HH:mm:ss dd/MM/yyyy") ?? "—")</dd>
+    <dt>Phương thức</dt><dd>@(Model.Method switch { PaymentMethod.Cash => "Tiền mặt", PaymentMethod.BankTransfer => "Chuyển khoản", _ => "—" })</dd>
+    <dt>Tham chiếu</dt><dd>@(Model.ReferenceSuffix ?? "—")</dd>
+    <dt>Ghi chú xử lý</dt><dd>@(Model.ResolutionNote ?? "—")</dd>
+</dl>
+@if (canProcess && Model.Status is (RefundStatus.Pending or RefundStatus.Approved))
+{
+    @if (Model.Status == RefundStatus.Pending)
+    {
+        <form method="post" action="/ops/refunds/@Model.Id/approve" data-financial-form data-result="refund" data-recovery-scope="refund-@Model.Id">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="rowVersion" value="@Model.RowVersion">
+            <button type="submit">Duyệt yêu cầu hoàn tiền</button>
+            <button type="button" class="quiet" data-financial-recover hidden>Kiểm tra biên nhận</button>
+            <p role="status" data-financial-status></p>
+        </form>
+    }
+    else
+    {
+        <form method="post" action="/ops/refunds/@Model.Id/settle" data-financial-form data-result="refund" data-recovery-scope="refund-@Model.Id">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="rowVersion" value="@Model.RowVersion">
+            <h2>Ghi nhận thực trả @amount</h2>
+            <p>Kiểm tra yêu cầu #@Model.Id và nguồn @source trước khi ghi.</p>
+            <label>Phương thức <select name="method" data-payout-method required><option value="Cash">Tiền mặt</option><option value="BankTransfer">Chuyển khoản</option></select></label>
+            <fieldset data-sender hidden disabled>
+                <legend>Tài khoản AeroZone thực chuyển</legend>
+                <label>BIN <input name="senderBin" required inputmode="numeric" maxlength="6" autocomplete="off"></label>
+                <label>Số tài khoản <input name="senderAccount" required inputmode="numeric" maxlength="30" autocomplete="off"></label>
+            </fieldset>
+            <label>Mã biên nhận hoặc giao dịch <input name="reference" maxlength="100" required autocomplete="off"></label>
+            <label>Giờ thực trả theo chứng từ (giờ Việt Nam)
+                <input type="datetime-local" name="actualPaidAt" step="1" aria-describedby="payout-time-help">
+            </label>
+            <p id="payout-time-help">Để trống nếu thực trả tại thời điểm ghi sổ.</p>
+            <label>Lý do <textarea name="reason" required maxlength="500"></textarea></label>
+            <label><input type="checkbox" name="confirmedPaid" value="true" required> Tôi đã đối chiếu chứng từ và khoản tiền đã được trả ngoài hệ thống.</label>
+            <button type="submit">Xác nhận đã thực trả</button>
+            <button type="button" class="quiet" data-financial-recover hidden>Kiểm tra biên nhận</button>
+            <p role="status" data-financial-status></p>
+        </form>
+    }
+    <details>
+        <summary>Từ chối yêu cầu</summary>
+        <form method="post" action="/ops/refunds/@Model.Id/reject" data-financial-form data-result="refund" data-recovery-scope="refund-@Model.Id">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="rowVersion" value="@Model.RowVersion">
+            <label>Loại sai sót <select name="correction" required><option value="Erroneous">Yêu cầu sai</option><option value="Duplicate">Yêu cầu trùng</option></select></label>
+            <label>Lý do <textarea name="reason" maxlength="480" required></textarea></label>
+            <button type="submit">Từ chối</button>
+            <button type="button" class="quiet" data-financial-recover hidden>Kiểm tra biên nhận</button>
+            <p role="status" data-financial-status></p>
+        </form>
+    </details>
+}
+@if (canProcess)
+{
+    <form method="post" action="/ops/refunds/@Model.Id/settle" data-financial-form data-result="refund" data-recovery-only data-recovery-scope="refund-@Model.Id">
+        @Html.AntiForgeryToken()
+        <button type="button" class="quiet" data-financial-recover hidden>Đối soát thao tác đang chờ</button>
+        <p role="status" data-financial-status></p>
+    </form>
+}
+<a href="/ops/refunds">Về danh sách hoàn tiền</a>
+@if (Model.Source.BookingId is int id)
+{
+    <a href="/ops/invoices/@id">Phiếu thanh toán và lịch sử đơn</a>
+    <a href="/ops/bookings/@id/cancel">Chính sách và lịch sử hủy</a>
+}
+<script type="module" src="~/js/financial-actions.mjs" asp-append-version="true"></script>

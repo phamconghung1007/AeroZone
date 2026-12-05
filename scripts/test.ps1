@@ -115,6 +115,21 @@ $requiredSqlTests = @(
     'BookingSqlTests.FinalSettlementSeparatesOpenRefundsAndAnonymousPoints'
     'BookingSqlTests.FinalSettlementSharesManualTransferIdentityWithDepositsAndOtherFinals'
     'ScheduleSqlTests.FinalSettlementHttpScopesMutationAndZeroReceipt'
+    'BookingSqlTests.CancellationReservesOnlyOnceAndSettlementWritesThePositiveLedger'
+    'BookingSqlTests.CancellationRechecksCutoffAndRollsBackStateRefundAndReceipt'
+    'BookingSqlTests.StaffCanReserveOnlyObjectiveOverpaymentUnderConcurrentDifferentKeys'
+    'BookingSqlTests.RejectingErroneousMandatoryRefundReplacesItAtomically'
+    'BookingSqlTests.CompletedRefundReusesSignedLoyaltyWithoutReopeningOrDowngrading'
+    'BookingSqlTests.InvoicePreviewIsReadOnlyAndConcurrentPrintsHaveDistinctCopyNumbers'
+    'BookingSqlTests.OutsideRefundRespectsBankSourceAndReferenceWithoutBookingLedgerWrites'
+    'ScheduleSqlTests.CancellationHttpScopesOwnershipAndEnforcesCsrfAndRowVersion'
+    'BookingSqlTests.RefundApprovalAndSettlementSerializeAcrossManagersAtTheSourceLock'
+    'BookingSqlTests.RefundAndCompletionWaitOnOneCustomerAndPreserveBothPointDeltas'
+    'BookingSqlTests.PayoutRollsBackAllStagesAndRecoversCancellationAfterCommit(stage: 1)'
+    'BookingSqlTests.PayoutRollsBackAllStagesAndRecoversCancellationAfterCommit(stage: 2)'
+    'BookingSqlTests.PayoutRollsBackAllStagesAndRecoversCancellationAfterCommit(stage: 3)'
+    'BookingSqlTests.CancellationCompetesWithDepositOrCheckInUnderTheSameCustomerLock(checkIn: False)'
+    'BookingSqlTests.CancellationCompetesWithDepositOrCheckInUnderTheSameCustomerLock(checkIn: True)'
 )
 
 function Invoke-TestSuite([string] $Project, [string] $Suite, [string] $Filter, [string[]] $Required = @()) {

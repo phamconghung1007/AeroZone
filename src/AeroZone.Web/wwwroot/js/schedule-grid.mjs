@@ -3,6 +3,7 @@ import {
     nextTarget, paymentLabelKey, requestJson, shiftDate, slotTime, vietnamDate
 } from "./schedule-rules.mjs";
 import { formatLifecycleMoney, mountBookingLifecycle } from "./booking-lifecycle.mjs";
+import { mountFinancialActions } from "./financial-actions.mjs";
 
 const errors = {
     400: "InvalidQuery", 401: "LoginRequired", 403: "ScopeDenied",
@@ -250,6 +251,7 @@ export function mountSchedule(root) {
                     [labels.DepositDeadline, formatLocal(detail.depositDeadline)]
                 ]));
                 content.append(lifecycle.render(detail, { id: detail.id, branchId: Number(select?.value ?? root.dataset.branch), date }));
+                content.append(financialLinks(detail, target));
                 showDetail(content);
             }, problem => {
                 showDetail(element("p", "schedule-error", errorText(problem)));
@@ -281,6 +283,61 @@ export function mountSchedule(root) {
         }
     }
 
+    function financialLinks(detail, target) {
+        const controls = element("div", "actions");
+        const invoice = element("a", "", "Phiếu thanh toán");
+        invoice.href = `/ops/invoices/${detail.id}`;
+        const refunds = element("a", "", "Yêu cầu hoàn tiền");
+        refunds.href = `/ops/bookings/${detail.id}/refunds/request`;
+        controls.append(invoice);
+        if (detail.status !== "Completed" || root.dataset.canRequestCompleted === "true") controls.append(refunds);
+        if (!["Pending", "Confirmed"].includes(detail.status) ||
+            Date.parse(`${detail.start}+07:00`) <= Date.parse(detail.actions.serverNow))
+            return controls;
+        const cancel = element("button", "quiet", "Hủy đơn");
+        cancel.type = "button";
+        controls.append(cancel);
+        cancel.addEventListener("click", () => {
+            if (lifecycle.pending()) return;
+            const path = `/ops/bookings/${detail.id}/cancel`;
+            void panelRequest.run(signal => requestJson(path, signal), quote => {
+                const section = element("section");
+                const back = element("button", "quiet", "Về chi tiết đơn");
+                back.type = "button";
+                back.addEventListener("click", () => activate(target));
+                section.append(element("h3", "", `Hủy đơn ${quote.bookingCode}`), description([
+                    ["Bắt đầu", formatLocal(quote.start)], ["Miễn phí hủy đến", formatLocal(quote.freeUntil)],
+                    ["Tiền thực còn trong sổ", formatLifecycleMoney(quote.paid)],
+                    ["Đang chờ hoàn", formatLifecycleMoney(quote.reserved)],
+                    ["Giữ lại theo chính sách", formatLifecycleMoney(quote.retention)],
+                    ["Yêu cầu hoàn mới", formatLifecycleMoney(quote.newRefund)],
+                    ["Còn lại sau các nghĩa vụ hoàn", formatLifecycleMoney(quote.remaining)]
+                ]));
+                if (quote.eligible) {
+                    section.append(element("p", "", "Yêu cầu hoàn phát sinh sẽ chờ xử lý."));
+                    const form = root.querySelector("[data-cancel-template]").content.firstElementChild.cloneNode(true);
+                    form.action = path;
+                    form.dataset.recoveryScope = `cancel-${detail.id}`;
+                    for (const name of ["rowVersion", "paid", "reserved", "retention", "newRefund"])
+                        form.elements.namedItem(name).value = quote[name];
+                    section.append(form);
+                    const selectedBranch = Number(select?.value ?? root.dataset.branch);
+                    const selectedDate = date;
+                    mountFinancialActions(section, receipt => {
+                        if (selectedBranch === Number(select?.value ?? root.dataset.branch) && selectedDate === date)
+                            root.dispatchEvent(new CustomEvent("aerozone:cancelled", { detail: receipt }));
+                    });
+                } else {
+                    section.append(element("p", "", "Đơn hiện không thể hủy."));
+                }
+                section.append(back);
+                panelBody.replaceChildren(section);
+                back.focus();
+            }, problem => controls.append(element("p", "schedule-error", errorText(problem))));
+        });
+        return controls;
+    }
+
     function changeDate(newDate) {
         if (lifecycle.pending()) {
             dateInput.value = date;
@@ -302,6 +359,18 @@ export function mountSchedule(root) {
     find("schedule-today").addEventListener("click", () => changeDate(currentDate()));
     refresh.addEventListener("click", refreshSchedule);
     root.addEventListener("aerozone:schedule-invalidate", refreshSchedule);
+    root.addEventListener("aerozone:cancelled", event => {
+        const notice = find("booking-notice");
+        notice.textContent = event.detail.refundId ? "Đã hủy đơn. Yêu cầu hoàn đang chờ duyệt." : "Đã hủy đơn.";
+        notice.hidden = false;
+        if (event.detail.refundId) {
+            const link = element("a", "", " Xem yêu cầu hoàn tiền");
+            link.href = `/ops/refunds/${event.detail.refundId}`;
+            notice.append(link);
+        }
+        dialog.close();
+        root.dispatchEvent(new CustomEvent("aerozone:schedule-invalidate"));
+    });
     root.addEventListener("aerozone:schedule-booking-saved", event => {
         const { id, branchId, date: day, notice } = event.detail;
         if (branchId !== Number(select?.value ?? root.dataset.branch) || day !== date) return;

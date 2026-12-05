@@ -1,0 +1,120 @@
+@using System.Globalization
+@using AeroZone.Application.Abstractions
+@using AeroZone.Domain
+@model InvoiceDto
+@{
+    Layout = null;
+    var culture = CultureInfo.GetCultureInfo("vi-VN");
+    string Money(decimal amount) => amount.ToString("#,0.#", culture) + " ₫";
+    string LedgerLabel(PaymentType type) => type switch
+    {
+        PaymentType.Deposit => "Thu cọc",
+        PaymentType.Final => "Thu thanh toán",
+        PaymentType.Refund => "Thực hoàn",
+        _ => "—"
+    };
+    var heading = Model.Status switch
+    {
+        BookingStatus.Completed => "Đã thanh toán lúc hoàn tất",
+        BookingStatus.Cancelled => "Đã hủy",
+        BookingStatus.NoShow => "Khách không đến",
+        _ => "Tạm tính"
+    };
+}
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Phiếu thanh toán @Model.BookingCode</title>
+    <link rel="stylesheet" href="~/css/invoice.css" asp-append-version="true">
+</head>
+<body class="@(Model.Format == InvoiceFormat.A5 ? "invoice-a5" : "invoice-thermal")">
+<nav class="invoice-controls" aria-label="Tùy chọn phiếu">
+    <a href="/ops/schedule?branchId=@Model.BranchId&amp;date=@Model.Start.ToString("yyyy-MM-dd")">Lịch sân</a>
+    <a href="/ops/invoices/@Model.BookingId?format=A5" aria-current="@(Model.Format == InvoiceFormat.A5 ? "page" : null)">A5</a>
+    <a href="/ops/invoices/@Model.BookingId?format=Thermal80" aria-current="@(Model.Format == InvoiceFormat.Thermal80 ? "page" : null)">80 mm</a>
+    <form method="post" action="/ops/invoices/@Model.BookingId/print" data-financial-form data-result="print" data-recovery-scope="print-@Model.BookingId">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="rowVersion" value="@Model.RowVersion">
+        <input type="hidden" name="format" value="@Model.Format">
+        <input type="hidden" name="previewReserved" value="@Model.Reserved.ToString("0", CultureInfo.InvariantCulture)">
+        <button type="submit">Phát hành để in</button>
+        <button type="button" data-financial-recover hidden>Kiểm tra lần phát hành</button>
+        <button type="button" data-invoice-print hidden>Mở hộp thoại in</button>
+        <p role="status" data-financial-status></p>
+    </form>
+</nav>
+<main class="invoice">
+    <header>
+        <h1>Phiếu thanh toán nội bộ</h1>
+        <p data-invoice-copy>Xem trước</p>
+        <strong>@heading</strong>
+        <p>@Model.Branch · @Model.Address · @Model.Hotline</p>
+    </header>
+    <dl>
+        <dt>Mã đơn</dt><dd>@Model.BookingCode</dd>
+        <dt>Sân</dt><dd>@Model.Court</dd>
+        <dt>Lịch chơi</dt><dd>@Model.Start.ToString("HH:mm dd/MM/yyyy") – @Model.End.ToString("HH:mm dd/MM/yyyy") (@((int)(Model.End - Model.Start).TotalMinutes) phút)</dd>
+        <dt>Liên hệ</dt><dd>@Model.Contact @Model.PhoneSuffix</dd>
+        <dt>Nhân viên</dt><dd>@Model.Operator</dd>
+        <dt>Thời điểm lập</dt><dd data-invoice-time>@Model.AsOf.ToString("HH:mm:ss dd/MM/yyyy")</dd>
+    </dl>
+    <table>
+        <caption>Khung giá · Phiên bản @Model.PriceRevision</caption>
+        <thead><tr><th scope="col">Khung giờ</th><th scope="col">Giá/giờ</th><th scope="col">Thành tiền</th></tr></thead>
+        <tbody>
+        @foreach (var block in Model.PriceBlocks)
+        {
+            <tr><td>@block.Start.ToString("HH:mm")–@(block.End.Date > block.Start.Date ? "24:00" : block.End.ToString("HH:mm"))</td>
+                <td>@Money(block.PricePerHour)</td><td>@Money(block.Amount)</td></tr>
+        }
+        </tbody>
+    </table>
+    <dl>
+        <dt>Giá gốc</dt><dd>@Money(Model.OriginalAmount)</dd>
+        @if (Model.Rounding != 0)
+        {
+            <dt>Chênh lệch làm tròn</dt><dd>@Money(Model.Rounding)</dd>
+        }
+        <dt>Giảm giá (@Model.DiscountPercent.ToString("0.##", culture)%)</dt><dd>@Money(Model.DiscountAmount)</dd>
+        <dt>Thành tiền</dt><dd>@Money(Model.FinalAmount)</dd>
+        <dt>Cọc (@Model.DepositPercent.ToString("0.##", culture)%)</dt><dd>@Money(Model.DepositAmount)</dd>
+    </dl>
+    @if (Model.Payments.Count > 0)
+    {
+        <table>
+            <caption>Lịch sử thu và hoàn</caption>
+            <thead><tr><th scope="col">Thời điểm</th><th scope="col">Giao dịch</th><th scope="col">Số tiền</th></tr></thead>
+            <tbody>
+            @foreach (var payment in Model.Payments)
+            {
+                <tr><td>@payment.Time.ToString("HH:mm:ss dd/MM/yyyy")</td>
+                    <td>@LedgerLabel(payment.Type) · @(payment.Method == PaymentMethod.Cash ? "Tiền mặt" : "Chuyển khoản") @payment.ReferenceSuffix</td>
+                    <td>@Money(payment.Amount)</td></tr>
+            }
+            </tbody>
+        </table>
+    }
+    <dl>
+        <dt>Tổng thực thu</dt><dd>@Money(Model.Received)</dd>
+        <dt>Đã thực hoàn</dt><dd>@Money(Model.Refunded)</dd>
+        <dt>Thực thu sau hoàn</dt><dd>@Money(Model.Paid)</dd>
+        <dt>Đang chờ hoàn</dt><dd>@Money(Model.Reserved)</dd>
+        @if (Model.RetainedAfterRefunds is { } retained)
+        {
+            <dt>Còn lại sau nghĩa vụ hoàn</dt><dd>@Money(retained)</dd>
+        }
+        else if (Model.Status != BookingStatus.Completed)
+        {
+            <dt>Còn phải thu</dt><dd>@Money(Model.Remaining)</dd>
+        }
+    </dl>
+    @if (Model.Status == BookingStatus.Completed && (Model.Refunded > 0 || Model.Reserved > 0))
+    {
+        <p>Có điều chỉnh hoàn tiền sau hoàn tất. Số thực thu hiện tại được ghi ở trên.</p>
+    }
+</main>
+<script type="module" src="~/js/financial-actions.mjs" asp-append-version="true"></script>
+</body>
+</html>
