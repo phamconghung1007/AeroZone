@@ -21,11 +21,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/aerozone-dotnet
         with:
           global-json-file: global.json
       - name: Install the patched ASP.NET Core and .NET shared runtimes
         shell: bash
         run: |
+          test "$DOTNET_ROOT" = "$RUNNER_TEMP/aerozone-dotnet"
+          test -w "$DOTNET_ROOT"
           archive="$RUNNER_TEMP/aspnetcore-runtime-8.0.34-linux-x64.tar.gz"
           curl --fail --silent --show-error --location https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/8.0.34/aspnetcore-runtime-8.0.34-linux-x64.tar.gz --output "$archive"
           echo "ecf5b14d8a7ec32a3662f131e74c40f9003534e98b24c682c07c0d68f653d08fb1d67c9b3497efdd3d2790179cbeda9fc80b1f88736964411719d94feada9533  $archive" | sha512sum --check
