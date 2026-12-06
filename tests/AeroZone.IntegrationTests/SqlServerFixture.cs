@@ -18,6 +18,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
     private const string Image = "mcr.microsoft.com/mssql/server@sha256:11927f5edc5122658e90b3a80ee36e8aef779310bf771415c1d89271859c73fd";
     private readonly string hostname = $"azt-{Guid.NewGuid():N}"[..15];
     private readonly string runtimePassword = NewPassword();
+    private readonly string maintenancePassword = NewPassword();
     private MsSqlContainer? container;
 
     public string EngineEvidence { get; private set; } = string.Empty;
@@ -69,6 +70,8 @@ public sealed class SqlServerFixture : IAsyncLifetime
             // The password contains only a fixed prefix and random hexadecimal characters.
             command.CommandText = $"CREATE LOGIN [aerozone_app] WITH PASSWORD = N'{runtimePassword}', CHECK_POLICY = ON;";
             await command.ExecuteNonQueryAsync(deadline.Token);
+            command.CommandText = $"CREATE LOGIN [aerozone_otp_maintenance] WITH PASSWORD = N'{maintenancePassword}', CHECK_POLICY = ON;";
+            await command.ExecuteNonQueryAsync(deadline.Token);
         }
         catch
         {
@@ -111,6 +114,16 @@ public sealed class SqlServerFixture : IAsyncLifetime
         var target = Target(database.Database.GetDbConnection().Database);
         target.UserID = "aerozone_app";
         target.Password = runtimePassword;
+        return target.ConnectionString;
+    }
+
+    internal async Task<string> CreateOtpMaintenanceConnectionAsync(AppDbContext database)
+    {
+        var grants = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "otp-maintenance-permissions.sql"));
+        await database.Database.ExecuteSqlRawAsync(grants);
+        var target = Target(database.Database.GetDbConnection().Database);
+        target.UserID = "aerozone_otp_maintenance";
+        target.Password = maintenancePassword;
         return target.ConnectionString;
     }
 

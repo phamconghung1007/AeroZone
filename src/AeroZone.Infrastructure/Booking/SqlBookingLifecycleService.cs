@@ -17,7 +17,7 @@ using static AeroZone.Infrastructure.Security.SqlAuthenticationService;
 namespace AeroZone.Infrastructure.Bookings;
 
 internal sealed partial class SqlBookingLifecycleService(ManagementStore store, ICurrentUser current, IClock clock,
-    ILogger<SqlBookingLifecycleService> logger) : IBookingLifecycleService
+    ILogger<SqlBookingLifecycleService> logger, BookingNotifications? notifications = null) : IBookingLifecycleService
 {
     private const string RecordDeposit = "RecordDeposit";
     private const string CheckIn = "CheckInBooking";
@@ -94,7 +94,7 @@ internal sealed partial class SqlBookingLifecycleService(ManagementStore store, 
     {
         for (var retry = 0; ; retry++)
         {
-            var commitStarted = false;
+            ScheduleChange? committing = null;
             try
             {
                 var result = await WithBookingAsync(request.BookingId, scope, async (db, actor, booking) =>
@@ -107,16 +107,23 @@ internal sealed partial class SqlBookingLifecycleService(ManagementStore store, 
                     return settlement is null
                         ? await ApplyAsync(db, actor, booking, request, scope, action, deposit, ct)
                         : await ApplySettlementAsync(db, actor, booking, scope, action, settlement, clock.Now, store, ct);
-                }, () => commitStarted = true, ct, transfer: (settlement?.Method ?? deposit?.Method) == PaymentMethod.BankTransfer);
+                }, change => committing = change, ct, transfer: (settlement?.Method ?? deposit?.Method) == PaymentMethod.BankTransfer);
+                if (committing is not null && result?.IsSuccess == true && notifications is not null)
+                    await notifications.PublishAsync([committing]);
                 if (result is not null)
                     return result;
             }
-            catch (Exception error) when (commitStarted &&
+            catch (Exception error) when (committing is not null &&
                 (BookingSqlFailures.IsUncertainCommit(error) || error is OperationCanceledException))
             {
-                if (ct.IsCancellationRequested)
+                if (ct.IsCancellationRequested && notifications is null)
                     ct.ThrowIfCancellationRequested();
-                return await RecoverAsync(request.BookingId, scope, ct);
+                using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var recovered = await RecoverAsync(request.BookingId, scope, ct.IsCancellationRequested ? recovery.Token : ct);
+                if (recovered.IsSuccess && notifications is not null)
+                    await notifications.PublishAsync([committing]);
+                ct.ThrowIfCancellationRequested();
+                return recovered;
             }
             catch (DbUpdateConcurrencyException) when (!ct.IsCancellationRequested)
             {
@@ -165,7 +172,7 @@ internal sealed partial class SqlBookingLifecycleService(ManagementStore store, 
     }
 
     private async Task<Result<BookingLifecycleResult>?> WithBookingAsync(int id, ReceiptScope scope,
-        Func<AppDbContext, User, Booking, Task<Result<BookingLifecycleResult>>> work, Action? markCommit, CancellationToken ct,
+        Func<AppDbContext, User, Booking, Task<Result<BookingLifecycleResult>>> work, Action<ScheduleChange>? markCommit, CancellationToken ct,
         bool transfer = false)
     {
         if (current.Identity is not { Role: Role.Admin or Role.Manager or Role.Staff } identity ||
@@ -202,7 +209,7 @@ internal sealed partial class SqlBookingLifecycleService(ManagementStore store, 
         var result = await work(db, actor, booking);
         if (markCommit is not null && result.Data is { IsReplay: false })
         {
-            markCommit();
+            markCommit(new(candidate.BranchId, DateOnly.FromDateTime(booking.StartTime)));
             await transaction.CommitAsync(ct);
         }
         return result;

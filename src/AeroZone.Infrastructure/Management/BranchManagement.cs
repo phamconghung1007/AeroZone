@@ -80,7 +80,7 @@ internal sealed class BranchManagement(ManagementStore store) : IBranchManagemen
                 await db.SaveChangesAsync(ct);
             store.Record(db, actor, auditAction, row.Id, correlation, before, Snapshot(row));
             return Result<int>.Ok(row.Id);
-        }, ct);
+        }, ct, scheduleChange: branch => new(branch, null));
     }
 
     public Task<Result<int>> SetActiveAsync(int id, bool active, byte[] version, Guid correlation, CancellationToken ct)
@@ -102,7 +102,7 @@ internal sealed class BranchManagement(ManagementStore store) : IBranchManagemen
             row.IsActive = active;
             store.Record(db, actor, action, id, correlation, before, Snapshot(row));
             return Result<int>.Ok(id);
-        }, ct);
+        }, ct, scheduleChange: branch => new(branch, null));
     }
 
     public Task<Result<int>> SetBankAsync(int id, BranchBankInput input, byte[] version, Guid correlation, CancellationToken ct)

@@ -51,6 +51,11 @@ internal static class AuthenticationSetup
             var redirectToLogin = options.Events.OnRedirectToLogin;
             options.Events.OnRedirectToLogin = context =>
             {
+                if (context.Request.Path.StartsWithSegments("/hubs/schedule"))
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return Task.CompletedTask;
+                }
                 if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<BookingJsonAttribute>() is not null)
                     return BookingJsonAttribute.RejectAsync(context.HttpContext, 401, new("AUTH_REQUIRED", "Vui lòng đăng nhập lại."));
                 if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<ScheduleJsonAttribute>() is not null)
@@ -59,6 +64,11 @@ internal static class AuthenticationSetup
             };
             options.Events.OnRedirectToAccessDenied = context =>
             {
+                if (context.Request.Path.StartsWithSegments("/hubs/schedule"))
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return Task.CompletedTask;
+                }
                 if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<BookingJsonAttribute>() is not null)
                     return BookingJsonAttribute.RejectAsync(context.HttpContext, 403, new("BKG_FORBIDDEN", "Bạn không có quyền thực hiện thao tác này."));
                 if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<ScheduleJsonAttribute>() is not null)

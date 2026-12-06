@@ -9,13 +9,17 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
-var maintenance = args.Any(arg => arg is "--seed-only" or "--verify" or "--fixtures");
+if (args is ["--verify-aspnet-runtime"])
+    return AspNetRuntime.Verify(Console.Out) ? 0 : 2;
+
+var otpMaintenance = args is ["--otp-maintenance"];
+var maintenance = otpMaintenance || args.Any(arg => arg is "--seed-only" or "--verify" or "--fixtures");
 var builder = WebApplication.CreateBuilder(maintenance ? [] : args);
 // The request URL on an OIDC callback contains a one-time authorization code.
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 
 builder.Services.AddControllersWithViews(options => options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute()));
-builder.Services.AddInfrastructure(builder.Configuration, maintenance);
+builder.Services.AddInfrastructure(builder.Configuration, maintenance, otpMaintenance);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IClock, VietnamClock>();
 builder.Services.AddHttpContextAccessor();
@@ -44,6 +48,11 @@ if (!maintenance)
         Console.Error.WriteLine($"AeroZone startup configuration rejected: {error.Message}");
         return 2;
     }
+    if (!AspNetRuntime.Verify(Console.Out))
+        return 2;
+    builder.Services.AddSignalR();
+    builder.Services.AddSingleton<IBookingNotifier, SignalRBookingNotifier>();
+    builder.Services.AddHostedService<BookingMaintenanceWorker>();
     builder.Services.AddHealthChecks().AddCheck<SqlReadinessCheck>(
         "sql", tags: ["ready"], timeout: TimeSpan.FromSeconds(5));
 }
@@ -53,21 +62,30 @@ var app = builder.Build();
 if (maintenance)
 {
     await using (app)
-        return await DatabaseCommand.RunAsync(args, app);
+        return otpMaintenance ? await OtpMaintenanceCommand.RunAsync(app) : await DatabaseCommand.RunAsync(args, app);
 }
 
 if (!app.Environment.IsDevelopment())
     app.UseHsts();
 
+var publicOrigin = AuthenticationSetup.PublicOrigin(app.Configuration);
+var websocketOrigin = new UriBuilder(publicOrigin) { Scheme = "wss" }.Uri.GetLeftPart(UriPartial.Authority);
 app.Use(async (context, next) =>
 {
     var headers = context.Response.Headers;
-    headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+    headers["Content-Security-Policy"] = $"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' {websocketOrigin}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
     headers.XContentTypeOptions = "nosniff";
     headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
     headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
 
     var path = context.Request.Path;
+    if (path.StartsWithSegments("/hubs/schedule") && context.Request.Headers.TryGetValue("Origin", out var originHeader) &&
+        (originHeader.Count != 1 || !string.Equals(originHeader[0], publicOrigin.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase)))
+    {
+        headers.CacheControl = "no-store";
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
     var publicHttp = path == "/" || path == "/health/live" || path == "/health/ready" || path.StartsWithSegments("/css") || path.StartsWithSegments("/js");
     if (!context.Request.IsHttps && !publicHttp)
     {
@@ -125,6 +143,11 @@ app.Use((context, next) =>
 app.UseAuthorization();
 app.UseRateLimiter();
 app.MapControllers();
+app.MapHub<ScheduleHub>("/hubs/schedule", options =>
+{
+    options.CloseOnAuthenticationExpiration = true;
+    options.AllowStatefulReconnects = false;
+});
 app.MapMethods("/signin-google", ["GET", "POST"], () => Results.NotFound())
     .AllowAnonymous().RequireRateLimiting("google-callback");
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();

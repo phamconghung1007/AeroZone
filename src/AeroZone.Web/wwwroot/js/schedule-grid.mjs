@@ -151,6 +151,7 @@ export function mountSchedule(root) {
         grid.replaceChildren(fragment);
         scroll.hidden = false;
         updateFocus(firstTarget(), restoreFocus && document.activeElement === refresh);
+        clearInterval(clockTimer);
         clockTimer = setInterval(markPast, 1000);
     }
 
@@ -176,12 +177,16 @@ export function mountSchedule(root) {
         login.hidden = true;
     }
 
-    function refreshSchedule() {
-        if (lifecycle.pending()) return;
+    function refreshSchedule(preservePanel = false) {
+        const background = preservePanel === true;
+        if (!background && lifecycle.pending()) return;
         const formOpen = dialog.open && dialog.classList.contains("counter-booking");
-        const restoreFocus = !formOpen && (grid.contains(document.activeElement) || dialog.open);
+        const restoreFocus = !formOpen && (grid.contains(document.activeElement) || !background && dialog.open);
         if (restoreFocus) refresh.focus();
-        if (formOpen) {
+        if (background) {
+            error.hidden = true;
+            login.hidden = true;
+        } else if (formOpen) {
             clearGrid();
             error.hidden = true;
             login.hidden = true;
@@ -205,8 +210,10 @@ export function mountSchedule(root) {
                 render(result, columns, restoreFocus);
             },
             problem => {
-                if (problem?.status === 401 || problem?.status === 403)
+                if (problem?.status === 401 || problem?.status === 403) {
+                    reset();
                     root.dispatchEvent(new CustomEvent("aerozone:schedule-denied", { detail: problem.status }));
+                } else if (background && problem?.status === 404) clearGrid();
                 scroll.setAttribute("aria-busy", "false");
                 message.textContent = "";
                 error.hidden = false;
@@ -359,6 +366,7 @@ export function mountSchedule(root) {
     find("schedule-today").addEventListener("click", () => changeDate(currentDate()));
     refresh.addEventListener("click", refreshSchedule);
     root.addEventListener("aerozone:schedule-invalidate", refreshSchedule);
+    root.addEventListener("aerozone:schedule-live-refresh", () => refreshSchedule(true));
     root.addEventListener("aerozone:cancelled", event => {
         const notice = find("booking-notice");
         notice.textContent = event.detail.refundId ? "Đã hủy đơn. Yêu cầu hoàn đang chờ duyệt." : "Đã hủy đơn.";

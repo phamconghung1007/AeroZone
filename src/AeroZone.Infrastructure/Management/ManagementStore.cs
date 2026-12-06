@@ -5,6 +5,7 @@ using AeroZone.Application.Abstractions;
 using AeroZone.Application.Common;
 using AeroZone.Domain;
 using AeroZone.Domain.Entities;
+using AeroZone.Infrastructure.Bookings;
 using AeroZone.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -12,7 +13,8 @@ using static AeroZone.Infrastructure.Security.SqlAuthenticationService;
 
 namespace AeroZone.Infrastructure.Management;
 
-internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, ICurrentUser current, IClock clock) : IManagementFailureAudit
+internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, ICurrentUser current, IClock clock,
+    BookingNotifications? notifications = null) : IManagementFailureAudit
 {
     internal static readonly Error Forbidden = new("MANAGE_FORBIDDEN", "Bạn không có quyền trong phạm vi này.");
     internal static readonly Error Invalid = new("MANAGE_INVALID", "Dữ liệu biểu mẫu không hợp lệ.");
@@ -35,8 +37,16 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
         return IsAllowed(actor, adminOnly, additionalRole, now) ? actor : null;
     }
 
+    internal async Task<User?> ReadOperationsActorAsync(AppDbContext db, CurrentUserIdentity identity, string stamp, CancellationToken ct)
+    {
+        var actor = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == identity.Id, ct);
+        return IsAllowed(actor, identity, stamp, false, Role.Staff) ? actor : null;
+    }
+
     private bool IsAllowed(User? actor, bool adminOnly, Role? additionalRole = null, DateTime? now = null) =>
-        current.Identity is { } identity && current.SecurityStamp is { } stamp &&
+        current.Identity is { } identity && current.SecurityStamp is { } stamp && IsAllowed(actor, identity, stamp, adminOnly, additionalRole, now);
+
+    private bool IsAllowed(User? actor, CurrentUserIdentity identity, string stamp, bool adminOnly, Role? additionalRole = null, DateTime? now = null) =>
         actor is { IsActive: true, MustChangePassword: false } &&
         actor.Id == identity.Id && actor.Username == identity.Username && actor.Role == identity.Role && actor.BranchId == identity.BranchId &&
         actor.SecurityStamp == stamp && actor.LockoutEnd.GetValueOrDefault() <= (now ?? Now) &&
@@ -70,7 +80,8 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
     internal async Task<Result<T>> ChangeAsync<T>(string action, int? target, Guid correlation, bool adminOnly,
         IEnumerable<string> leadingLocks, int? targetUserId, Func<AppDbContext, User, User?, Task<Result<T>>> useCase,
         CancellationToken ct, Role? additionalRole = null, string? sharedConfiguration = null,
-        IsolationLevel isolation = IsolationLevel.ReadCommitted, bool handleWriteFailure = false)
+        IsolationLevel isolation = IsolationLevel.ReadCommitted, bool handleWriteFailure = false,
+        Func<T, ScheduleChange?>? scheduleChange = null)
     {
         User? auditActor = null;
         Result<T> result;
@@ -111,6 +122,8 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
         {
             result = Result<T>.Fail(WriteUnavailable);
         }
+        if (notifications is not null && result.IsSuccess && scheduleChange?.Invoke(result.Data!) is { } change)
+            await notifications.PublishAsync([change]);
         if (!result.IsSuccess)
         {
             await using var db = await OpenAsync(ct);

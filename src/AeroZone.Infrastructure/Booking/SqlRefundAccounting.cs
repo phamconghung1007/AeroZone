@@ -39,7 +39,7 @@ internal sealed partial class SqlBookingReversals
                 if (!ManagementStore.SameVersion(funds.Version, version))
                     return Result<ReversalReceipt>.Fail(Stale);
                 var limit = funds.Booking is { } booking
-                    ? DirectBookingLimit(actor.Role, booking.Status, funds.Balance!, MandatoryShortfall(booking, funds.Balance!))
+                    ? DirectBookingLimit(actor.Role, booking.Status, funds.Balance!, await MandatoryShortfallAsync(db, booking, funds.Balance!, ct))
                     : funds.Available;
                 if (request.Amount > limit)
                     return Result<ReversalReceipt>.Fail(Exceeds);
@@ -112,7 +112,8 @@ internal sealed partial class SqlBookingReversals
                     refund.ResolutionNote = reason;
                     if (funds.Booking is { } booking && funds.Balance is { } balance)
                     {
-                        var shortfall = MandatoryShortfall(booking, balance with { ReservedRefund = balance.ReservedRefund - refund.Amount });
+                        var shortfall = await MandatoryShortfallAsync(db, booking,
+                            balance with { ReservedRefund = balance.ReservedRefund - refund.Amount }, ct);
                         if (shortfall > 0)
                             replacement = AddRefund(db, location.Source, shortfall, "Thay thế nghĩa vụ hoàn theo chính sách", actor.Id, now);
                     }
@@ -236,7 +237,7 @@ internal sealed partial class SqlBookingReversals
         return Result<RefundAccount>.Ok(new(null, bank, null, reserved, available, bank.RowVersion));
     }
 
-    private static async Task<(BookingDepositBalance Balance, decimal Paid)> BookingBalanceAsync(AppDbContext db, Booking booking,
+    internal static async Task<(BookingDepositBalance Balance, decimal Paid)> BookingBalanceAsync(AppDbContext db, Booking booking,
         CancellationToken ct)
     {
         var payments = db.Payments.AsNoTracking().Where(x => x.BookingId == booking.Id);
@@ -252,10 +253,18 @@ internal sealed partial class SqlBookingReversals
         return (new(booking.FinalAmount, booking.DepositAmount, booking.PaidAmount, reserved), paid);
     }
 
-    private static decimal MandatoryShortfall(Booking booking, BookingDepositBalance balance)
+    private static async Task<decimal> MandatoryShortfallAsync(AppDbContext db, Booking booking, BookingDepositBalance balance,
+        CancellationToken ct)
     {
+        // Online hard expiry can precede Start. The worker's atomic System audit distinguishes it from voluntary cancellation.
+        var entityId = booking.Id.ToString(CultureInfo.InvariantCulture);
+        var earlyExpiry = booking.Status == BookingStatus.Cancelled && booking.Channel == BookingChannel.Online &&
+            booking.CancelledAt < booking.StartTime && await db.AuditLogs.AnyAsync(x => x.EntityType == "Booking" &&
+                x.EntityId == entityId && x.Action == SqlBookingMaintenance.ExpiryAction && x.ActorRole == "System" &&
+                x.UserId == null && x.CreatedAt == booking.CancelledAt && x.Outcome == AuditOutcome.Succeeded, ct);
         var termination = booking.Status switch
         {
+            BookingStatus.Cancelled when earlyExpiry => BookingTermination.DepositExpired,
             BookingStatus.Cancelled when booking.CancelledAt < booking.StartTime => BookingTermination.Voluntary,
             BookingStatus.Cancelled when booking.CancelledAt >= booking.StartTime => BookingTermination.DepositExpired,
             BookingStatus.NoShow => BookingTermination.NoShow,
@@ -274,7 +283,7 @@ internal sealed partial class SqlBookingReversals
     private static IQueryable<RefundRequest> OpenRefunds(IQueryable<RefundRequest> rows) =>
         rows.Where(x => x.Status == RefundStatus.Pending || x.Status == RefundStatus.Approved);
 
-    private static RefundRequest AddRefund(AppDbContext db, RefundSource source, decimal amount, string reason, int actorId, DateTime now)
+    internal static RefundRequest AddRefund(AppDbContext db, RefundSource source, decimal amount, string reason, int? actorId, DateTime now)
     {
         var refund = new RefundRequest
         {

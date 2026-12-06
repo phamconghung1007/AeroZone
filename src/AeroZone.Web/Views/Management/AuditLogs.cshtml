@@ -1,0 +1,59 @@
+@using System.Globalization
+@using AeroZone.Domain
+@model AeroZone.Web.Controllers.AuditListPage
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Nhật ký hoạt động";
+    var filter = Model.Filter;
+    string? Date(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    string PageLink(int page) => "/manage/audit-logs" + Microsoft.AspNetCore.Http.QueryString.Create(new Dictionary<string, string?>
+    {
+        ["from"] = Date(filter.From), ["through"] = Date(filter.Through), ["actor"] = filter.Actor, ["actorRole"] = filter.ActorRole,
+        ["branchId"] = filter.BranchId?.ToString(CultureInfo.InvariantCulture), ["action"] = filter.Action,
+        ["outcome"] = filter.Outcome?.ToString(), ["correlationId"] = filter.CorrelationId, ["entityId"] = filter.EntityId,
+        ["page"] = page.ToString(CultureInfo.InvariantCulture)
+    }.Where(entry => entry.Value is not null));
+}
+<section class="panel">
+    <form method="get" action="/manage/audit-logs" class="filters">
+        <label>Từ ngày <input name="from" type="date" value="@Date(filter.From)"></label>
+        <label>Đến hết ngày <input name="through" type="date" value="@Date(filter.Through)"></label>
+        <label>Tên đăng nhập <input name="actor" maxlength="30" value="@filter.Actor"></label>
+        <label>Vai trò <select name="actorRole">
+            <option value="">Tất cả</option>
+            @foreach (var role in new[] { "Admin", "Manager", "Staff", "Customer", "System", "Guest" })
+            { <option value="@role" selected="@(filter.ActorRole == role)">@(role == "System" ? "Hệ thống" : role)</option> }
+        </select></label>
+        <label>Mã chi nhánh <input name="branchId" type="number" min="1" value="@filter.BranchId"></label>
+        <label>Hành động <input name="action" maxlength="80" value="@filter.Action"></label>
+        <label>Kết quả <select name="outcome">
+            <option value="">Tất cả</option>
+            @foreach (var outcome in Enum.GetValues<AuditOutcome>())
+            { <option value="@outcome" selected="@(filter.Outcome == outcome)">@outcome</option> }
+        </select></label>
+        <label>Mã đối chiếu <input name="correlationId" maxlength="64" value="@filter.CorrelationId"></label>
+        <label>Mã đối tượng <input name="entityId" maxlength="80" value="@filter.EntityId"></label>
+        <button type="submit">Lọc</button>
+    </form>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Kết quả nhật ký">
+        <table>
+            <thead><tr><th scope="col">Thời điểm</th><th scope="col">Người thực hiện</th><th scope="col">Chi nhánh</th><th scope="col">Hành động</th><th scope="col">Kết quả</th></tr></thead>
+            <tbody>
+            @foreach (var row in Model.Data.Rows)
+            {
+                <tr>
+                    <td>@row.CreatedAt.ToString("dd/MM/yyyy HH:mm:ss", CultureInfo.InvariantCulture)</td>
+                    <td>@(row.ActorRole == "System" ? "Hệ thống" : row.Actor) · @row.ActorRole</td><td>@row.BranchId</td>
+                    <td><a href="/manage/audit-logs/@row.Id.ToString(CultureInfo.InvariantCulture)">@row.Action</a></td><td>@row.Outcome</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+    @if (Model.Data.Total == 0) { <p>Không có bản ghi phù hợp.</p> }
+    <nav class="actions" aria-label="Trang kết quả">
+        @if (Model.Data.Page > 1) { <a href="@PageLink(Model.Data.Page - 1)">Trang trước</a> }
+        <span>Trang @Model.Data.Page / @Model.Data.Pages</span>
+        @if (Model.Data.Page < Model.Data.Pages) { <a href="@PageLink(Model.Data.Page + 1)">Trang sau</a> }
+    </nav>
+</section>

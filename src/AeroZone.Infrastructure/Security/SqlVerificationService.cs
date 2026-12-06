@@ -13,7 +13,7 @@ internal sealed class SqlVerificationService(IDbContextFactory<AppDbContext> con
 {
     internal static readonly Error Invalid = new("OTP_INVALID", "Mã xác minh không hợp lệ hoặc đã hết hạn.");
     private static readonly Error Unavailable = new("OTP_UNAVAILABLE", "Chưa thể gửi mã. Vui lòng thử lại sau.");
-    private const int LeaseSeconds = 20;
+    internal const int LeaseSeconds = 20;
     private const int CooldownSeconds = 30;
     private const int LifetimeMinutes = 15;
     private const int FailedAttemptsPerHour = 10;
@@ -135,8 +135,8 @@ internal sealed class SqlVerificationService(IDbContextFactory<AppDbContext> con
         await LockAsync(db, Keys(scope), ct);
         var now = Now;
         var related = Scoped(db, scope);
-        var item = await related.SingleAsync(x => x.Id == reservation, ct);
-        if (item.SentAt is not null || item.InvalidatedAt is not null)
+        var item = await related.SingleOrDefaultAsync(x => x.Id == reservation, ct);
+        if (item is null || item.SentAt is not null || item.InvalidatedAt is not null)
             return Result<VerificationDelivery>.Fail(Unavailable);
         if (outcome != DeliveryStatus.Accepted || now < item.CreatedAt || now >= item.CreatedAt.AddSeconds(LeaseSeconds) ||
             await related.AnyAsync(x => x.Id > reservation || x.ConsumedAt != null, ct))
@@ -239,12 +239,16 @@ internal sealed class SqlVerificationService(IDbContextFactory<AppDbContext> con
     private static string Operation(VerificationScope scope) => OtpCryptography.Hash("operation", scope.Operation,
         scope.Purpose.ToString(), scope.Channel.ToString(), scope.Destination, Flow(scope),
         scope.UserId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", scope.OwnerStamp ?? "");
-    private static IEnumerable<string> Keys(VerificationScope scope)
+    private static IEnumerable<string> Keys(VerificationScope scope) =>
+        Keys(scope.Destination, scope.Channel, scope.Purpose, Flow(scope), scope.UserId);
+
+    internal static IEnumerable<string> Keys(string destination, VerificationChannel channel, VerificationPurpose purpose,
+        string flowHash, int? user)
     {
-        yield return IdentityKey(scope.Channel == VerificationChannel.Email ? "Email" : "Phone", scope.Destination);
-        yield return IdentityKey("OtpDestination", OtpCryptography.Hash(scope.Channel.ToString(), scope.Purpose.ToString(), scope.Destination));
-        yield return IdentityKey("OtpFlow", Flow(scope));
-        if (scope.UserId is int userId)
+        yield return IdentityKey(channel == VerificationChannel.Email ? "Email" : "Phone", destination);
+        yield return IdentityKey("OtpDestination", OtpCryptography.Hash(channel.ToString(), purpose.ToString(), destination));
+        yield return IdentityKey("OtpFlow", flowHash);
+        if (user is int userId)
             yield return IdentityKey("OtpUser", userId.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 

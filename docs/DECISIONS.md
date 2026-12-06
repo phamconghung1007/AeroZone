@@ -47,6 +47,12 @@ Ngày 05/12/2026, chủ dự án phê duyệt dùng SQL Server 2022 Developer CU
 
 ## Quy tắc chi tiết v2.3 (normative)
 
+### Bản vá runtime SignalR AZ-020 — chủ dự án phê duyệt ngày 06/12/2026
+
+Chủ dự án phê duyệt ASP.NET Core `8.0.34` để xử lý [CVE-2026-114146](https://github.com/dotnet/aspnetcore/security/advisories/GHSA-67wp-ghc2-fw2g), sau đó phê duyệt rõ cặp chính thức với Microsoft.NETCore.App `8.0.34` do shared framework yêu cầu CLR tương ứng. Áp dụng cùng cặp cho Web, MVC test host, Chrome/Kestrel, Docker và GitHub Actions. Cổng startup kiểm assembly thực nạp và phiên bản CLR trước khi mở Hub. SDK `8.0.424`, EF Core `8.0.30`, Node `24.22.3`, `net8.0`, SQL Server và schema giữ các pin hiện tại. Phạm vi sử dụng là PRN212/demo cô lập.
+
+Cổng local từ chối cặp `8.0.30` với exit code 2. Web local, MVC test host, Kestrel trong phép thử Chrome và Docker Web đều nạp CLR và assembly SignalR từ shared framework `8.0.34`. SHA-512 của hai archive Windows và Linux khớp nguồn Microsoft. Manifest image MCR và digest `linux/amd64` đã được đối chiếu với README. GitHub Actions có bước kiểm checksum và phiên bản thực nạp, chờ xác minh trên runner sau lần push được duyệt. [Bản phát hành Microsoft 8.0.34](https://github.com/dotnet/core/blob/main/release-notes/8.0/8.0.34/8.0.34.md)
+
 ### Bổ sung AZ-019 cho UC-14/15 và BR-18/19 — chủ dự án phê duyệt
 
 - Chặn trùng chuỗi khi cùng sân, thứ, phút bắt đầu và phút kết thúc, khoảng ngày hiệu lực giao nhau, lịch hiện có active và chưa qua `EndDate` theo ngày Việt Nam. Khung giờ giao một phần kiểm overlap và Gap Rule trên từng booking. Không tự đổi `IsActive` của lịch hết hạn. Booking hiện có vẫn được kiểm occupancy theo trạng thái riêng.

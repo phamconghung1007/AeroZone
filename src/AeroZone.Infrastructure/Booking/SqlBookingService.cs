@@ -16,7 +16,8 @@ using static AeroZone.Infrastructure.Security.SqlAuthenticationService;
 namespace AeroZone.Infrastructure.Bookings;
 
 internal sealed partial class SqlBookingService(ManagementStore store, ICurrentUser current, IClock clock,
-    ExactPhoneSelectionProofs selectionProofs, ILogger<SqlBookingService>? logger = null) : IBookingService, IWalkInService
+    ExactPhoneSelectionProofs selectionProofs, ILogger<SqlBookingService>? logger = null, BookingNotifications? notifications = null)
+    : IBookingService, IWalkInService
 {
     private const string Action = "Booking.Created";
     private static readonly Error Concurrency = new("BKG_CONCURRENCY", "Khung giờ vừa thay đổi. Vui lòng kiểm tra lại.");
@@ -113,16 +114,27 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
                 var commitStarted = false;
                 try
                 {
-                    return await AttemptAsync(snapshot, () => commitStarted = true);
+                    var written = await AttemptAsync(snapshot, () => commitStarted = true);
+                    if (commitStarted && written.Data is { } created)
+                        await PublishAsync(created);
+                    return written;
                 }
-                catch (Exception error) when (!ct.IsCancellationRequested && commitStarted && BookingSqlFailures.IsUncertainCommit(error))
+                catch (Exception error) when (commitStarted &&
+                    (BookingSqlFailures.IsUncertainCommit(error) || error is OperationCanceledException))
                 {
+                    if (ct.IsCancellationRequested && notifications is null)
+                        ct.ThrowIfCancellationRequested();
                     logger?.LogWarning("Booking commit acknowledgement was not confirmed. Looking for the durable receipt.");
-                    return await RecoverAsync(snapshot);
+                    using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    var recovered = await RecoverAsync(snapshot, ct.IsCancellationRequested ? recovery.Token : ct);
+                    if (recovered.Data is { } created)
+                        await PublishAsync(created);
+                    ct.ThrowIfCancellationRequested();
+                    return recovered;
                 }
                 catch (Exception error) when (!ct.IsCancellationRequested && BookingSqlFailures.IsReceiptDuplicate(error))
                 {
-                    return await RecoverAsync(snapshot);
+                    return await RecoverAsync(snapshot, ct);
                 }
                 catch (Exception error) when (!ct.IsCancellationRequested && BookingSqlFailures.IsDatabaseFailure(error))
                 {
@@ -134,6 +146,9 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
                     await Task.Delay(BookingSqlFailures.Backoff(retry), ct);
                 }
             }
+
+            Task PublishAsync(CreatedBooking created) => notifications?.PublishAsync(
+                [new(created.Snapshot.Court.BranchId, DateOnly.FromDateTime(created.Snapshot.Quote.Times.Start))]) ?? Task.CompletedTask;
 
             async Task<Result<CreatedBooking>> AttemptAsync(BookingContact data, Action markCommit)
             {
@@ -175,37 +190,37 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
                 return created;
             }
 
-            async Task<Result<CreatedBooking>> RecoverAsync(BookingContact data)
+            async Task<Result<CreatedBooking>> RecoverAsync(BookingContact data, CancellationToken recoveryToken)
             {
                 for (var retry = 0; ; retry++)
                 {
-                    ct.ThrowIfCancellationRequested();
+                    recoveryToken.ThrowIfCancellationRequested();
                     try
                     {
                         var identity = current.Identity;
                         if (!AllowedChannel(identity, channel))
                             return Result<CreatedBooking>.Fail(Forbidden);
-                        await using var db = await store.OpenAsync(ct);
-                        var customerId = await CandidateCustomerAsync(db, identity!.Id, selection, channel, ct, walkIn);
+                        await using var db = await store.OpenAsync(recoveryToken);
+                        var customerId = await CandidateCustomerAsync(db, identity!.Id, selection, channel, recoveryToken, walkIn);
                         if (customerId is null)
                             return Result<CreatedBooking>.Fail(Forbidden);
                         var scope = Scope(identity.Id, customerId.Value, data);
                         var hash = scope.Hash;
                         if (!string.Equals(expectedHash, hash, StringComparison.Ordinal))
                             return Result<CreatedBooking>.Fail(Forbidden);
-                        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-                        await LockAsync(db, [scope.Resource], ct);
-                        await LockAsync(db, [ManagementStore.Resource("User", identity.Id)], ct);
-                        var actor = await ActorAsync(store, db, channel, LocalSecond(clock.Now), ct);
+                        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, recoveryToken);
+                        await LockAsync(db, [scope.Resource], recoveryToken);
+                        await LockAsync(db, [ManagementStore.Resource("User", identity.Id)], recoveryToken);
+                        var actor = await ActorAsync(store, db, channel, LocalSecond(clock.Now), recoveryToken);
                         if (actor is null || actor.Id != identity.Id)
                             return Result<CreatedBooking>.Fail(Forbidden);
-                        return await FindAsync(db, actor, scope, ct) ?? Result<CreatedBooking>.Fail(OutcomeUnknown);
+                        return await FindAsync(db, actor, scope, recoveryToken) ?? Result<CreatedBooking>.Fail(OutcomeUnknown);
                     }
-                    catch (Exception error) when (!ct.IsCancellationRequested && BookingSqlFailures.IsDatabaseFailure(error))
+                    catch (Exception error) when (!recoveryToken.IsCancellationRequested && BookingSqlFailures.IsDatabaseFailure(error))
                     {
                         if (!BookingSqlFailures.IsTransient(error) || retry == BookingSqlFailures.MaximumRecoveryRetries)
                             return Result<CreatedBooking>.Fail(OutcomeUnknown);
-                        await Task.Delay(BookingSqlFailures.Backoff(retry), ct);
+                        await Task.Delay(BookingSqlFailures.Backoff(retry), recoveryToken);
                     }
                 }
             }

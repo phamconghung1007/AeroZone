@@ -788,6 +788,12 @@ Quy tắc chung: Manager không tạo/sửa/khóa Admin hoặc Manager khác; kh
 
 ## 11. Ma trận truy vết yêu cầu (RTM)
 
+| Phạm vi AZ-020 | Yêu cầu | Kiểm thử |
+|---|---|---|
+| Worker quá hạn và NoShow, ledger, khả năng khởi động lại | UC-29/30, BR-22/23, FR-SYS-02/03, FR-LIF-06, R1/R2/R3, NFR-REL-04/05, phần UAT-04/22 | `HardDeadlineStartAndGraceBoundariesAreDistinct`, `OnlineHardExpiryReleasesSlotAndCreatesOnlyMissingRefund`, `OnlineStoredGraceExpiresAtHAndNoShowAtEnd`, `FixedExpiryAndNoShowKeepParentAndHistoricalPayments`, `WorkerSerializesAgainstLifecycleAtSqlLock`, `WorkerSerializesAgainstCancellationAtSqlLock`, `WorkerRollbackAndLostCommitAreSafeAndPublishOnce`, `WorkerCancellationBeforeAndAfterCommitPreservesAtomicEffects`, `WorkerStartupHonorsConfigurationAndRestartDoesNotRepeat`, `WorkerDrainsMoreThanOneBatchAtStartupPastMalformedCandidate`. |
+| SignalR, quyền chi nhánh và khôi phục kết nối | FR-SCH-08, phần realtime của UAT-01/02 | `MvcHostUsesPatchedSharedSignalRAssemblies`, `HubRevalidatesScopeSwitchesBranchesAndIsolatesSignals`, `schedule-live.test.mjs`, Chrome HTTPS qua `ProjectsCommittedDayAndContactFinancialSnapshots` với `AEROZONE_SCHEDULE_BROWSER=1` hoặc `AEROZONE_WORKER_BROWSER=1`. |
+| Audit Admin và bảo trì OTP | UC-31, FR-SYS-01 và Audit UI, R5, FR-AUTH-14…17, BR-26/27, DB §2.19 | `AuditUiFiltersPagesAndRedactsBigintDetails`, `DedicatedPrincipalClosesLeasesAndRetainsLatestTimestamp`, `OtpCleanupDuringProviderCallbackPreservesIssuedCodeAndQuota`, `OtpCleanupSerializesWithResendAndConsumeOnSqlLocks`, các ca quota hiện hành AZ-007. |
+
 | Phạm vi AZ-019 | Yêu cầu | Kiểm thử |
 |---|---|---|
 | Nhận sân nhanh, khách thường và khách lẻ | UC-13, FR-BKG-06, BR-03/04/05/07–11, phần nhận sân/liên hệ của UAT-38 | `WalkInCreatesCheckedInAndReplaysAfterTimeMoves`, `WalkInAnonymousSingletonHasNoDiscountOrPoints`, `WalkInChecksElapsedOccupancyAndFreshTimeAfterSequenceWait`. |

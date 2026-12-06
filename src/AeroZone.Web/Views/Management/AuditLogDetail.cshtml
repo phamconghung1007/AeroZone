@@ -1,0 +1,22 @@
+@using System.Globalization
+@model AeroZone.Application.Abstractions.AuditDetail
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["Title"] = "Chi tiết nhật ký";
+    var row = Model.Row;
+}
+<section class="panel">
+    <p><a href="/manage/audit-logs">Về danh sách nhật ký</a></p>
+    <dl>
+        <dt>Mã nhật ký</dt><dd>@row.Id.ToString(CultureInfo.InvariantCulture)</dd>
+        <dt>Thời điểm</dt><dd>@row.CreatedAt.ToString("dd/MM/yyyy HH:mm:ss", CultureInfo.InvariantCulture)</dd>
+        <dt>Người thực hiện</dt><dd>@(row.ActorRole == "System" ? "Hệ thống" : row.Actor) · @row.ActorRole</dd>
+        <dt>Chi nhánh</dt><dd>@row.BranchId</dd>
+        <dt>Hành động</dt><dd>@row.Action</dd>
+        <dt>Đối tượng</dt><dd>@row.EntityType @row.EntityId</dd>
+        <dt>Kết quả</dt><dd>@row.Outcome</dd>
+        <dt>Mã đối chiếu</dt><dd>@row.CorrelationId</dd>
+    </dl>
+    @if (Model.Before.Count > 0) { <h2>Trước thay đổi</h2><ul>@foreach (var value in Model.Before) { <li>@value</li> }</ul> }
+    @if (Model.After.Count > 0) { <h2>Sau thay đổi</h2><ul>@foreach (var value in Model.After) { <li>@value</li> }</ul> }
+</section>

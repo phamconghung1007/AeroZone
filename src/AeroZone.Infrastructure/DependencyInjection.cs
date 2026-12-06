@@ -10,10 +10,11 @@ namespace AeroZone.Infrastructure;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration, bool maintenance = false)
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration, bool maintenance = false,
+        bool otpMaintenance = false)
     {
         // The provider can build the model even when no database is configured.
-        var connectionName = maintenance ? "Maintenance" : "Default";
+        var connectionName = otpMaintenance ? "OtpMaintenance" : maintenance ? "Maintenance" : "Default";
         services.AddDbContextFactory<AppDbContext>(options => options.UseSqlServer(configuration.GetConnectionString(connectionName)));
         services.AddSingleton(_ =>
         {
@@ -31,6 +32,7 @@ public static class DependencyInjection
         services.AddScoped<IAccountLifecycle, SqlAccountLifecycle>();
         services.AddScoped<Management.ManagementStore>();
         services.AddScoped<IManagementFailureAudit>(provider => provider.GetRequiredService<Management.ManagementStore>());
+        services.AddScoped<IAuditAdministration, Management.AuditAdministration>();
         services.AddScoped<IBranchManagement, Management.BranchManagement>();
         services.AddScoped<Management.CourtManagement>();
         services.AddScoped<ICourtManagement>(provider => provider.GetRequiredService<Management.CourtManagement>());
@@ -52,14 +54,21 @@ public static class DependencyInjection
         services.AddScoped<IAvailabilityService, Bookings.SqlAvailabilityService>();
         services.AddScoped<Bookings.SqlBookingService>();
         services.AddScoped<IBookingService>(provider => provider.GetRequiredService<Bookings.SqlBookingService>());
+        services.AddSingleton<IBookingNotifier, Bookings.NoBookingNotifier>();
+        services.AddScoped<Bookings.BookingNotifications>();
+        services.AddScoped<IBookingMaintenance, Bookings.SqlBookingMaintenance>();
         services.AddScoped<IWalkInService>(provider => provider.GetRequiredService<Bookings.SqlBookingService>());
         services.AddScoped<IFixedScheduleService, Bookings.SqlFixedScheduleService>();
         services.AddScoped<IBookingLifecycleService, Bookings.SqlBookingLifecycleService>();
         services.AddScoped<IBookingReversalService, Bookings.SqlBookingReversals>();
         services.AddScoped<IInvoiceService, Bookings.SqlBookingReversals>();
-        services.AddScoped<IScheduleService, Bookings.SqlScheduleService>();
+        services.AddScoped<Bookings.SqlScheduleService>();
+        services.AddScoped<IScheduleService>(provider => provider.GetRequiredService<Bookings.SqlScheduleService>());
+        services.AddScoped<IScheduleSubscription>(provider => provider.GetRequiredService<Bookings.SqlScheduleService>());
         services.AddScoped<DatabaseSeeder>();
         services.AddScoped<DatabaseVerifier>();
+        if (otpMaintenance)
+            services.AddScoped<OtpMaintenance>();
         return services;
     }
 }

@@ -5,8 +5,10 @@ using AeroZone.Application.Abstractions;
 using AeroZone.Domain;
 using AeroZone.Domain.Entities;
 using AeroZone.Infrastructure.Persistence;
+using AeroZone.Infrastructure.Security;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -19,6 +21,114 @@ namespace AeroZone.IntegrationTests;
 public sealed class AccountLifecycleSqlTests(SqlServerFixture fixture)
 {
     private const string Password = "Lifecycle9Password";
+
+    [Fact]
+    public Task OtpCleanupDuringProviderCallbackPreservesIssuedCodeAndQuota() => RunAsync(async (db, _, services, clock, inbox) =>
+    {
+        var otp = services.GetRequiredService<IVerificationService>();
+        var accounts = services.GetRequiredService<IAccountLifecycle>();
+        var maintenanceConnection = await fixture.CreateOtpMaintenanceConnectionAsync(db);
+        var maintenance = new OtpMaintenance(new PooledDbContextFactory<AppDbContext>(new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlServer(maintenanceConnection).Options), services.GetRequiredService<IClock>());
+        var scope = Scope("activecleanup@example.invalid");
+        Assert.True((await otp.SendAsync(scope, default)).IsSuccess);
+        var original = inbox.LastCode;
+        clock.Advance(30);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<DeliveryStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        inbox.Deliver = _ => { entered.TrySetResult(); return release.Task; };
+        var sending = otp.SendAsync(scope, default);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            clock.Advance(19);
+            Assert.Equal((0, 0), await maintenance.RunAsync(default));
+            clock.Advance(1);
+            var reservation = await db.VerificationChallenges.AsNoTracking().OrderByDescending(x => x.Id).FirstAsync();
+            await using var held = await db.Database.BeginTransactionAsync();
+            await SqlAuthenticationService.LockAsync(db, SqlVerificationService.Keys(reservation.Destination, reservation.Channel,
+                reservation.Purpose, reservation.FlowHash, reservation.UserId), default);
+            var cleaning = maintenance.RunAsync(default);
+            release.TrySetResult(DeliveryStatus.Accepted);
+            try
+            {
+                await WaitForOtpMaintenanceLocksAsync(db);
+            }
+            finally { await held.RollbackAsync(); }
+            var counts = await cleaning;
+            Assert.InRange(counts.Closed, 0, 1);
+            Assert.Equal(0, counts.Deleted);
+        }
+        finally { release.TrySetResult(DeliveryStatus.Accepted); }
+        Assert.False((await sending).IsSuccess);
+        var rows = await db.VerificationChallenges.AsNoTracking().OrderBy(x => x.Id).ToArrayAsync();
+        Assert.Null(rows[0].InvalidatedAt);
+        Assert.Null(rows[1].SentAt);
+        Assert.NotNull(rows[1].InvalidatedAt);
+        Assert.False((await otp.SendAsync(scope, default)).IsSuccess);
+        Assert.Equal(2, await db.VerificationChallenges.CountAsync());
+        Assert.True((await SignUp(accounts, scope, original)).IsSuccess);
+        Assert.Equal((0, 0), await maintenance.RunAsync(default));
+        Assert.NotNull(await db.VerificationChallenges.Where(x => x.Id == rows[0].Id).Select(x => x.ConsumedAt).SingleAsync());
+    });
+
+    [Fact]
+    public Task OtpCleanupSerializesWithResendAndConsumeOnSqlLocks() => RunAsync(async (db, _, services, clock, inbox) =>
+    {
+        var otp = services.GetRequiredService<IVerificationService>();
+        var accounts = services.GetRequiredService<IAccountLifecycle>();
+        var connection = await fixture.CreateOtpMaintenanceConnectionAsync(db);
+        var appClock = services.GetRequiredService<IClock>();
+        var maintenance = new OtpMaintenance(new PooledDbContextFactory<AppDbContext>(new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlServer(connection).Options), appClock);
+        foreach (var resend in new[] { true, false })
+        {
+            var scope = Scope(resend ? "cleanupresend@example.invalid" : "cleanupconsume@example.invalid");
+            Assert.True((await otp.SendAsync(scope, default)).IsSuccess);
+            var code = inbox.LastCode;
+            var old = new VerificationChallenge
+            {
+                Destination = scope.Destination, Channel = scope.Channel, Purpose = scope.Purpose,
+                FlowHash = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), OperationHash = new string('B', 64),
+                CodeHash = new string('C', 64), KeyVersion = "test", CreatedAt = appClock.Now.DateTime.AddDays(-3),
+                InvalidatedAt = appClock.Now.DateTime.AddDays(-2)
+            };
+            db.VerificationChallenges.Add(old);
+            await db.SaveChangesAsync();
+            clock.Advance(30);
+            await using var hold = await db.Database.BeginTransactionAsync();
+            await SqlAuthenticationService.LockAsync(db, SqlVerificationService.Keys(old.Destination, old.Channel, old.Purpose, old.FlowHash, null), default);
+            var purge = maintenance.RunAsync(default);
+            var operation = VerifyOrResendAsync();
+            try { await WaitForOtpMaintenanceLocksAsync(db); }
+            finally { await hold.RollbackAsync(); }
+            Assert.Equal((0, 1), await purge);
+            Assert.True(await operation);
+            Assert.False(await db.VerificationChallenges.AsNoTracking().AnyAsync(x => x.Id == old.Id));
+            var recent = await db.VerificationChallenges.AsNoTracking().Where(x => x.Destination == scope.Destination).ToArrayAsync();
+            if (resend)
+            {
+                Assert.Equal(2, recent.Length);
+                Assert.Single(recent, x => x.SentAt != null && x.InvalidatedAt == null);
+            }
+            else Assert.NotNull(Assert.Single(recent).ConsumedAt);
+
+            async Task<bool> VerifyOrResendAsync() => resend ? (await otp.SendAsync(scope, default)).IsSuccess :
+                (await SignUp(accounts, scope, code)).IsSuccess;
+        }
+    });
+
+    private static async Task WaitForOtpMaintenanceLocksAsync(AppDbContext db)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var diagnostic = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlServer(db.Database.GetConnectionString()).Options);
+        while (await diagnostic.Database.SqlQueryRaw<int>("""
+            SELECT COUNT(*) AS [Value] FROM sys.dm_tran_locks
+            WHERE resource_database_id = DB_ID() AND resource_type = 'APPLICATION' AND request_status = 'WAIT'
+            """).SingleAsync(deadline.Token) < 2)
+            await Task.Delay(30, deadline.Token);
+    }
 
     [Fact]
     public Task SendResendExpiryBindingAndAttemptBoundaries() => RunAsync(async (db, _, services, clock, inbox) =>

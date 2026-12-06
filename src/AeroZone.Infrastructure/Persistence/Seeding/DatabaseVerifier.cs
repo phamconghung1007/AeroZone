@@ -71,6 +71,7 @@ public sealed partial class DatabaseVerifier(PasswordHasher hasher)
         await VerifySettlementAsync(db, customers, points, cancellationToken);
         await VerifyReversalsAsync(db, cancellationToken);
         await VerifyRecurringBookingsAsync(db, walkIns[0].Id, cancellationToken);
+        await VerifyBookingMaintenanceAsync(db, cancellationToken);
         Require(!await db.BookingPriceDetails.AnyAsync(d => d.IsCurrent &&
             db.Bookings.Any(b => b.Id == d.BookingId && d.Revision != b.PriceRevision), cancellationToken),
             "A current price-detail revision differs from its booking.");

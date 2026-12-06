@@ -16,7 +16,8 @@ using static AeroZone.Infrastructure.Security.SqlAuthenticationService;
 
 namespace AeroZone.Infrastructure.Bookings;
 
-internal sealed partial class SqlBookingReversals(ManagementStore store, ICurrentUser current, IClock clock)
+internal sealed partial class SqlBookingReversals(ManagementStore store, ICurrentUser current, IClock clock,
+    BookingNotifications? notifications = null)
     : IBookingReversalService, IInvoiceService
 {
     internal const string CancelOperation = "CancelBooking";
@@ -126,6 +127,7 @@ internal sealed partial class SqlBookingReversals(ManagementStore store, ICurren
         for (var retry = 0; ; retry++)
         {
             var committing = false;
+            ScheduleChange? impact = null;
             try
             {
                 var result = await WithSourceAsync(target, channel, RequiresManager(operation, target), receipt,
@@ -144,15 +146,28 @@ internal sealed partial class SqlBookingReversals(ManagementStore store, ICurren
                             audit.EntityId = facts.BookingId?.ToString(CultureInfo.InvariantCulture);
                         receipt.AttachResult(audit, facts);
                         await db.SaveChangesAsync(ct);
+                        if (location.BranchId is int branch && facts.BookingId is int id &&
+                            operation is CancelOperation or RequestOperation or RejectOperation or SettleOperation &&
+                            db.Bookings.Local.SingleOrDefault(x => x.Id == id) is { } booking)
+                            impact = new(branch, DateOnly.FromDateTime(booking.StartTime));
                         return Result<ReversalResult>.Ok(new(facts, false));
                     }, () => committing = true, ct);
+                if (committing && result?.IsSuccess == true && impact is not null && notifications is not null)
+                    await notifications.PublishAsync([impact]);
                 if (result is not null)
                     return result;
             }
-            catch (Exception ex) when (committing && !ct.IsCancellationRequested && BookingSqlFailures.IsUncertainCommit(ex) ||
-                                       BookingSqlFailures.IsReceiptDuplicate(ex))
+            catch (Exception ex) when (committing && (BookingSqlFailures.IsUncertainCommit(ex) || ex is OperationCanceledException) ||
+                                       !ct.IsCancellationRequested && BookingSqlFailures.IsReceiptDuplicate(ex))
             {
-                return await RecoverCoreAsync(target, channel, operation, key, hash, ct);
+                if (ct.IsCancellationRequested && (notifications is null || impact is null))
+                    ct.ThrowIfCancellationRequested();
+                using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var recovered = await RecoverCoreAsync(target, channel, operation, key, hash, ct.IsCancellationRequested ? recovery.Token : ct);
+                if (committing && recovered.IsSuccess && impact is not null && notifications is not null)
+                    await notifications.PublishAsync([impact]);
+                ct.ThrowIfCancellationRequested();
+                return recovered;
             }
             catch (Exception ex) when (BookingSqlFailures.IsTransient(ex) || ex is DbUpdateConcurrencyException)
             {

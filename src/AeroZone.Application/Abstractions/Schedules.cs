@@ -10,6 +10,11 @@ public interface IScheduleService
     Task<Result<ScheduleBookingDetail>> ReadBookingAsync(int id, CancellationToken ct);
 }
 
+public interface IScheduleSubscription
+{
+    Task<Result<bool>> CanJoinAsync(CurrentUserIdentity identity, string stamp, int branchId, CancellationToken ct);
+}
+
 public sealed record ScheduleBranchList(IReadOnlyList<BranchChoice> Branches, bool CanSelectBranch);
 public sealed record ScheduleCourt(int Id, string Name, CourtType Type);
 public sealed record ScheduleBooking(int Id, string Code, int CourtId, int StartSlot, int SpanSlots,

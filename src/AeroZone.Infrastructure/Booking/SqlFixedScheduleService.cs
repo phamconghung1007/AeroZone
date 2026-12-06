@@ -16,7 +16,8 @@ using static AeroZone.Infrastructure.Security.SqlAuthenticationService;
 
 namespace AeroZone.Infrastructure.Bookings;
 
-internal sealed partial class SqlFixedScheduleService(ManagementStore store, SqlBookingService bookings, ICurrentUser current, IClock clock)
+internal sealed partial class SqlFixedScheduleService(ManagementStore store, SqlBookingService bookings, ICurrentUser current, IClock clock,
+    BookingNotifications? notifications = null)
     : IFixedScheduleService
 {
     private const string CreateOperation = "CreateFixedSchedule";
@@ -86,7 +87,7 @@ internal sealed partial class SqlFixedScheduleService(ManagementStore store, Sql
         if (dates.Data is not { } times || contact.Data is not { } snapshot || input.Customer.CustomerId <= 0)
             return Task.FromResult(Result<FixedCreated>.Fail(dates.Error ?? contact.Error ?? Invalid));
         var hash = HashPayload(new { input.Slot, input.Customer.CustomerId, Contact = snapshot });
-        return MutateAsync(CreateOperation, key, hash, correlation, null, async (db, actor) =>
+        return MutateAsync(CreateOperation, key, hash, correlation, null, async (db, actor, changes) =>
         {
             var slot = input.Slot;
             var branchId = await db.Courts.FromSqlRaw("SELECT * FROM dbo.Courts WITH (READCOMMITTEDLOCK)").AsNoTracking().Where(x => x.Id == slot.CourtId)
@@ -156,6 +157,7 @@ internal sealed partial class SqlFixedScheduleService(ManagementStore store, Sql
                 store.Record(db, actor, "Booking.Created", booking.Id, correlation,
                     after: new { FixedScheduleId = schedule.Id, booking.BookingCode, booking.Status, booking.StartTime, BranchId = branch }, now: local);
                 outcome.Add(new(date, booking.Id, booking.BookingCode, null));
+                changes.Add(new(branch, date));
             }
             return Result<FixedCreated>.Ok(new(schedule.Id, outcome));
         }, ct);
@@ -192,7 +194,7 @@ internal sealed partial class SqlFixedScheduleService(ManagementStore store, Sql
     }
 
     private async Task<Result<T>> MutateAsync<T>(string operation, string key, string hash, Guid correlation, int? target,
-        Func<AppDbContext, User, Task<Result<T>>> mutate, CancellationToken ct) where T : class
+        Func<AppDbContext, User, List<ScheduleChange>, Task<Result<T>>> mutate, CancellationToken ct) where T : class
     {
         if (!BookingRequest.IsValidKey(key) || correlation == Guid.Empty)
             return Result<T>.Fail(Invalid);
@@ -203,6 +205,7 @@ internal sealed partial class SqlFixedScheduleService(ManagementStore store, Sql
         for (var retry = 0; ; retry++)
         {
             var committing = false;
+            var changes = new List<ScheduleChange>(4);
             try
             {
                 await using var db = await store.OpenAsync(ct);
@@ -215,7 +218,7 @@ internal sealed partial class SqlFixedScheduleService(ManagementStore store, Sql
                     return Result<T>.Fail(Forbidden);
                 if (await ReplayAsync<T>(db, actor, scope, target, ct) is { } replay)
                     return replay;
-                var result = await mutate(db, actor);
+                var result = await mutate(db, actor, changes);
                 if (!result.IsSuccess)
                     return result;
                 var facts = result.Data ?? throw new InvalidOperationException("Missing fixed schedule result.");
@@ -226,12 +229,22 @@ internal sealed partial class SqlFixedScheduleService(ManagementStore store, Sql
                 await db.SaveChangesAsync(ct);
                 committing = true;
                 await tx.CommitAsync(ct);
+                await tx.DisposeAsync();
+                if (notifications is not null)
+                    await notifications.PublishAsync(changes);
                 return result;
             }
-            catch (Exception error) when (!ct.IsCancellationRequested &&
-                (committing && BookingSqlFailures.IsUncertainCommit(error) || BookingSqlFailures.IsReceiptDuplicate(error)))
+            catch (Exception error) when (committing && (BookingSqlFailures.IsUncertainCommit(error) || error is OperationCanceledException) ||
+                !ct.IsCancellationRequested && BookingSqlFailures.IsReceiptDuplicate(error))
             {
-                return await RecoverAsync<T>(scope, target, ct);
+                if (ct.IsCancellationRequested && notifications is null)
+                    ct.ThrowIfCancellationRequested();
+                using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var recovered = await RecoverAsync<T>(scope, target, ct.IsCancellationRequested ? recovery.Token : ct);
+                if (committing && recovered.IsSuccess && notifications is not null)
+                    await notifications.PublishAsync(changes);
+                ct.ThrowIfCancellationRequested();
+                return recovered;
             }
             catch (Exception error) when (!ct.IsCancellationRequested && BookingSqlFailures.IsDatabaseFailure(error))
             {

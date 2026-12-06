@@ -14,6 +14,8 @@
     <script type="module" src="/js/schedule-grid.mjs" asp-append-version="true"></script>
     <script type="module" src="/js/booking-form.mjs" asp-append-version="true"></script>
     <script type="module" src="/js/recurring-bookings.mjs" asp-append-version="true"></script>
+    <script src="/lib/signalr/signalr.min.js" asp-append-version="true" defer></script>
+    <script type="module" src="/js/schedule-live.mjs" asp-append-version="true"></script>
 }
 <section class="panel schedule" data-schedule data-today="@today" data-branch="@branch?.Id" data-branch-name="@branch?.Name"
          data-can-request-completed="@(User.IsInRole("Admin") || User.IsInRole("Manager") ? "true" : "false")"
@@ -84,6 +86,7 @@
             </form>
         </dialog>
         <div class="schedule-overview">
+            <p data-schedule-offline role="status" hidden>Đang ngoại tuyến – dữ liệu có thể cũ.</p>
             <h2 data-schedule-caption id="schedule-caption">@ScheduleText.Get("DayCaption") @Model.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</h2>
             <ul class="schedule-legend" aria-label="@ScheduleText.Get("Legend")">
                 <li class="status-Pending">@ScheduleText.Get("Pending")</li>

@@ -101,12 +101,13 @@ internal sealed class CourtManagement(ManagementStore store) : ICourtManagement,
                 await db.SaveChangesAsync(ct);
             store.Record(db, actor, auditAction, row.Id, correlation, before, Snapshot(row));
             return Result<int>.Ok(row.Id);
-        }, ct);
+        }, ct, scheduleChange: _ => new(input.BranchId, null));
     }
 
     public Task<Result<int>> SetActiveAsync(int id, bool active, byte[] version, Guid correlation, CancellationToken ct)
     {
         var action = active ? "Court.Activated" : "Court.Deactivated";
+        int? changedBranch = null;
         return store.ChangeAsync(action, id, correlation, false, [], null, async (db, actor, _) =>
         {
             var branchId = await db.Courts.Where(x => x.Id == id).Select(x => (int?)x.BranchId).SingleOrDefaultAsync(ct);
@@ -128,8 +129,9 @@ internal sealed class CourtManagement(ManagementStore store) : ICourtManagement,
             var before = Snapshot(row);
             row.IsActive = active;
             store.Record(db, actor, action, id, correlation, before, Snapshot(row));
+            changedBranch = row.BranchId;
             return Result<int>.Ok(id);
-        }, ct);
+        }, ct, scheduleChange: _ => changedBranch is int branch ? new(branch, null) : null);
     }
 
     public async Task<IReadOnlyList<CourtRow>> ListAsync(int branchId, CancellationToken ct)

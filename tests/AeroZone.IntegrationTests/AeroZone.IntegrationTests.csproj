@@ -8,6 +8,8 @@
   <ItemGroup>
     <ProjectReference Include="../../src/AeroZone.Web/AeroZone.Web.csproj" />
     <None Include="../../scripts/auth-permissions.sql" Link="auth-permissions.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../scripts/otp-maintenance-permissions.sql" Link="otp-maintenance-permissions.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../scripts/verify-otp-maintenance-permissions.sql" Link="verify-otp-maintenance-permissions.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

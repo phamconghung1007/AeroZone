@@ -23,6 +23,13 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+      - name: Install the patched ASP.NET Core and .NET shared runtimes
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/aspnetcore-runtime-8.0.34-linux-x64.tar.gz"
+          curl --fail --silent --show-error --location https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/8.0.34/aspnetcore-runtime-8.0.34-linux-x64.tar.gz --output "$archive"
+          echo "ecf5b14d8a7ec32a3662f131e74c40f9003534e98b24c682c07c0d68f653d08fb1d67c9b3497efdd3d2790179cbeda9fc80b1f88736964411719d94feada9533  $archive" | sha512sum --check
+          tar -xzf "$archive" -C "$DOTNET_ROOT" ./shared/Microsoft.AspNetCore.App/8.0.34 ./shared/Microsoft.NETCore.App/8.0.34
       - name: Verify SDK and restore tools
         run: |
           dotnet --version
@@ -33,6 +40,23 @@ jobs:
         run: dotnet restore AeroZone.sln --locked-mode --warnaserror
       - name: Release build
         run: dotnet build AeroZone.sln --configuration Release --no-restore --warnaserror
+      - name: Verify loaded ASP.NET Core runtime and browser client integrity
+        run: |
+          dotnet src/AeroZone.Web/bin/Release/net8.0/AeroZone.Web.dll --verify-aspnet-runtime
+          echo 'b052d8d2d37dce0e911792322f3b2472b736a6658c0870a44ec2a4274fa189f7  src/AeroZone.Web/wwwroot/lib/signalr/signalr.min.js' | sha256sum --check
+      - name: Verify runtime gate rejects the previous .NET pair
+        shell: bash
+        run: |
+          web=src/AeroZone.Web/bin/Release/net8.0/AeroZone.Web
+          config="$RUNNER_TEMP/az020-rejected.runtimeconfig.json"
+          jq '.runtimeOptions |= (.rollForward = "Disable" | .frameworks[].version = "8.0.30")' "$web.runtimeconfig.json" > "$config"
+          status=0
+          output=$(dotnet exec --runtimeconfig "$config" "$web.dll" --verify-aspnet-runtime 2>&1) || status=$?
+          printf '%s\n' "$output"
+          test "$status" = 2
+          grep -Fxq 'Loaded .NET runtime 8.0.30.' <<< "$output"
+          grep -Fxq 'Loaded ASP.NET Core assembly Microsoft.AspNetCore.SignalR.Core 8.0.30.' <<< "$output"
+          grep -Fxq 'SignalR requires the approved paired ASP.NET Core and .NET shared runtimes 8.0.34.' <<< "$output"
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version-file: .node-version
@@ -52,6 +76,8 @@ jobs:
         run: node --test tests/financial-actions.test.mjs
       - name: Walk-in and fixed schedule JavaScript
         run: node --test tests/recurring-bookings.test.mjs
+      - name: Schedule realtime JavaScript
+        run: node --test tests/schedule-live.test.mjs
       - name: Pull and verify pinned SQL Server test image
         shell: bash
         run: |
@@ -87,6 +113,8 @@ jobs:
         run: ./scripts/nuget-audit.ps1
       - name: Build Web image
         run: docker build --platform linux/amd64 --tag aerozone-web:ci .
+      - name: Verify ASP.NET Core loaded by Docker Web
+        run: docker run --rm --network none aerozone-web:ci --verify-aspnet-runtime
       - name: Verify Production startup rejects fake delivery
         shell: bash
         run: |

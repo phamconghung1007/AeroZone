@@ -52,7 +52,7 @@ internal sealed partial class SqlFixedScheduleService
             !ManagementStore.ValidText(reason, 250) || !BookingRequest.IsValidText(reason))
             return Task.FromResult(Result<FixedCancelled>.Fail(Invalid));
         var hash = HashPayload(new { Id = id, Confirmation = confirmation, Reason = reason });
-        return MutateAsync(CancelOperation, key, hash, correlation, id, async (db, actor) =>
+        return MutateAsync(CancelOperation, key, hash, correlation, id, async (db, actor, changes) =>
         {
             var source = await LockScheduleAsync(db, actor, id, ct);
             if (source.Data is not { } data)
@@ -82,6 +82,7 @@ internal sealed partial class SqlFixedScheduleService
                 store.Record(db, actor, "Booking.Cancelled", booking.Id, correlation,
                     before: new { week.Status }, after: new { FixedScheduleId = id, RefundId = refund?.Id, week.Amounts }, now: now);
                 outcomes.Add(new(booking.Id, true, refund?.Id));
+                changes.Add(new(data.Row.BranchId, DateOnly.FromDateTime(booking.StartTime)));
             }
             return Result<FixedCancelled>.Ok(new(id, outcomes));
         }, ct);

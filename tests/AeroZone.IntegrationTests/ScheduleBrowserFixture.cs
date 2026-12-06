@@ -18,7 +18,8 @@ public sealed partial class ScheduleSqlTests
 {
     private async Task VerifyBrowserWhenRequestedAsync(AppDbContext db, ScheduleSeed seed, WebApplicationFactory<Program> app)
     {
-        if (Environment.GetEnvironmentVariable("AEROZONE_SCHEDULE_BROWSER") != "1")
+        var workerBrowser = Environment.GetEnvironmentVariable("AEROZONE_WORKER_BROWSER") == "1";
+        if (!workerBrowser && Environment.GetEnvironmentVariable("AEROZONE_SCHEDULE_BROWSER") != "1")
             return;
 
         // The AZ-014 snapshot test changed the live profile before reaching this optional fixture.
@@ -27,9 +28,9 @@ public sealed partial class ScheduleSqlTests
         customer.FullName = "Nguyễn Văn An";
         customer.PhoneNumber = "0900000001";
         var vietnamOffset = TimeSpan.FromHours(7);
-        var today = DateTimeOffset.UtcNow.ToOffset(vietnamOffset).Date;
-        // Preserve time for the grid and WalkIn checkpoints even when run near closing time.
-        var now = today.AddHours(21).AddMinutes(10);
+        var today = DateTimeOffset.UtcNow.ToOffset(vietnamOffset).Date.AddDays(1);
+        // Use a future test-only instant so the real-time Hub session will not expire at the machine's current hour.
+        var now = today.AddHours(21).AddMinutes(workerBrowser ? 29 : 10).AddSeconds(workerBrowser ? 30 : 0);
         var todayShift = today - Day;
         foreach (var row in await db.Bookings.ToArrayAsync())
         {
@@ -103,6 +104,23 @@ public sealed partial class ScheduleSqlTests
         fixedChild.BookingType = BookingType.Fixed;
         fixedChild.Channel = BookingChannel.System;
         await db.SaveChangesAsync();
+        Booking? workerExpiry = null;
+        Booking? workerNoShow = null;
+        if (workerBrowser)
+        {
+            var court = new Court { BranchId = seed.BranchId, Name = "Sân thử tác vụ", CourtType = CourtType.Standard,
+                IsActive = true, CreatedAt = today.AddDays(-1) };
+            db.Courts.Add(court);
+            await db.SaveChangesAsync();
+            var boundary = today.AddHours(21).AddMinutes(30);
+            workerExpiry = NewBooking(court.Id, customer.Id, seed.Opening.CreatedByUserId!.Value,
+                boundary, boundary.AddHours(1), BookingStatus.Pending);
+            workerNoShow = NewBooking(court.Id, customer.Id, seed.Opening.CreatedByUserId!.Value,
+                boundary.AddHours(-1.5), boundary, BookingStatus.Confirmed);
+            workerNoShow.NoShowGraceMinutesSnapshot = 120;
+            db.Bookings.AddRange(workerExpiry, workerNoShow);
+            await db.SaveChangesAsync();
+        }
 
         var root = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(root, "AeroZone.sln")))
@@ -139,6 +157,7 @@ public sealed partial class ScheduleSqlTests
         // The Development key directory keeps fixture keys away from both developer and test-host keys.
         web.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
         web.Environment["DOTNET_ENVIRONMENT"] = "Development";
+        web.Environment["Workers__Enabled"] = workerBrowser ? "true" : "false";
         web.Environment["Authentication__DevelopmentKeyDirectory"] = keyPath;
         web.Environment["DOTNET_STARTUP_HOOKS"] = typeof(StartupHook).Assembly.Location;
         web.Environment["AEROZONE_BROWSER_FIXTURE_CLOCK"] = new DateTimeOffset(now, vietnamOffset)
@@ -170,7 +189,7 @@ public sealed partial class ScheduleSqlTests
 
             var browser = new ProcessStartInfo("node") { WorkingDirectory = root, UseShellExecute = false,
                 CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            browser.ArgumentList.Add(Path.Combine(root, "tests", "schedule-browser.mjs"));
+            browser.ArgumentList.Add(Path.Combine(root, "tests", workerBrowser ? "schedule-worker-browser.mjs" : "schedule-browser.mjs"));
             browser.Environment["AEROZONE_BROWSER_ORIGIN"] = origin;
             browser.Environment["AEROZONE_BROWSER_WORKSPACE"] = outputPath;
             browser.Environment["AEROZONE_BROWSER_FIXTURE_PASSWORD"] = FixturePassword;
@@ -195,6 +214,11 @@ public sealed partial class ScheduleSqlTests
             browser.Environment["AEROZONE_BROWSER_CANCEL_LATE_ID"] = late.Id.ToString(CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_STALE_FIXED_ID"] = fixedSchedule.Id.ToString(CultureInfo.InvariantCulture);
             browser.Environment["AEROZONE_BROWSER_STALE_FIXED_CHILD_ID"] = fixedChild.Id.ToString(CultureInfo.InvariantCulture);
+            if (workerExpiry is not null && workerNoShow is not null)
+            {
+                browser.Environment["AEROZONE_BROWSER_WORKER_EXPIRY"] = workerExpiry.BookingCode;
+                browser.Environment["AEROZONE_BROWSER_WORKER_NOSHOW"] = workerNoShow.BookingCode;
+            }
             using var process = Process.Start(browser)!;
             var stdout = process.StandardOutput.ReadToEndAsync(ct);
             var stderr = process.StandardError.ReadToEndAsync(ct);
@@ -203,6 +227,12 @@ public sealed partial class ScheduleSqlTests
                 await process.WaitForExitAsync(ct);
                 output.WriteLine(await stdout);
                 Assert.True(process.ExitCode == 0, await stderr);
+                if (workerExpiry is not null && workerNoShow is not null)
+                {
+                    Assert.Equal(BookingStatus.Cancelled, await db.Bookings.Where(x => x.Id == workerExpiry.Id).Select(x => x.Status).SingleAsync(ct));
+                    Assert.Equal(BookingStatus.NoShow, await db.Bookings.Where(x => x.Id == workerNoShow.Id).Select(x => x.Status).SingleAsync(ct));
+                    return;
+                }
                 var expectedCode = FormattableString.Invariant($"BK{day:yyyyMMdd}-001");
                 var committed = await db.Bookings.AsNoTracking().SingleAsync(booking => booking.BookingCode == expectedCode, ct);
                 Assert.Equal("Liên hệ riêng của booking", committed.ContactName);
@@ -256,7 +286,17 @@ public sealed partial class ScheduleSqlTests
         {
             if (!server.HasExited) server.Kill(entireProcessTree: true);
             await server.WaitForExitAsync(CancellationToken.None);
-            try { await Task.WhenAll(webOutput, webErrors); } catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            try
+            {
+                await Task.WhenAll(webOutput, webErrors);
+                var loaded = (await webOutput).Split('\n').Select(x => x.Trim())
+                    .Where(x => x.StartsWith("Loaded .NET runtime", StringComparison.Ordinal) ||
+                                x.StartsWith("Loaded ASP.NET Core assembly", StringComparison.Ordinal)).ToArray();
+                Assert.Contains("Loaded .NET runtime 8.0.34.", loaded);
+                Assert.Contains("Loaded ASP.NET Core assembly Microsoft.AspNetCore.SignalR.Common 8.0.34.", loaded);
+                foreach (var line in loaded) output.WriteLine("Kestrel " + line);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             if (Directory.Exists(keyPath) && Path.GetDirectoryName(Path.GetFullPath(keyPath)) == outputPath)
                 Directory.Delete(keyPath, recursive: true);
         }

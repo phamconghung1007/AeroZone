@@ -12,12 +12,22 @@ using Microsoft.Extensions.Logging;
 namespace AeroZone.Infrastructure.Bookings;
 
 internal sealed class SqlScheduleService(ManagementStore store, IClock clock, ILogger<SqlScheduleService> logger)
-    : IScheduleService
+    : IScheduleService, IScheduleSubscription
 {
     internal static readonly Error Invalid = new("VAL_FORMAT", "Chi nhánh hoặc ngày không hợp lệ.");
     internal static readonly Error Missing = new("SCHEDULE_NOT_FOUND", "Không tìm thấy lịch hoặc đơn đặt sân.");
     internal static readonly Error Corrupt = new("BKG_INVALID_STATE", "Dữ liệu lịch sân chưa nhất quán. Vui lòng tải lại.");
     internal static readonly Error Unavailable = new("SCHEDULE_UNAVAILABLE", "Chưa thể đọc lịch sân. Vui lòng thử lại.");
+
+    public async Task<Result<bool>> CanJoinAsync(CurrentUserIdentity identity, string stamp, int branchId, CancellationToken ct)
+    {
+        await using var db = await store.OpenAsync(ct);
+        var actor = await store.ReadOperationsActorAsync(db, identity, stamp, ct);
+        if (actor is null)
+            return Result<bool>.Fail(BookingReads.Forbidden);
+        return Result<bool>.Ok(branchId > 0 && ManagementStore.InBranch(actor, branchId) &&
+            await db.Branches.AnyAsync(x => x.Id == branchId && x.IsActive, ct));
+    }
 
     public Task<Result<ScheduleBranchList>> ListBranchesAsync(CancellationToken ct) =>
         ReadScopedAsync(async (db, branchId) =>

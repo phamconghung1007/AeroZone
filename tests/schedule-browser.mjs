@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { openScheduleObserver } from "./schedule-live-browser.mjs";
 
 const origin = new URL(process.env.AEROZONE_BROWSER_ORIGIN);
 assert.equal(origin.protocol, "https:");
@@ -16,6 +17,7 @@ let chromeError;
 child.on("error", error => { chromeError = error; });
 let socket;
 let command;
+let observer;
 
 async function until(read, check, label) {
     const stop = performance.now() + 12000;
@@ -31,7 +33,7 @@ async function until(read, check, label) {
 }
 
 try {
-    const [port] = (await until(() => readFile(join(profile, "DevToolsActivePort"), "utf8"), Boolean,
+    const [port, browserPath] = (await until(() => readFile(join(profile, "DevToolsActivePort"), "utf8"), Boolean,
         "Chrome did not expose its temporary DevTools socket")).split(/\r?\n/);
     const [page] = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
     socket = new WebSocket(page.webSocketDebuggerUrl);
@@ -100,6 +102,14 @@ try {
     const tomorrow = process.env.AEROZONE_BROWSER_TOMORROW;
     const createDate = process.env.AEROZONE_BROWSER_CREATE_DATE;
     const createCode = `BK${createDate.replaceAll("-", "")}-001`;
+    const observedStatus = (code, value) => `[...document.querySelectorAll('.status-${value}')].some(node => node.textContent.includes(${JSON.stringify(code)}))`;
+    const realtime = [];
+    async function measureRealtime(operation, seen, committed) {
+        const elapsed = Math.max(0, (await observer.waitFor(seen, 2500)) - committed);
+        assert.ok(elapsed <= 2000, `${operation} took ${elapsed} ms after HTTP confirmed commit`);
+        realtime.push(`${operation}=${elapsed}ms`);
+        console.log(`AZ-020 realtime ${operation}, HTTP commit to other rendered grid: ${elapsed}ms`);
+    }
     const api = (id) => `/api/schedule?branchId=${id}&date=${today}`;
     const status = (url) => evaluate(`fetch(${JSON.stringify(url)},{cache:'no-store'}).then(r => r.status)`);
     async function login(user) {
@@ -365,6 +375,8 @@ try {
     await field("[data-counter-form] [name=name]", "Liên hệ riêng của booking");
     await field("[data-counter-form] [name=phone]", "");
     await field("[data-counter-form] [name=notes]", "Chỉ fixture Chrome");
+    observer = await openScheduleObserver(`ws://127.0.0.1:${port}${browserPath}`, origin, process.env.AEROZONE_BROWSER_FIXTURE_PASSWORD);
+    await observer.date(createDate);
     await evaluate(`(() => {
         const real = window.fetch;
         window.bookingKeys = [];
@@ -372,7 +384,10 @@ try {
             const response = await real(url, options);
             if (url !== '/ops/bookings' || options?.method !== 'POST') return response;
             bookingKeys.push(options.body.get('requestKey'));
-            if (bookingKeys.length === 1) throw new TypeError('Simulated loss of a committed response');
+            if (bookingKeys.length === 1) {
+                window.createdCommitAt = Date.now();
+                throw new TypeError('Simulated loss of a committed response');
+            }
             if (bookingKeys.length === 2) return Response.json({ id: 1, code: "Incomplete confirmation" });
             return response;
         };
@@ -381,6 +396,7 @@ try {
         submit.click();
     })()`);
     await waitFor("!document.querySelector('[data-booking-recover]').hidden && !document.querySelector('[data-booking-recover]').disabled");
+    await measureRealtime('create', observedStatus(createCode, 'Pending'), await evaluate('createdCommitAt'));
     assert.equal(await evaluate("window.bookingKeys.length"), 1);
     assert.ok(await evaluate("document.querySelector('[data-booking-inputs]').disabled"));
     assert.equal(await evaluate("window.dispatchEvent(new Event('beforeunload', { cancelable: true }))"), false);
@@ -463,6 +479,7 @@ try {
             const response = await real(url, options);
             if (depositSubmissions.length === 1 || depositSubmissions.length === 4) {
                 if (response.status !== 201) throw new Error('Expected persisted deposit before simulated response loss');
+                if (depositSubmissions.length === 4) window.depositCommitAt = Date.now();
                 throw new TypeError('Simulated loss after payment commit');
             }
             if (depositSubmissions.length === 2) return Response.json({ bookingId: 1, status: 'Pending' });
@@ -498,6 +515,7 @@ try {
         const value = JSON.parse(sessionStorage.getItem('aerozone.deposit.receipt.v1'));
         return Object.keys(value).sort().join(',') === 'id,key' && /^[a-f0-9]{32}$/.test(value.key);
     })()`));
+    await measureRealtime('deposit', observedStatus(createCode, 'Confirmed'), await evaluate('depositCommitAt'));
     await navigate("/ops/schedule");
     await field("[data-schedule-date]", createDate);
     await lifecycleBooking(createCode);
@@ -528,12 +546,17 @@ try {
     await waitFor("!document.querySelector('[data-schedule-panel]').open");
 
     await field("[data-schedule-date]", process.env.AEROZONE_BROWSER_CHECKIN_DATE);
+    await observer.date(process.env.AEROZONE_BROWSER_CHECKIN_DATE);
     await lifecycleBooking(process.env.AEROZONE_BROWSER_CHECKIN_CODE);
     await lifecycleClick("Check-in");
+    await evaluate(`(() => { const real = window.fetch; window.fetch = async (...args) => {
+        const response = await real(...args); if (String(args[0]).endsWith('/check-in') && response.ok) window.checkInCommitAt = Date.now();
+        return response; }; })()`);
     await key("Tab", 9);
     await lifecycleClick("Xác nhận");
     await waitFor("document.querySelector('.booking-lifecycle').textContent.includes('Đã check-in lúc')");
     await waitFor(`[...document.querySelectorAll('.status-CheckedIn')].some(b=>b.textContent.includes(${JSON.stringify(process.env.AEROZONE_BROWSER_CHECKIN_CODE)}))`);
+    await measureRealtime('check-in', observedStatus(process.env.AEROZONE_BROWSER_CHECKIN_CODE, 'CheckedIn'), await evaluate('checkInCommitAt'));
     await viewport(390);
     assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"));
     await screenshot("lifecycle-checkin-mobile.png");
@@ -646,6 +669,8 @@ try {
     const earlyDay = process.env.AEROZONE_BROWSER_CANCEL_EARLY_DATE;
     await login("staff1_1");
     await field("[data-schedule-date]", earlyDay);
+    await observer.date(earlyDay);
+    await observer.waitFor(observedStatus(earlyCode, 'Confirmed'));
     await lifecycleBooking(earlyCode);
     await evaluate("[...document.querySelectorAll('[data-panel-body] button')].find(b => b.textContent === 'Hủy đơn').click()");
     await waitFor("document.querySelector('[data-panel-body] form[data-financial-form]')");
@@ -654,8 +679,12 @@ try {
     await field("[data-panel-body] [name=reason]", "Xác nhận hủy sớm");
     await viewport(1280);
     await screenshot("cancellation-preview-desktop.png");
+    await evaluate(`(() => { const real = window.fetch; window.fetch = async (...args) => {
+        const response = await real(...args); if (String(args[0]).endsWith('/cancel') && args[1]?.method === 'POST' && response.ok)
+            window.cancelCommitAt = Date.now(); return response; }; })()`);
     await evaluate("document.querySelector('[data-panel-body] [type=submit]').click()");
     await waitFor("document.querySelector('[data-booking-notice] a')");
+    await measureRealtime('cancel', `!(${observedStatus(earlyCode, 'Confirmed')})`, await evaluate('cancelCommitAt'));
     const earlyRefund = await evaluate("document.querySelector('[data-booking-notice] a').getAttribute('href')");
     await waitFor(`!document.querySelector('[data-schedule-scroll]').hidden && ![...document.querySelectorAll('.schedule-booking')].some(b => b.textContent.includes(${JSON.stringify(earlyCode)}))`);
     await navigate(`/ops/bookings/${late}/cancel`);
@@ -835,10 +864,22 @@ try {
     await waitFor("document.querySelector('[data-recurring-status]').textContent.includes('Đã hủy 0 đơn')");
     await evaluate("document.querySelector('a[href=\"/ops/refunds\"]').click()");
     await waitFor("location.pathname === '/ops/refunds' && document.querySelector('main').textContent.includes('Chờ duyệt')");
+    const fallback = await observer.verifyFallback();
+    console.log(`AZ-020 fallback over real disconnected transport; firstPoll=${fallback.pollMs}ms; reconnectAndRefresh=${fallback.reconnectMs}ms`);
+    assert.equal(await status('/manage/audit-logs'), 403);
+    await login('admin');
+    await navigate('/manage/audit-logs?action=Booking.Created', '/manage/audit-logs');
+    await waitFor("document.querySelector('main tbody a')");
+    for (const width of [1280, 820, 390]) {
+        await viewport(width);
+        assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'), `Audit layout width ${width}`);
+    }
+    console.log(`AZ-020 realtime over trusted HTTPS, two authenticated contexts, HTTP commit response to rendered grid: ${realtime.join(', ')}`);
     assert.deepEqual(exceptions, []);
     console.log("AZ-019 Chrome: nhận sân khách lẻ, quyết toán, tạo ba tuần và bỏ một, khôi phục biên nhận, cả bốn tuần xung đột, hủy lịch cố định, xác nhận lại và ngừng lịch khi còn 0 đơn.");
     console.log(`Trusted Chrome HTTPS: 1280, 820, 390; five roles; populated grid, keyboard, sticky scroll, XSS, session loss and refresh passed. Contrast: ${colors.map(entry => entry.contrast.toFixed(2)).join(", ")}.`);
 } finally {
+    await observer?.close();
     if (socket?.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({ id: 0, method: "Browser.close" }));
         socket.close();
