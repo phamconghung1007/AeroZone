@@ -9,6 +9,7 @@
 @section PageAssets {
     <link rel="stylesheet" href="/css/portal.css">
     <script type="module" src="/js/portal-search.mjs"></script>
+    <script type="module" src="/js/portal-confirm.mjs"></script>
 }
 <section id="search" data-court="@q?.CourtId" data-first="@(q is null ? null : (int?)(q.Start.TimeOfDay.TotalMinutes - 360) / 30)"
  data-last="@(q is null ? null : (int?)(q.End - q.Start.Date.AddHours(6)).TotalMinutes / 30 - 1)">
@@ -21,3 +22,4 @@
 <section aria-label="Khung giờ đã chọn"><h2 id="selection">Chưa chọn sân</h2><p id="status" role="status"></p>
 <p id="price" aria-live="polite"></p><p>Báo giá và bản nháp không giữ chỗ.</p>
 <button id="next" disabled>Tiếp theo</button></section></section>
+<p><a hidden data-online-recovery>Tra cứu lần xác nhận gần nhất trong tab này</a></p>

@@ -384,15 +384,31 @@ internal static class AuthenticationSetup
             authenticated < started - 5 || authenticated > now + 5)
             return false;
 
-        if (operation is GoogleAccountOperation.SetPassword or GoogleAccountOperation.Contact)
+        if (operation is GoogleAccountOperation.SetPassword or GoogleAccountOperation.Contact or GoogleAccountOperation.BookingContact)
         {
-            var contact = operation == GoogleAccountOperation.Contact;
+            var contact = operation is GoogleAccountOperation.Contact or GoogleAccountOperation.BookingContact;
             var session = SessionBinding(local.Principal);
             if (contact && (session is null || !state.TryGetValue(ProfileController.GoogleSessionKey, out var prior) || session != prior))
                 return false;
             if (!await lifecycle.HasGoogleOwnerAsync(subject!, http.RequestAborted, owner.Id))
                 return false;
             var proof = new GooglePasswordFlow(browser!, owner, subject!);
+            if (operation == GoogleAccountOperation.BookingContact)
+            {
+                var pending = flows.ReadServerState<PortalContactState>(http, PortalController.ContactState);
+                if (!state.TryGetValue(PortalController.GoogleBookingDraft, out var draft) || draft is not { Length: 64 } ||
+                    !draft.All(Uri.IsHexDigit) || pending is null || pending.DraftId != draft ||
+                    !state.TryGetValue(PortalController.GoogleBookingAttempt, out var attempt) ||
+                    attempt is not { Length: 64 } || pending.GoogleAttempt != attempt ||
+                    pending.Owner.Session != session || pending.Owner.Stamp != owner.SecurityStamp ||
+                    http.RequestServices.GetRequiredService<PortalDrafts>().Read(draft, pending.Owner) is null ||
+                    LoginIdentifier.Parse(pending.Input.Phone ?? "").Phone is not { } phone)
+                    return false;
+                flows.WriteServerState(http, PortalController.GoogleBookingFlow,
+                    new BookingGoogleProof(draft, phone, new(proof, session!)), TimeSpan.FromMinutes(5));
+                http.Response.Redirect($"/portal/booking/confirm?draft={draft}");
+                return true;
+            }
             if (contact)
                 flows.WriteServerState(http, ProfileController.GoogleFlow, new ProfileGoogleProof(proof, session!), TimeSpan.FromMinutes(5));
             else

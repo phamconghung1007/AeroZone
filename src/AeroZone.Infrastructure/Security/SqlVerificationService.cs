@@ -162,8 +162,7 @@ internal sealed class SqlVerificationService(IDbContextFactory<AppDbContext> con
             new DateTimeOffset(item.NextResendAt.Value, clock.Now.Offset)));
     }, ct);
 
-    // Callers may supply additional identity locks and perform their mutation in this same transaction.
-    // A future booking workflow can acquire its later locks and write the booking in the callback.
+    // Account flows can supply additional identity locks and perform their mutation in this transaction.
     internal Task<Result<T>> ConsumeAsync<T>(VerificationScope scope, string code, IEnumerable<string> identityKeys,
         Func<AppDbContext, User?, DateTime, CancellationToken, Task<Result<T>>> mutate, CancellationToken ct,
         string? sharedConfiguration = null)
@@ -179,26 +178,14 @@ internal sealed class SqlVerificationService(IDbContextFactory<AppDbContext> con
             await LockAsync(db, Keys(scope).Concat(identityKeys), ct);
             var owner = await LockUserAsync(db, scope.UserId, ct);
             var now = Now;
-            var item = await Open(db, scope).SingleOrDefaultAsync(ct);
-            if (item is null || item.SentAt > now || item.ExpiresAt <= now || item.FailedAttempts >= 5 ||
-                scope.UserId is not null && (owner is null || owner.SecurityStamp != scope.OwnerStamp))
-                return Result<T>.Fail(Invalid);
-            var recent = db.VerificationChallenges.Where(x => x.CreatedAt > now.AddHours(-1) && x.Purpose == scope.Purpose);
-            var destinationFailures = await recent.Where(x => x.Destination == scope.Destination && x.Channel == scope.Channel)
-                .SumAsync(x => (int)x.FailedAttempts, ct);
-            if (destinationFailures >= FailedAttemptsPerHour || scope.UserId != null &&
-                await recent.Where(x => x.UserId == scope.UserId).SumAsync(x => (int)x.FailedAttempts, ct) >= FailedAttemptsPerHour)
-                return Result<T>.Fail(Invalid);
-            var matches = crypto.Matches(item, code);
-            if (matches is null)
-                return Result<T>.Fail(Invalid);
-            if (!matches.Value)
+            var (item, rejected) = await CheckCodeAsync(db, scope, code, owner, now, ct);
+            if (item is null)
             {
-                item.FailedAttempts++;
-                if (item.FailedAttempts == 5)
-                    item.InvalidatedAt = now;
-                await db.SaveChangesAsync(ct);
-                await transaction.CommitAsync(ct);
+                if (rejected)
+                {
+                    await db.SaveChangesAsync(ct);
+                    await transaction.CommitAsync(ct);
+                }
                 return Result<T>.Fail(Invalid);
             }
 
@@ -210,6 +197,35 @@ internal sealed class SqlVerificationService(IDbContextFactory<AppDbContext> con
             await transaction.CommitAsync(ct);
             return result;
         }, ct);
+    }
+
+    // The caller holds the scope and user locks. A rejected code changes only failure accounting.
+    internal async Task<(VerificationChallenge? Item, bool WrongCode)> CheckCodeAsync(
+        AppDbContext db, VerificationScope scope, string code, User? owner, DateTime now, CancellationToken ct)
+    {
+        if (!Valid(scope) || !OtpCryptography.IsCode(code)) return (null, false);
+        var item = await Open(db, scope).SingleOrDefaultAsync(ct);
+        if (item is null || item.SentAt > now || item.ExpiresAt <= now || item.FailedAttempts >= 5 ||
+            scope.UserId is not null && (owner is null || owner.SecurityStamp != scope.OwnerStamp))
+            return (null, false);
+        var recent = db.VerificationChallenges.Where(x => x.CreatedAt > now.AddHours(-1) && x.Purpose == scope.Purpose);
+        var destinationFailures = await recent.Where(x => x.Destination == scope.Destination && x.Channel == scope.Channel)
+            .SumAsync(x => (int)x.FailedAttempts, ct);
+        if (destinationFailures >= FailedAttemptsPerHour || scope.UserId != null &&
+            await recent.Where(x => x.UserId == scope.UserId).SumAsync(x => (int)x.FailedAttempts, ct) >= FailedAttemptsPerHour)
+            return (null, false);
+        var matches = crypto.Matches(item, code);
+        if (matches is null)
+            return (null, false);
+        if (!matches.Value)
+        {
+            item.FailedAttempts++;
+            if (item.FailedAttempts == 5)
+                item.InvalidatedAt = now;
+            return (null, true);
+        }
+
+        return (item, false);
     }
 
     internal DateTime Now
@@ -239,7 +255,7 @@ internal sealed class SqlVerificationService(IDbContextFactory<AppDbContext> con
     private static string Operation(VerificationScope scope) => OtpCryptography.Hash("operation", scope.Operation,
         scope.Purpose.ToString(), scope.Channel.ToString(), scope.Destination, Flow(scope),
         scope.UserId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", scope.OwnerStamp ?? "");
-    private static IEnumerable<string> Keys(VerificationScope scope) =>
+    internal static IEnumerable<string> Keys(VerificationScope scope) =>
         Keys(scope.Destination, scope.Channel, scope.Purpose, Flow(scope), scope.UserId);
 
     internal static IEnumerable<string> Keys(string destination, VerificationChannel channel, VerificationPurpose purpose,

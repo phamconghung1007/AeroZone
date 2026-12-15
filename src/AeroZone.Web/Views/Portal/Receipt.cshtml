@@ -1,0 +1,25 @@
+@model AeroZone.Application.Abstractions.CreatedBooking
+@using System.Globalization
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["ShowManagementNotice"] = false;
+    ViewData["Title"] = "Đã ghi nhận đặt sân";
+    var vi = CultureInfo.GetCultureInfo("vi-VN");
+    var q = Model.Snapshot.Quote;
+}
+@section PageAssets {
+    <script type="module" src="/js/portal-confirm.mjs"></script>
+}
+<p data-online-receipt>Mã đơn <strong>@Model.Code</strong></p>
+<p>@Model.Snapshot.Court.Name · @Model.Snapshot.Court.BranchName</p>
+<p>@q.Times.Start.ToString("dd/MM/yyyy HH:mm") – @(q.Times.End.Date > q.Times.Start.Date ? "24:00" : q.Times.End.ToString("HH:mm"))</p>
+<p>Tổng @q.FinalAmount.ToString("C0", vi)</p>
+@if (Model.DepositDeadlineAt is { } deadline)
+{
+    <p>Đơn đang chờ cọc @q.DepositAmount.ToString("C0", vi) tại quầy. Hạn cọc @deadline.ToString("dd/MM/yyyy HH:mm") (giờ Việt Nam).</p>
+}
+else
+{
+    <p>Đơn đã xác nhận.</p>
+}
+<a href="/portal/search">Tìm sân</a>

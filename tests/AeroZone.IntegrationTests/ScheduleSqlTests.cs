@@ -295,19 +295,26 @@ public sealed partial class ScheduleSqlTests(SqlServerFixture fixture, ITestOutp
         });
 
     private Task WithScheduleAsync(Func<AppDbContext, Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program>,
-        ScheduleSeed, CommandProbe, Task> test, TimeProvider? clock = null) => fixture.WithDatabaseAsync(async (db, _) =>
+        ScheduleSeed, CommandProbe, Task> test, TimeProvider? clock = null,
+        Action<Microsoft.AspNetCore.Hosting.IWebHostBuilder>? configure = null, params IInterceptor[] interceptors) =>
+        fixture.WithDatabaseAsync(async (db, _) =>
     {
         await SeedAsync(db);
         var seed = await AddScheduleAsync(db);
         var runtime = await fixture.CreateRuntimeConnectionAsync(db, authenticationWrites: true);
         var counter = new CommandProbe();
         using var root = new AeroZoneWebApplicationFactory();
-        using var host = Configure(root, runtime, clock ?? new ScheduleClock(), builder => builder.ConfigureServices(services =>
+        using var host = Configure(root, runtime, clock ?? new ScheduleClock(), builder =>
         {
-            services.RemoveAll<IDbContextFactory<AppDbContext>>();
-            services.RemoveAll<DbContextOptions<AppDbContext>>();
-            services.AddDbContextFactory<AppDbContext>(options => options.UseSqlServer(runtime).AddInterceptors(counter, counter.ReadGate));
-        }));
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IDbContextFactory<AppDbContext>>();
+                services.RemoveAll<DbContextOptions<AppDbContext>>();
+                services.AddDbContextFactory<AppDbContext>(options => options.UseSqlServer(runtime)
+                    .AddInterceptors(counter, counter.ReadGate).AddInterceptors(interceptors));
+            });
+            configure?.Invoke(builder);
+        });
         await test(db, host, seed, counter);
     });
 

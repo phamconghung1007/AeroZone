@@ -273,6 +273,99 @@ public sealed class GoogleOidcTests(SqlServerFixture fixture)
         return query;
     }
 
+    [Fact]
+    public Task GoogleOnlyBookingContactRequiresFreshProofForDraftAndTarget() =>
+        fixture.WithDatabaseAsync(async (db, _) =>
+        {
+            await AuthenticationSqlTests.SeedAsync(db);
+            var user = await db.Users.SingleAsync(x => x.Username == "customer1");
+            user.PasswordHash = null;
+            db.ExternalLogins.Add(new ExternalLogin
+            {
+                UserId = user.Id, Provider = ExternalLoginProvider.Google, ProviderSubject = "SignUpSubject", CreatedAt = user.CreatedAt
+            });
+            await db.SaveChangesAsync();
+            var court = await db.Courts.OrderBy(x => x.Id).FirstAsync();
+            using var provider = new FakeProvider();
+            var inbox = new BookingGoogleSmsSink();
+            using var root = new AeroZoneWebApplicationFactory();
+            using var host = AuthenticationSqlTests.Configure(root,
+                await fixture.CreateRuntimeConnectionAsync(db, authenticationWrites: true), configure: builder =>
+                {
+                    builder.UseSetting("Authentication:Google:Enabled", "true")
+                        .UseSetting("Authentication:Google:ClientId", FakeProvider.ClientId)
+                        .UseSetting("Authentication:Google:ClientSecret", "fixture-only-secret")
+                        .UseSetting("Otp:Enabled", "true").UseSetting("Otp:ActiveKeyVersion", "test")
+                        .UseSetting("Otp:HmacKeys:test", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+                    builder.ConfigureServices(services =>
+                    {
+                        services.AddSingleton<ISmsSender>(inbox);
+                        services.Configure<OpenIdConnectOptions>("Google", options =>
+                        {
+                            options.Authority = FakeProvider.Issuer;
+                            options.Backchannel = new HttpClient(provider, disposeHandler: false);
+                            options.TokenValidationParameters.ValidIssuers = [FakeProvider.Issuer];
+                        });
+                    });
+                });
+            using var client = AuthenticationSqlTests.NewClient(host);
+            using var login = await CallbackAsync(client, await StartAsync(client), "signup");
+            Assert.Equal("/portal/search", AuthenticationSqlTests.RedirectPath(login));
+            var token = await AuthenticationSqlTests.TokenAsync(client, "/portal/search");
+            KeyValuePair<string, string>[] slot =
+            [
+                new("branchId", court.BranchId.ToString()), new("courtId", court.Id.ToString()),
+                new("date", DateTime.UtcNow.AddDays(4).ToString("yyyy-MM-dd")), new("first", "8"), new("last", "9")
+            ];
+            using var quote = await AuthenticationSqlTests.PostAsync(client, "/portal/pricing/preview", token, slot);
+            quote.EnsureSuccessStatusCode();
+            var priced = await quote.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            using var draft = await AuthenticationSqlTests.PostAsync(client, "/portal/booking/draft", token,
+                [.. slot, new("revision", priced.GetProperty("revision").GetString()!)]);
+            draft.EnsureSuccessStatusCode();
+            var data = await draft.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            var path = data.GetProperty("url").GetString()!;
+            var draftId = QueryHelpers.ParseQuery(new Uri(new Uri("https://localhost:18443"), path).Query)["draft"].ToString();
+            KeyValuePair<string, string>[] form = [new("draft", draftId), new("name", "Google Customer"),
+                new("phone", "0987654987"), new("updatePhone", "true")];
+            using var noProof = await AuthenticationSqlTests.PostAsync(client, "/portal/booking/contact/send", token, form);
+            Assert.Equal(0, inbox.Count);
+            using var original = await AuthenticationSqlTests.PostAsync(client, "/portal/booking/contact/google", token, form);
+            var originalState = QueryHelpers.ParseQuery(Assert.IsType<Uri>(original.Headers.Location).Query);
+            using var replacement = await AuthenticationSqlTests.PostAsync(client, "/portal/booking/contact/google", token,
+                [.. form.Where(x => x.Key != "phone"), new("phone", "0987654988")]);
+            Assert.NotNull(replacement.Headers.Location);
+            using var late = await CallbackAsync(client, originalState, "signup");
+            Assert.Equal("/account/login?googleError=1", AuthenticationSqlTests.RedirectPath(late));
+            foreach (var mode in new[] { "stale", "fresh", "signup" })
+            {
+                using var challenge = await AuthenticationSqlTests.PostAsync(client, "/portal/booking/contact/google", token, form);
+                var query = QueryHelpers.ParseQuery(Assert.IsType<Uri>(challenge.Headers.Location).Query);
+                using var callback = await CallbackAsync(client, query, mode);
+                Assert.Equal(mode == "signup" ? path : "/account/login?googleError=1", AuthenticationSqlTests.RedirectPath(callback));
+            }
+            using var otherTarget = await AuthenticationSqlTests.PostAsync(client, "/portal/booking/contact/send", token,
+                [.. form.Where(x => x.Key != "phone"), new("phone", "0987654988")]);
+            Assert.Equal(0, inbox.Count);
+            using var sent = await AuthenticationSqlTests.PostAsync(client, "/portal/booking/contact/send", token, form);
+            sent.EnsureSuccessStatusCode();
+            Assert.Equal(1, inbox.Count);
+            var challengeRow = Assert.Single(await db.VerificationChallenges.AsNoTracking().ToArrayAsync());
+            Assert.Equal(VerificationPurpose.ChangePhone, challengeRow.Purpose);
+            Assert.Equal("0987654987", challengeRow.Destination);
+            Assert.Null(challengeRow.ConsumedAt);
+        });
+
+    private sealed class BookingGoogleSmsSink : ISmsSender
+    {
+        internal int Count { get; private set; }
+        public Task<DeliveryStatus> SendAsync(SmsMessage message, CancellationToken ct)
+        {
+            Count++;
+            return Task.FromResult(DeliveryStatus.Accepted);
+        }
+    }
+
     private static Task<HttpResponseMessage> CallbackAsync(HttpClient client,
         Dictionary<string, Microsoft.Extensions.Primitives.StringValues> start, string mode)
     {

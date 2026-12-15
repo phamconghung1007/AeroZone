@@ -353,6 +353,8 @@ Draft phía server trong cache/session có TTL, khóa vào Customer + session, c
 | `/api/availability` | GET | Customer | Lưới sân theo chi nhánh và ngày. Chỉ trả thông tin sân và trạng thái ô. Operations tiếp tục dùng `/api/schedule`. |
 | `/portal/booking/draft` | POST | Customer | Lưu draft và preview; chưa giữ sân. |
 | `/portal/booking/confirm` | GET/POST | Customer | Xem form và xác nhận bằng key idempotency; commit rồi PRG. |
+| `/portal/booking/contact/send`, `/portal/booking/contact/google` | POST | Customer | Gửi hoặc gửi lại ChangePhone SMS sau xác thực chủ tài khoản. Proof gắn với số đích, draft và phiên. |
+| `/portal/booking/receipt?key=…` | GET | Customer | Đọc kết quả từ receipt đã commit theo quyền chủ đơn hiện tại. Sau khi đổi số, chủ đơn đăng nhập lại để đọc kết quả. |
 | `/account/login`, `/account/register`, `/account/recovery` | GET/POST | Guest | Form local theo R6; recovery trả kết quả khởi tạo đồng nhất. |
 | `/account/google/start`, `/signin-google` | POST / GET callback | Guest hoặc Customer link | Start có antiforgery; callback xác minh correlation, state, nonce và code. |
 | `/account/verification/send`, `/resend`, `/verify` | POST | Guest flow hoặc Customer owner | Purpose do endpoint/luồng quyết định; giấy xác minh gắn session và thao tác. |

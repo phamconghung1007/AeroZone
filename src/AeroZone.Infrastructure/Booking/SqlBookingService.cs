@@ -6,6 +6,7 @@ using AeroZone.Domain;
 using AeroZone.Domain.Entities;
 using AeroZone.Infrastructure.Management;
 using AeroZone.Infrastructure.Persistence;
+using AeroZone.Infrastructure.Security;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -16,7 +17,8 @@ using static AeroZone.Infrastructure.Security.SqlAuthenticationService;
 namespace AeroZone.Infrastructure.Bookings;
 
 internal sealed partial class SqlBookingService(ManagementStore store, ICurrentUser current, IClock clock,
-    ExactPhoneSelectionProofs selectionProofs, ILogger<SqlBookingService>? logger = null, BookingNotifications? notifications = null)
+    ExactPhoneSelectionProofs selectionProofs, ILogger<SqlBookingService>? logger = null, BookingNotifications? notifications = null,
+    SqlVerificationService? verification = null)
     : IBookingService, IWalkInService
 {
     private const string Action = "Booking.Created";
@@ -72,7 +74,8 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
     }
 
     private async Task<Result<CreatedBooking>> CreateAsync(BookingSlot slot, CounterCustomerSelection? selection,
-        BookingContact contact, BookingChannel channel, string requestKey, Guid correlationId, CancellationToken ct, bool walkIn = false)
+        BookingContact contact, BookingChannel channel, string requestKey, Guid correlationId, CancellationToken ct, bool walkIn = false,
+        OnlineBookingConfirmation? confirmation = null)
     {
         ct.ThrowIfCancellationRequested();
         var validated = !ValidSlot(slot, selection, channel, walkIn) ? Result<BookingContact>.Fail(Invalid)
@@ -99,8 +102,9 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
         }
         return result;
 
-        ReceiptScope Scope(int actorId, int customerId, BookingContact data) => walkIn
-            ? ReceiptScope.Create(actorId, requestKey, HashPayload(new
+        ReceiptScope Scope(int actorId, int customerId, BookingContact data) => confirmation is not null
+            ? OnlineReceipt(actorId, requestKey, confirmation.DraftId, data, confirmation.UpdatePhone)
+            : walkIn ? ReceiptScope.Create(actorId, requestKey, HashPayload(new
             {
                 slot.CourtId, ConfirmedStart = slot.Times.Start.Ticks, End = slot.Times.End.Ticks,
                 CustomerId = selection?.CustomerId, data.Name, data.Phone, data.Notes
@@ -110,6 +114,7 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
         async Task<Result<CreatedBooking>> ExecuteAsync(BookingContact snapshot)
         {
             string? expectedHash = null;
+            string? issuedPhoneStamp = null;
             for (var retry = 0; ; retry++)
             {
                 var commitStarted = false;
@@ -173,6 +178,10 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
                 await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
                 await LockConfigurationAsync(db, ct);
                 await LockAsync(db, [scope.Resource], ct);
+                var phoneProof = BoundPhoneProof(confirmation, identity.Id, customerId.Value, data.Phone);
+                if (phoneProof is not null)
+                    await LockAsync(db, SqlVerificationService.Keys(phoneProof.Scope)
+                        .Concat(IdentityKeys(LoginIdentifier.Parse(data.Phone!))), ct);
                 await LockAsync(db, [ManagementStore.Resource("User", identity.Id)], ct);
                 var actor = await ActorAsync(store, db, channel, LocalSecond(clock.Now), ct);
                 if (actor is null || actor.Id != identity.Id)
@@ -182,9 +191,10 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
                 if (branchId is null)
                     return Result<CreatedBooking>.Fail(channel == BookingChannel.Counter
                         ? await MissingCounterCourtAsync(db, actor, slot.CourtId, ct) : Unavailable);
-                var created = await CreateInTransactionAsync(db, actor, scope, branchId.Value, customerId.Value, data);
+                var created = await CreateInTransactionAsync(db, transaction, actor, scope, branchId.Value, customerId.Value, data, phoneProof);
                 if (created.IsSuccess)
                 {
+                    if (created.Data!.PhoneChanged) issuedPhoneStamp = actor.SecurityStamp;
                     markCommit();
                     await transaction.CommitAsync(ct);
                 }
@@ -213,9 +223,20 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
                         await LockAsync(db, [scope.Resource], recoveryToken);
                         await LockAsync(db, [ManagementStore.Resource("User", identity.Id)], recoveryToken);
                         var actor = await ActorAsync(store, db, channel, LocalSecond(clock.Now), recoveryToken);
+                        if (actor is null && issuedPhoneStamp is { } committedStamp)
+                        {
+                            // Only the initiating request knows the stamp generated by its own write.
+                            var now = LocalSecond(clock.Now);
+                            actor = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == identity.Id &&
+                                x.Username == identity.Username && x.Role == Role.Customer && x.IsActive && !x.MustChangePassword &&
+                                x.SecurityStamp == committedStamp && (x.LockoutEnd == null || x.LockoutEnd <= now), recoveryToken);
+                        }
                         if (actor is null || actor.Id != identity.Id)
-                            return Result<CreatedBooking>.Fail(Forbidden);
-                        return await FindAsync(db, actor, scope, recoveryToken) ?? Result<CreatedBooking>.Fail(OutcomeUnknown);
+                            return Result<CreatedBooking>.Fail(confirmation is not null && confirmation.UpdatePhone ? OutcomeUnknown : Forbidden);
+                        var receipt = await FindAsync(db, actor, scope, recoveryToken);
+                        return receipt?.Data is { } recovered && issuedPhoneStamp == actor.SecurityStamp
+                            ? Result<CreatedBooking>.Ok(recovered with { PhoneChanged = true })
+                            : receipt ?? Result<CreatedBooking>.Fail(OutcomeUnknown);
                     }
                     catch (Exception error) when (!recoveryToken.IsCancellationRequested && BookingSqlFailures.IsDatabaseFailure(error))
                     {
@@ -227,9 +248,12 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
             }
         }
 
-        async Task<Result<CreatedBooking>> CreateInTransactionAsync(AppDbContext db, User actor, ReceiptScope scope,
-            int branchId, int customerId, BookingContact snapshot)
+        async Task<Result<CreatedBooking>> CreateInTransactionAsync(AppDbContext db,
+            Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction, User actor, ReceiptScope scope,
+            int branchId, int customerId, BookingContact snapshot, BookingPhoneProof? phoneProof)
         {
+            if (confirmation is not null && confirmation.DraftExpiresAt <= clock.Now)
+                return Result<CreatedBooking>.Fail(ConfirmationMissing);
             await LockAsync(db, [ManagementStore.Resource("Branch", branchId)], ct, shared: true);
             await LockAsync(db, [ManagementStore.Resource("Customer", customerId)], ct);
             await LockAsync(db, [ManagementStore.Resource("Court", slot.CourtId)], ct);
@@ -242,6 +266,26 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
             var customer = await ReadCustomerAsync(db, actor, selection, channel, clock.Now, ct, walkIn);
             if (customer is null || customer.Id != customerId)
                 return Result<CreatedBooking>.Fail(Forbidden);
+            VerificationChallenge? challenge = null;
+            if (confirmation?.UpdatePhone == true && (customer.PhoneNumber != snapshot.Phone || customer.PhoneVerifiedAt is null))
+            {
+                if (phoneProof is null || phoneProof.ExpiresAt <= clock.Now || verification is null)
+                    return Result<CreatedBooking>.Fail(PhoneProofRequired);
+                var (item, wrong) = await verification.CheckCodeAsync(db, phoneProof.Scope, confirmation.Code ?? "",
+                    actor, LocalSecond(clock.Now), ct);
+                if (item is null)
+                {
+                    if (wrong)
+                    {
+                        await db.SaveChangesAsync(ct);
+                        await transaction.CommitAsync(ct);
+                    }
+                    return Result<CreatedBooking>.Fail(SqlVerificationService.Invalid);
+                }
+                if (await SqlAccountLifecycle.ContactTakenAsync(db, LoginIdentifier.Parse(snapshot.Phone!), customer.Id, ct))
+                    return Result<CreatedBooking>.Fail(PhoneUnavailable);
+                challenge = item;
+            }
             var settings = await SettingsAsync(db, ct);
             if (settings is null)
                 return Result<CreatedBooking>.Fail(InvalidSettings);
@@ -249,6 +293,9 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
             if (priced.Data is not { } preview)
                 return Result<CreatedBooking>.Fail(priced.Error!);
             var quote = preview.Quote;
+            if (confirmation is not null &&
+                !string.Equals(BookingRequest.Fingerprint(OnlineBookingTerms.From(quote, settings)), confirmation.Terms, StringComparison.Ordinal))
+                return Result<CreatedBooking>.Fail(new("BKG_STALE", "Giá hoặc chính sách đã thay đổi. Vui lòng xác nhận lại."));
             if (channel == BookingChannel.Online && quote.DepositAmount > 0 &&
                 await db.Bookings.CountAsync(b => b.CustomerId == customerId && b.Channel == BookingChannel.Online &&
                     b.Status == BookingStatus.Pending, ct) >= settings.MaxPendingPerCustomer)
@@ -257,6 +304,10 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
             var date = quote.Interval.OperatingDate;
             await LockAsync(db, [SequenceResource(date)], ct);
             var fresh = clock.Now;
+            if (confirmation is not null && confirmation.DraftExpiresAt <= fresh)
+                return Result<CreatedBooking>.Fail(ConfirmationMissing);
+            if (challenge is not null && (phoneProof!.ExpiresAt <= fresh || challenge.ExpiresAt <= LocalSecond(fresh)))
+                return Result<CreatedBooking>.Fail(SqlVerificationService.Invalid);
             var time = ValidateTime(slot, channel, fresh, settings, walkIn);
             if (!time.IsSuccess)
                 return Result<CreatedBooking>.Fail(time.Error);
@@ -272,6 +323,8 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
             var booking = BuildBooking(slot, customer.Id, actor.Id, channel, snapshot, settings, quote,
                 codeValue, createdAt, walkIn ? BookingType.WalkIn : BookingType.Single);
             await InsertBookingAsync(db, booking, quote, ct);
+            if (challenge is not null)
+                ApplyPhoneUpdate(db, actor, customer, challenge, snapshot.Phone!, createdAt, correlationId);
             var audit = store.Record(db, actor, Action, booking.Id, correlationId, after: new
             {
                 booking.BookingCode, booking.CourtId, BranchId = court.BranchId, booking.StartTime, booking.EndTime,
@@ -281,7 +334,8 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
             await db.SaveChangesAsync(ct);
 
             return Result<CreatedBooking>.Ok(Snapshot(booking, court, quote.Blocks.Select(block =>
-                new BookingBlockSnapshot(block.Start, block.End, block.PricePerHour, block.Amount)), isReplay: false));
+                new BookingBlockSnapshot(block.Start, block.End, block.PricePerHour, block.Amount)), isReplay: false)
+                with { PhoneChanged = challenge is not null });
         }
     }
 
@@ -374,7 +428,9 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
             new(walkIn ? BookingType.WalkIn : channel == BookingChannel.System ? BookingType.Fixed : BookingType.Single,
                 customer.IsWalkIn, configuration.DiscountPercent, settings.DepositPercent));
         return quote.Data is { } priced
-            ? Result<BookingPreview>.Ok(new(court, priced)) : Result<BookingPreview>.Fail(quote.Error!);
+            ? Result<BookingPreview>.Ok(new(court, priced)
+                { OnlineTerms = channel == BookingChannel.Online ? OnlineBookingTerms.From(priced, settings) : null })
+            : Result<BookingPreview>.Fail(quote.Error!);
     }
 
     internal static Booking BuildBooking(BookingSlot slot, int customer, int actor, BookingChannel channel,

@@ -40,7 +40,30 @@ public sealed record BookingContact(string? Name, string? Phone, string? Notes)
     public override string ToString() => nameof(BookingContact);
 }
 
-public sealed record BookingPreview(BookingCourt Court, BookingPriceQuote Quote);
+public sealed record BookingPreview(BookingCourt Court, BookingPriceQuote Quote)
+{
+    public OnlineBookingTerms? OnlineTerms { get; init; }
+}
+
+public sealed record OnlineBookingTerms(decimal Original, decimal DiscountPercent, decimal Final, decimal Deposit,
+    decimal DepositPercent, int DeadlineHours, int FreeCancelHours, int NoShowGraceMinutes)
+{
+    public static OnlineBookingTerms From(BookingPriceQuote quote, SettingsSnapshot settings) =>
+        new(quote.OriginalAmount, quote.DiscountPercent, quote.FinalAmount, quote.DepositAmount,
+            quote.DepositPercentSnapshot, settings.DepositDeadlineHours, settings.FreeCancelHours, settings.NoShowGraceMinutes);
+}
+
+public sealed record BookingPhoneProof(AccountOwner Owner, int CustomerId, string Session, string DraftId,
+    string Nonce, VerificationScope Scope, DateTimeOffset ExpiresAt)
+{
+    public override string ToString() => nameof(BookingPhoneProof);
+}
+
+public sealed record OnlineBookingConfirmation(BookingSlot Slot, BookingContact Contact, string DraftId, DateTimeOffset DraftExpiresAt,
+    bool UpdatePhone, string Terms, BookingPhoneProof? Proof, string? Code)
+{
+    public override string ToString() => nameof(OnlineBookingConfirmation);
+}
 public sealed record BookingBlockSnapshot(DateTime Start, DateTime End, decimal PricePerHour, decimal Amount);
 public sealed record BookingQuoteSnapshot(BookingTimes Times, DayType DayType, IReadOnlyList<BookingBlockSnapshot> Blocks,
     decimal OriginalAmount, decimal DiscountPercent, decimal FinalAmount, decimal DepositPercentSnapshot, decimal DepositAmount);
@@ -48,7 +71,10 @@ public sealed record BookingSnapshot(BookingCourt Court, BookingQuoteSnapshot Qu
 
 /// <summary>The current persisted state of the booking, including when returned by a replay.</summary>
 public sealed record CreatedBooking(int Id, string Code, BookingStatus Status, BookingChannel Channel,
-    BookingSnapshot Snapshot, DateTime? DepositDeadlineAt, DateTime? HoldExpiresAt, bool IsReplay);
+    BookingSnapshot Snapshot, DateTime? DepositDeadlineAt, DateTime? HoldExpiresAt, bool IsReplay)
+{
+    public bool PhoneChanged { get; init; }
+}
 
 /// <summary>Internal service contract. Online creation supports payment at the counter only.</summary>
 public interface IBookingService
@@ -59,4 +85,9 @@ public interface IBookingService
         BookingContact contact, string requestKey, Guid correlationId, CancellationToken ct);
     Task<Result<CreatedBooking>> CreateOnlinePayAtCounterAsync(BookingSlot slot, BookingContact contact,
         string requestKey, Guid correlationId, CancellationToken ct);
+    Task<Result<CreatedBooking>> ConfirmOnlineAsync(OnlineBookingConfirmation confirmation, string requestKey,
+        Guid correlationId, CancellationToken ct);
+    Task<Result<CreatedBooking>> ReadOnlineConfirmationAsync(string requestKey, CancellationToken ct);
+    Task<Result<CreatedBooking>> ReplayOnlineConfirmationAsync(string draftId, BookingContact contact, bool updatePhone,
+        string requestKey, CancellationToken ct);
 }

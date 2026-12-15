@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 export async function verifyCustomerPortal({ login, navigate, evaluate, waitFor, viewport, key, command, screenshot, branch, createDate, tomorrow }) {
     async function fieldPortal(selector, value) {
@@ -111,6 +112,63 @@ export async function verifyCustomerPortal({ login, navigate, evaluate, waitFor,
     await command("Emulation.setTouchEmulationEnabled", { enabled: false });
     await navigate("/portal/booking/confirm?draft=unknown", "/portal/booking/confirm");
     assert.ok(await evaluate("document.body.textContent.includes('hết hạn')"));
+    const sink = process.env.AEROZONE_BROWSER_SMS_SINK;
+    if (sink) {
+        async function open(date, width) {
+            await viewport(width);
+            await navigate("/portal/search");
+            await fieldPortal("#branch", String(branch));
+            await fieldPortal("#date", date);
+            await waitFor(`${slotNode(21)} && !${slotNode(21)}.disabled`);
+            await evaluate(`${slotNode(21)}.click(); ${slotNode(22)}.click()`);
+            await waitFor("!document.querySelector('#next').disabled");
+            await evaluate("document.querySelector('#next').click()");
+            await waitFor("location.pathname === '/portal/booking/confirm' && document.querySelector('[data-portal-confirm]')");
+            assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth && !document.querySelector('[name=updatePhone]').checked"));
+            assert.equal(await evaluate("document.querySelector('[name=phone]').value"), "0900000001");
+        }
+        const fill = (name, value) => evaluate(`document.querySelector('[data-portal-confirm] [name=${name}]').value = ${JSON.stringify(value)}`);
+        const submit = () => evaluate("document.querySelector('[data-confirm-booking]').click()");
+        const committed = () => waitFor("location.pathname === '/portal/booking/receipt' && document.body.textContent.includes('BK')");
+        await open(tomorrow, 1280);
+        await fill("phone", "0900000002");
+        await submit();
+        await committed();
+        const later = days => new Date(Date.parse(createDate + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
+        await open(later(40), 820);
+        await evaluate("document.querySelector('[name=updatePhone]').click()");
+        await submit();
+        await committed();
+
+        await open(later(41), 390);
+        await fill("phone", "0987654987");
+        await fill("notes", "Giữ ghi chú khi xác minh");
+        await evaluate("document.querySelector('[name=updatePhone]').click()");
+        await fill("password", process.env.AEROZONE_BROWSER_FIXTURE_PASSWORD);
+        await evaluate("document.querySelector('[formaction=\"/portal/booking/contact/send\"]').click()");
+        await waitFor("document.body.textContent.includes('Mã SMS hết hạn')");
+        assert.equal(await evaluate("document.querySelector('[name=notes]').value"), "Giữ ghi chú khi xác minh");
+        const code = (await readFile(sink, "utf8")).trim();
+        assert.ok(/^\d{6}$/.test(code));
+        assert.equal(await evaluate("document.querySelector('[name=code]').value"), "");
+        await fill("code", code === "000000" ? "000001" : "000000");
+        await submit();
+        await waitFor("document.querySelector('[role=alert]')?.textContent.includes('Mã xác minh')");
+        await fill("code", code);
+        const pendingKey = await evaluate("document.querySelector('[name=requestKey]').value");
+        // Discard the confirmation response and recover through a new authenticated request.
+        await evaluate(`(async () => {
+            const form = document.querySelector('[data-portal-confirm]');
+            await fetch(form.action, {method:'POST', body:new URLSearchParams(new FormData(form)), redirect:'manual'});
+            return true;
+        })()`);
+        const receipt = "/portal/booking/receipt?key=" + pendingKey;
+        await navigate(receipt, "/account/login");
+        await login("customer1");
+        await navigate(receipt, "/portal/booking/receipt");
+        await committed();
+        console.log("AZ-022 Chrome passed 1280/820/390 px, snapshot, verified phone, SMS retry and authorized recovery.");
+    }
     await viewport(1280);
     assert.ok(portalMs < 500, `Customer quote took ${portalMs} ms`);
 }

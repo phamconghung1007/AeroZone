@@ -498,3 +498,19 @@ Lượt đo sau khi rút thay đổi khóa đạt Counter Preview p95 74,23 ms, 
 Chrome cùng lượt đo ghi 516 ms, gồm 261 ms trước fetch, 228 ms trong fetch và 27 ms sau fetch. Sau khi giao diện tái sử dụng bộ định dạng VND và chỉ cập nhật thuộc tính `aria-pressed` của những ô đổi trạng thái, Chrome đạt 474 ms với ngưỡng dưới 500 ms. Lượt này gồm 259 ms trước fetch, 210 ms trong fetch và 5 ms sau fetch.
 
 Full sau điều tra đạt 514/514 ca với 174 ca SQL Server, giữ đủ 511 tên test AZ-020 và coverage 96,17% (753/783). Counter Preview p95 69,58 ms, Operations Schedule p95 64,85 ms và tạo đơn có dữ liệu p95 396,65 ms. Ca tạo đơn trên lịch trống đạt 154,52 ms. Cả hai fixture tải chạy 200/200 ở tải chào 50 yêu cầu/giây, không overlap và không retry. Hai ca tranh cùng khung giờ với 50 và 1.000 yêu cầu đều đạt. Các lượt đo trước vẫn cho thấy độ trễ local biến động, kể cả ở bản đối chứng AZ-020.
+
+## Xác nhận đặt sân trực tuyến · AZ-022
+
+Từ lưới sân khách hàng, **Tiếp theo** mở `/portal/booking/confirm` với bản nháp của phiên hiện tại. Form điền sẵn tên và số hồ sơ, cho sửa liên hệ và ghi chú, rồi hiển thị giá, cọc, hạn cọc và chính sách hủy/hoàn hiện hành. Server yêu cầu xác nhận lại khi giá hoặc chính sách thay đổi. Phương thức tại mốc này là thanh toán tại quầy. Cọc dương tạo đơn Pending với D = H và hạn tối đa là giờ bắt đầu. Cọc 0 tạo đơn Confirmed. QR và kết quả thanh toán thuộc AZ-023.
+
+- Checkbox cập nhật tài khoản mặc định tắt. Khi tắt, số chỉ được lưu trong đơn.
+- Khi bật và dùng lại đúng số đã xác minh của hồ sơ, server lưu đơn với số đó và giữ nguyên hồ sơ.
+- Với số mới, số chưa xác minh hoặc hồ sơ chưa có số, khách xác thực lại bằng mật khẩu hoặc Google đã liên kết đối với tài khoản chỉ dùng Google. Sau đó khách dùng SMS ChangePhone với proof gắn User, Customer, phiên, draft, số đích và SecurityStamp.
+
+Giao dịch Serializable kiểm lại khóa sở hữu số, sân trống, lead time và giới hạn Online Pending. Booking, chi tiết giá, sequence, thay đổi số, consume OTP, SecurityStamp và receipt commit cùng nhau. Lần nhập OTP sai được đếm theo cơ chế OTP hiện có. Khi đổi số, phiên cũ mất hiệu lực và khách đăng nhập lại để xem kết quả đã commit tại `/portal/booking/receipt?key=…`. Khóa yêu cầu được cấp cùng draft. Browser lưu riêng khóa mờ trong sessionStorage để khách tra cứu trong cùng tab nếu mất phản hồi. Nếu đã có URL kết quả, khách có thể tải lại URL ngay cả khi draft đã được dọn. Bản nháp và proof tạm mất khi Web khởi động lại. Receipt đã commit vẫn được lưu. SMS tích hợp thật vẫn thuộc gate nhà cung cấp. Kiểm thử sử dụng fake sender trong fixture cô lập.
+
+Review kiểm tra callback Google đến muộn, cô lập proof, rollback sau bốn lần ghi trong giao dịch và mất xác nhận sau commit SQL. Callback gắn với mã riêng của lần xác thực, nên kết quả của yêu cầu cũ không thể xác minh số của yêu cầu mới trên cùng draft. Trường hợp mất xác nhận sau khi đổi số vẫn khôi phục receipt đã commit và thu hồi phiên cũ.
+
+Kiểm thử tập trung cuối đạt 5 ca SQL/MVC/OIDC và Node đạt 74 ca. Một lượt xác nhận chỉ lưu snapshot mất 531,84 ms với 25 lệnh SQL. Một lượt xác nhận có đổi số mất 303,81 ms với 35 lệnh SQL. Lượt tiêm mất xác nhận sau commit SQL mất 309,00 ms với 43 lệnh. Đây là từng mẫu qua MVC, gồm xác thực request và ghi giao dịch. Thời gian gửi hoặc nhập OTP nằm ngoài phép đo. Chrome HTTPS qua ở 1280/820/390 px với fake SMS, kể cả nhập sai mã và tra cứu sau đăng nhập lại. Gate cập nhật báo giá đạt 481 ms gồm debounce.
+
+Full local đạt 519 ca, gồm 179 ca SQL Server với 96,00% coverage Application (769/801). Release có 0 warnings/errors. Hai ca rollback tham số hóa đã qua trong TRX. Danh sách gate được sửa để yêu cầu chính xác cả hai tên biến thể. Full đo p95 Customer Preview 106,41 ms (7 lệnh SQL), Counter Preview 94,07 ms (8 lệnh) và Operations Schedule 63,94 ms (5 lệnh). Fixture tạo đơn có dữ liệu và lịch trống lần lượt đạt p95 96,66 và 306,49 ms. Mỗi fixture ghi đủ 200 đơn, không overlap và không retry.

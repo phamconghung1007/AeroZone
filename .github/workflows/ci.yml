@@ -83,7 +83,7 @@ jobs:
       - name: Schedule realtime JavaScript
         run: node --test tests/schedule-live.test.mjs
       - name: Customer portal selection
-        run: node --test tests/portal-search.test.mjs
+        run: node --test tests/portal-search.test.mjs tests/portal-confirm.test.mjs
       - name: Pull and verify pinned SQL Server test image
         shell: bash
         run: |

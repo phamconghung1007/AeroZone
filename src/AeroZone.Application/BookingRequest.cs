@@ -29,6 +29,18 @@ public static class BookingRequest
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
+    public static string Fingerprint(OnlineBookingTerms terms) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(terms)));
+
+    public static VerificationScope BookingPhoneScope(AccountOwner owner, int customerId, string session, string draftId, string phone, string nonce)
+    {
+        var operation = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Purpose = "ConfirmOnlineBooking", owner.Id, CustomerId = customerId, DraftId = draftId, Nonce = nonce
+        })));
+        return new(owner.Id, phone, VerificationChannel.Sms, VerificationPurpose.ChangePhone, session, operation, owner.SecurityStamp);
+    }
+
     public static Error? ValidateInterval(BookingTimes times) =>
         BookingInterval.ValidateBounds(times.Start, times.End, SystemSettingRules.MaxDuration.Max);
 

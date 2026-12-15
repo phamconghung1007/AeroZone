@@ -4,6 +4,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $requiredSqlTests = @(
+    'ScheduleSqlTests.OnlineConfirmationSnapshotAndUnchangedVerifiedPhoneKeepProfileAndLedger'
+    'ScheduleSqlTests.OnlineConfirmationPhoneProofRollsBackAndRecoversLostCommit(missingPhone: False)'
+    'ScheduleSqlTests.OnlineConfirmationPhoneProofRollsBackAndRecoversLostCommit(missingPhone: True)'
+    'ScheduleSqlTests.OnlineConfirmationRechecksPhoneOwnershipExpiryAndConflictingBooking'
     'ScheduleSqlTests.CustomerDraftIsPrivateAndDoesNotReserveOrWriteBooking'
     'ScheduleSqlTests.CustomerGridAndQuoteMeasureCommittedReads'
     'ScheduleSqlTests.CustomerDraftExpiresAndRequiresFreshPriceAndActiveSession'
@@ -20,6 +24,7 @@ $requiredSqlTests = @(
     'GoogleOidcTests.DatabaseRejectsWrongCaseInactiveLockedAndOperationsEvenWithLinkedSubject'
     'GoogleOidcTests.RegistrationLinkUnlinkAndPasswordSetupRequireValidatedGoogleAndOwnerProofs'
     'GoogleOidcTests.GoogleOnlyProfileRequiresFreshProofFromItsLinkedSubject'
+    'GoogleOidcTests.GoogleOnlyBookingContactRequiresFreshProofForDraftAndTarget'
     'AccountLifecycleSqlTests.SendResendExpiryBindingAndAttemptBoundaries'
     'AccountLifecycleSqlTests.ReservationQuotaIncludesTimeoutAndCannotBeBypassedWithNewFlows'
     'AccountLifecycleSqlTests.FailedVerificationBudgetSurvivesNewFlowsAndConcurrentRequests'

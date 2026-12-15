@@ -369,7 +369,7 @@ internal sealed class SqlAccountLifecycle(IDbContextFactory<AppDbContext> contex
                 x.Username == phoneInternational || x.Username == phonePlus, ct);
     }
 
-    private static string NewStamp() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    internal static string NewStamp() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
     private static Result<int> SetPassword(AppDbContext db, User user, string hash, string action, Guid correlation, DateTime now)
     {

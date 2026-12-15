@@ -1,5 +1,6 @@
-@model AeroZone.Web.Controllers.PortalDraft
+@model AeroZone.Web.Controllers.PortalConfirmationPage
 @using System.Globalization
+@using AeroZone.Application
 @{
     Layout = "~/Views/Management/_Layout.cshtml";
     ViewData["ShowManagementNotice"] = false;
@@ -7,9 +8,61 @@
     var q = Model.Quote;
     var vi = CultureInfo.GetCultureInfo("vi-VN");
 }
+@section PageAssets {
+    <script type="module" src="/js/portal-confirm.mjs"></script>
+}
 <h2>@q.Court · @q.Branch</h2>
-<p>@q.Start.ToString("dd/MM/yyyy HH:mm") – @(q.End.Date > q.Start.Date ? "24:00" : q.End.ToString("HH:mm"))</p>
-<p>Tổng dự kiến @q.Final.ToString("C0", vi) · Cọc dự kiến @q.Deposit.ToString("C0", vi)</p>
-<p>Bản nháp có hiệu lực tới @Model.Expires.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm dd/MM/yyyy") (giờ Việt Nam).
-Sân chưa được giữ chỗ. Giá và lịch trống sẽ được kiểm tra lại.</p>
-<a href="/portal/search?draft=@Model.Id">Quay lại chọn sân</a>
+<p>@q.Start.ToString("dd/MM/yyyy HH:mm") – @(q.End.Date > q.Start.Date ? "24:00" : q.End.ToString("HH:mm"))
+    · @((int)(q.End - q.Start).TotalMinutes) phút</p>
+@if (Model.Terms is { } terms)
+{
+    <dl>
+        <dt>Giá gốc</dt><dd>@q.Original.ToString("C0", vi)</dd>
+        <dt>Giảm thành viên</dt><dd>@q.DiscountPercent.ToString("0.##", vi)% · @q.Discount.ToString("C0", vi)</dd>
+        <dt>Tổng</dt><dd>@q.Final.ToString("C0", vi)</dd>
+        <dt>Cọc</dt><dd>@q.Deposit.ToString("C0", vi)</dd>
+        <dt>Phương thức</dt><dd>Thanh toán tại quầy</dd>
+    </dl>
+    @if (q.Deposit > 0)
+    {
+        <p>Đặt cọc trong @terms.DeadlineHours giờ kể từ khi tạo đơn và chậm nhất lúc bắt đầu. Hết hạn cọc, khoản đã thu được hoàn theo chính sách.</p>
+    }
+    <p>Hủy trước giờ chơi ít nhất @terms.FreeCancelHours giờ để được hoàn tiền đã thu. Hủy muộn hoặc vắng mặt có thể mất cọc.</p>
+}
+<p>Bản nháp có hiệu lực tới @Model.Draft.Expires.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm dd/MM/yyyy") (giờ Việt Nam). Bản nháp không giữ sân.</p>
+@if (Model.Error is not null)
+{
+    <p role="alert" class="notice error">@Model.Error</p>
+}
+<form action="/portal/booking/confirm" method="post" class="editor" data-portal-confirm>
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="draft" value="@Model.Draft.Id">
+    <input type="hidden" name="terms" value="@(Model.Terms is { } currentTerms ? BookingRequest.Fingerprint(currentTerms) : null)">
+    <input type="hidden" name="requestKey" value="@Model.Draft.RequestKey">
+    <label>Người liên hệ <input name="name" required maxlength="100" value="@Model.Contact.Name" autocomplete="name"></label>
+    <label>Số điện thoại liên hệ <input name="phone" type="tel" required maxlength="40" value="@Model.Contact.Phone" autocomplete="tel"></label>
+    <label>Ghi chú <textarea name="notes" maxlength="500">@Model.Contact.Notes</textarea></label>
+    <p>Số liên hệ được lưu cùng đơn. Bạn có thể chọn cập nhật số đăng nhập của tài khoản.</p>
+    <label class="checkbox"><input type="checkbox" name="updatePhone" value="true" checked="@Model.Contact.UpdatePhone"> Cập nhật số điện thoại vào tài khoản</label>
+    <details data-phone-proof open="@(Model.Contact.UpdatePhone)">
+        <summary>Xác minh số điện thoại tài khoản</summary>
+        <p>Chỉ xác minh khi cập nhật sang số khác, hoặc số hiện tại chưa xác minh.</p>
+        @if (!Model.GoogleOnly)
+        {
+            <label>Mật khẩu hiện tại <input name="password" type="password" autocomplete="current-password" maxlength="72"></label>
+        }
+        else if (Model.GoogleEnabled)
+        {
+            <button type="submit" formaction="/portal/booking/contact/google">Xác thực lại với Google</button>
+        }
+        <button type="submit" formaction="/portal/booking/contact/send">@(Model.Delivery is null ? "Gửi mã SMS" : "Gửi lại mã SMS")</button>
+        @if (Model.Delivery is { } delivery)
+        {
+            <p role="status">Mã SMS hết hạn lúc @delivery.ExpiresAt.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm:ss").</p>
+        }
+        <label>Mã xác minh SMS <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+    </details>
+    <button type="submit" disabled="@(Model.Terms is null)" data-confirm-booking>Xác nhận đặt sân</button>
+</form>
+<a href="/portal/search?draft=@Model.Draft.Id">Quay lại chọn sân</a>
+<p><a hidden data-online-recovery>Tra cứu lần xác nhận gần nhất trong tab này</a></p>

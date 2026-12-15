@@ -16,7 +16,11 @@ public sealed record PortalQuote(int BranchId, int CourtId, string Branch, strin
 }
 
 public sealed record DraftOwner(int CustomerId, string Session, string Stamp);
-public sealed record PortalDraft(string Id, PortalQuote Quote, DateTimeOffset Expires);
+public sealed record PortalDraft(string Id, PortalQuote Quote, DateTimeOffset Expires)
+{
+    public string RequestKey { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+    public BookingSlot Slot => new(Quote.CourtId, new(Quote.Start, Quote.End));
+}
 
 public sealed class PortalDrafts(TimeProvider clock, IConfiguration configuration)
 {
@@ -54,5 +58,12 @@ public sealed class PortalDrafts(TimeProvider clock, IConfiguration configuratio
         lock (entries)
             foreach (var key in entries.Where(x => x.Value.Owner.Session == session).Select(x => x.Key).ToArray())
                 entries.Remove(key);
+    }
+
+    public void Complete(string id, DraftOwner owner)
+    {
+        lock (entries)
+            if (entries.TryGetValue(id, out var entry) && entry.Owner == owner)
+                entries.Remove(id);
     }
 }

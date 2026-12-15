@@ -11,8 +11,9 @@ public sealed record PortalSearch(IReadOnlyList<BranchChoice> Branches, DateOnly
 public sealed record PortalInterval(int BranchId, int CourtId, string Date, int? First, int? Last);
 
 [Authorize(Policy = "Customer")]
-public sealed class PortalController(IAvailabilityService availability, IBookingService booking,
-    PortalDrafts drafts, ICurrentUser current, IClock clock) : ManagementController
+public sealed partial class PortalController(IAvailabilityService availability, IBookingService booking,
+    PortalDrafts drafts, ICurrentUser current, IClock clock, ICustomerProfile profiles, IAccountLifecycle accounts,
+    IVerificationService verification, Identity.AccountFlowCookies flows, IConfiguration configuration, TimeProvider time) : ManagementController
 {
     [HttpGet("/portal/search")]
     public async Task<IActionResult> Search(string? draft, CancellationToken ct)
@@ -68,10 +69,6 @@ public sealed class PortalController(IAvailabilityService availability, IBooking
         return draft is null ? BookingJsonAttribute.Problem(HttpContext, new("BKG_RATE_LIMIT", "Hãy thử lại sau."))
             : Json(new { url = Url.Action(nameof(Confirm), new { draft = draft.Id }) });
     }
-
-    [HttpGet("/portal/booking/confirm")]
-    public async Task<IActionResult> Confirm(string? draft, CancellationToken ct) =>
-        await ReadDraft(draft, ct) is { } value ? View(value) : Missing();
 
     private async Task<DraftOwner?> Owner(CancellationToken ct)
     {

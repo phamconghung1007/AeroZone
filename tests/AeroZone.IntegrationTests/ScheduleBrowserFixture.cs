@@ -19,7 +19,8 @@ public sealed partial class ScheduleSqlTests
     private async Task VerifyBrowserWhenRequestedAsync(AppDbContext db, ScheduleSeed seed, WebApplicationFactory<Program> app)
     {
         var workerBrowser = Environment.GetEnvironmentVariable("AEROZONE_WORKER_BROWSER") == "1";
-        var portalBrowser = Environment.GetEnvironmentVariable("AEROZONE_PORTAL_BROWSER") == "1";
+        var confirmationBrowser = Environment.GetEnvironmentVariable("AEROZONE_CONFIRMATION_BROWSER") == "1";
+        var portalBrowser = confirmationBrowser || Environment.GetEnvironmentVariable("AEROZONE_PORTAL_BROWSER") == "1";
         if (!workerBrowser && !portalBrowser && Environment.GetEnvironmentVariable("AEROZONE_SCHEDULE_BROWSER") != "1")
             return;
 
@@ -28,6 +29,11 @@ public sealed partial class ScheduleSqlTests
         Assert.NotNull(customer);
         customer.FullName = "Nguyễn Văn An";
         customer.PhoneNumber = "0900000001";
+        if (confirmationBrowser)
+        {
+            var pendingLimit = await db.SystemSettings.SingleAsync(x => x.Key == "MaxPendingPerCustomer");
+            pendingLimit.Value = "6";
+        }
         var vietnamOffset = TimeSpan.FromHours(7);
         var today = DateTimeOffset.UtcNow.ToOffset(vietnamOffset).Date.AddDays(1);
         // Use a future test-only instant so the real-time Hub session will not expire at the machine's current hour.
@@ -150,6 +156,14 @@ public sealed partial class ScheduleSqlTests
         web.Environment["Authentication__PublicOrigin"] = origin;
         web.Environment["Authentication__Google__Enabled"] = "false";
         web.Environment["Otp__Enabled"] = "false";
+        var smsSink = confirmationBrowser ? Path.Combine(outputPath, $"sms-{Guid.NewGuid():N}.tmp") : null;
+        if (smsSink is not null)
+        {
+            web.Environment["Otp__Enabled"] = "true";
+            web.Environment["Otp__ActiveKeyVersion"] = "browser";
+            web.Environment["Otp__HmacKeys__browser"] = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            web.Environment["AEROZONE_BROWSER_SMS_SINK"] = smsSink;
+        }
         web.Environment["ConnectionStrings__Default"] = connection;
         web.Environment["ASPNETCORE_Kestrel__Certificates__Default__Path"] = Path.Combine(tls, "localhost.pfx");
         web.Environment["ASPNETCORE_Kestrel__Certificates__Default__Password"] =
@@ -192,6 +206,7 @@ public sealed partial class ScheduleSqlTests
                 CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
             browser.ArgumentList.Add(Path.Combine(root, "tests", workerBrowser ? "schedule-worker-browser.mjs" : "schedule-browser.mjs"));
             if (portalBrowser) browser.ArgumentList.Add("--portal");
+            if (smsSink is not null) browser.Environment["AEROZONE_BROWSER_SMS_SINK"] = smsSink;
             browser.Environment["AEROZONE_BROWSER_ORIGIN"] = origin;
             browser.Environment["AEROZONE_BROWSER_WORKSPACE"] = outputPath;
             browser.Environment["AEROZONE_BROWSER_FIXTURE_PASSWORD"] = FixturePassword;
@@ -232,6 +247,14 @@ public sealed partial class ScheduleSqlTests
                 Assert.True(process.ExitCode == 0, await stderr);
                 if (beforePortal is not null)
                 {
+                    if (confirmationBrowser)
+                    {
+                        Assert.Equal(beforePortal.Length + 3, await db.Bookings.CountAsync(ct));
+                        Assert.Equal("0987654987", await db.Customers.Where(x => x.Id == seed.Opening.CustomerId)
+                            .Select(x => x.PhoneNumber).SingleAsync(ct));
+                        Assert.Equal(1, await db.VerificationChallenges.CountAsync(x => x.ConsumedAt != null, ct));
+                        return;
+                    }
                     Assert.Equal(beforePortal, await SnapshotAsync(db));
                     Assert.False(await db.BookingCodeSequences.AnyAsync(ct));
                     return;
@@ -295,6 +318,7 @@ public sealed partial class ScheduleSqlTests
         {
             if (!server.HasExited) server.Kill(entireProcessTree: true);
             await server.WaitForExitAsync(CancellationToken.None);
+            if (smsSink is not null) File.Delete(smsSink);
             try
             {
                 await Task.WhenAll(webOutput, webErrors);

@@ -27,7 +27,7 @@ public sealed record GoogleRegistration(string Subject, string? TrustedEmail)
 
 public readonly record struct AccountMethods(bool LocalPassword, bool Google);
 
-public enum GoogleAccountOperation { Link, Unlink, SetPassword, Contact }
+public enum GoogleAccountOperation { Link, Unlink, SetPassword, Contact, BookingContact }
 
 // Created by the account service after reauthentication and kept in Web-protected state.
 public sealed record AuthorizedContact(AccountOwner Owner, int CustomerId, byte[] Version, VerificationScope Scope,
