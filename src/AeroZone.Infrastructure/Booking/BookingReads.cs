@@ -37,11 +37,14 @@ internal static class BookingReads
         db.Customers.AsNoTracking().Where(customer => customer.UserId == userId && customer.IsActive && !customer.IsWalkIn);
 
     internal static IQueryable<BookingCourt> Courts(AppDbContext db, User actor, int? branchId, int? courtId) =>
+        Courts(db, branchId, courtId, actor.Role is Role.Admin or Role.Customer ? null : actor.BranchId ?? 0);
+
+    internal static IQueryable<BookingCourt> Courts(AppDbContext db, int? branchId, int? courtId, int? allowedBranch = null) =>
         from court in db.Courts.AsNoTracking()
         join branch in db.Branches.AsNoTracking() on court.BranchId equals branch.Id
         where court.IsActive && branch.IsActive && (branchId == null || branch.Id == branchId) &&
             (courtId == null || court.Id == courtId) &&
-            (actor.Role == Role.Admin || actor.Role == Role.Customer || branch.Id == actor.BranchId)
+            (allowedBranch == null || branch.Id == allowedBranch)
         orderby court.Name, court.Id
         select new BookingCourt(court.Id, court.Name, court.CourtType, branch.Id, branch.Name);
 

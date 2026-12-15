@@ -1,0 +1,12 @@
+#search label { display: inline-grid; gap: .25rem; margin: 0 1rem .6rem 0; max-width: 100%; }
+#search :is(button, select, input) { min-height: 44px; max-width: 100%; }
+#search h2 { margin: 1rem 0 .25rem; font-size: 1.1rem; }
+#courts .slots { display: flex; gap: .3rem; overflow-x: auto; padding: .4rem .2rem; }
+.slots button { flex: 0 0 6rem; background: white; color: var(--green); }
+.slots [aria-pressed=true] { background: var(--green); color: white; }
+#search button:disabled { color: #525e57; background: #e4eae5; border-color: var(--line); cursor: default; }
+#search button[hidden] { display: none; }
+#search > section { margin-top: 1.5rem; padding: 1rem; background: white; border: 1px solid var(--line); border-radius: .5rem; }
+#search #selection { margin: 0; }
+#price { white-space: pre-line; }
+#next { min-width: 9rem; }

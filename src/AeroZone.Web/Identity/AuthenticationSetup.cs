@@ -45,7 +45,10 @@ internal static class AuthenticationSetup
             options.Events.OnSigningOut = context =>
             {
                 if (SessionBinding(context.HttpContext.User) is { } session)
+                {
                     context.HttpContext.RequestServices.GetRequiredService<IBookingLookupSessions>().Revoke(session);
+                    context.HttpContext.RequestServices.GetRequiredService<PortalDrafts>().Revoke(session);
+                }
                 return Task.CompletedTask;
             };
             var redirectToLogin = options.Events.OnRedirectToLogin;

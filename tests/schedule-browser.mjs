@@ -3,7 +3,10 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { verifyCustomerPortal } from "./portal-browser.mjs";
 import { openScheduleObserver } from "./schedule-live-browser.mjs";
+
+const portalOnly = process.argv.includes("--portal");
 
 const origin = new URL(process.env.AEROZONE_BROWSER_ORIGIN);
 assert.equal(origin.protocol, "https:");
@@ -11,7 +14,8 @@ assert.equal(origin.hostname, "localhost");
 const artifacts = resolve(process.env.AEROZONE_BROWSER_WORKSPACE);
 const profile = await mkdtemp(join(artifacts, "chrome-"));
 const chrome = process.env.AEROZONE_CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
-const child = spawn(chrome, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"],
+const profileFlags = portalOnly ? ["--guest", "--disable-extensions", "--no-first-run", "--no-default-browser-check"] : [];
+const child = spawn(chrome, ["--headless=new", ...profileFlags, "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"],
     { windowsHide: true, stdio: "ignore" });
 let chromeError;
 child.on("error", error => { chromeError = error; });
@@ -32,7 +36,7 @@ async function until(read, check, label) {
     throw new Error(label);
 }
 
-try {
+async function verify() {
     const [port, browserPath] = (await until(() => readFile(join(profile, "DevToolsActivePort"), "utf8"), Boolean,
         "Chrome did not expose its temporary DevTools socket")).split(/\r?\n/);
     const [page] = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
@@ -132,6 +136,10 @@ try {
     await viewport(1280);
     await navigate("/ops/schedule", "/account/login");
     assert.equal(await status(api(branch)), 401);
+    if (portalOnly) {
+        await verifyCustomerPortal({ login, navigate, evaluate, waitFor, viewport, key, command, screenshot, branch, createDate, tomorrow });
+        return;
+    }
     await login("admin");
     await waitFor("document.querySelectorAll('.schedule-booking').length === 7");
     assert.equal(await evaluate("Intl.DateTimeFormat().resolvedOptions().timeZone"), "America/Los_Angeles");
@@ -878,6 +886,9 @@ try {
     assert.deepEqual(exceptions, []);
     console.log("AZ-019 Chrome: nhận sân khách lẻ, quyết toán, tạo ba tuần và bỏ một, khôi phục biên nhận, cả bốn tuần xung đột, hủy lịch cố định, xác nhận lại và ngừng lịch khi còn 0 đơn.");
     console.log(`Trusted Chrome HTTPS: 1280, 820, 390; five roles; populated grid, keyboard, sticky scroll, XSS, session loss and refresh passed. Contrast: ${colors.map(entry => entry.contrast.toFixed(2)).join(", ")}.`);
+}
+try {
+    await verify();
 } finally {
     await observer?.close();
     if (socket?.readyState === WebSocket.OPEN) {

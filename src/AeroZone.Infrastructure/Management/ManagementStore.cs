@@ -28,6 +28,23 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
     internal DateTimeOffset Instant => clock.Now;
     internal Task<AppDbContext> OpenAsync(CancellationToken ct) => contexts.CreateDbContextAsync(ct);
 
+    internal sealed record OnlineOwner(User Actor, Customer Customer, BookingCourt? Court);
+
+    internal async Task<OnlineOwner?> ReadOnlineOwnerAsync(AppDbContext db, DateTime now, CancellationToken ct,
+        int? courtId = null)
+    {
+        if (current.Identity is not { Role: Role.Customer } identity) return null;
+        var owners = from actor in db.Users.AsNoTracking()
+            join customer in BookingReads.OwnedCustomer(db, identity.Id) on actor.Id equals customer.UserId
+            where actor.Id == identity.Id
+            select new { actor, customer };
+        var court = BookingReads.Courts(db, null, courtId);
+        var owner = courtId.HasValue
+            ? await owners.Select(x => new OnlineOwner(x.actor, x.customer, court.FirstOrDefault())).SingleOrDefaultAsync(ct)
+            : await owners.Select(x => new OnlineOwner(x.actor, x.customer, null)).SingleOrDefaultAsync(ct);
+        return owner is not null && IsAllowed(owner.Actor, false, Role.Customer, now) ? owner : null;
+    }
+
     internal async Task<User?> ReadActorAsync(AppDbContext db, bool adminOnly, CancellationToken ct, Role? additionalRole = null,
         DateTime? now = null)
     {

@@ -19,7 +19,8 @@ public sealed partial class ScheduleSqlTests
     private async Task VerifyBrowserWhenRequestedAsync(AppDbContext db, ScheduleSeed seed, WebApplicationFactory<Program> app)
     {
         var workerBrowser = Environment.GetEnvironmentVariable("AEROZONE_WORKER_BROWSER") == "1";
-        if (!workerBrowser && Environment.GetEnvironmentVariable("AEROZONE_SCHEDULE_BROWSER") != "1")
+        var portalBrowser = Environment.GetEnvironmentVariable("AEROZONE_PORTAL_BROWSER") == "1";
+        if (!workerBrowser && !portalBrowser && Environment.GetEnvironmentVariable("AEROZONE_SCHEDULE_BROWSER") != "1")
             return;
 
         // The AZ-014 snapshot test changed the live profile before reaching this optional fixture.
@@ -190,6 +191,7 @@ public sealed partial class ScheduleSqlTests
             var browser = new ProcessStartInfo("node") { WorkingDirectory = root, UseShellExecute = false,
                 CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
             browser.ArgumentList.Add(Path.Combine(root, "tests", workerBrowser ? "schedule-worker-browser.mjs" : "schedule-browser.mjs"));
+            if (portalBrowser) browser.ArgumentList.Add("--portal");
             browser.Environment["AEROZONE_BROWSER_ORIGIN"] = origin;
             browser.Environment["AEROZONE_BROWSER_WORKSPACE"] = outputPath;
             browser.Environment["AEROZONE_BROWSER_FIXTURE_PASSWORD"] = FixturePassword;
@@ -219,6 +221,7 @@ public sealed partial class ScheduleSqlTests
                 browser.Environment["AEROZONE_BROWSER_WORKER_EXPIRY"] = workerExpiry.BookingCode;
                 browser.Environment["AEROZONE_BROWSER_WORKER_NOSHOW"] = workerNoShow.BookingCode;
             }
+            var beforePortal = portalBrowser ? await SnapshotAsync(db) : null;
             using var process = Process.Start(browser)!;
             var stdout = process.StandardOutput.ReadToEndAsync(ct);
             var stderr = process.StandardError.ReadToEndAsync(ct);
@@ -227,6 +230,12 @@ public sealed partial class ScheduleSqlTests
                 await process.WaitForExitAsync(ct);
                 output.WriteLine(await stdout);
                 Assert.True(process.ExitCode == 0, await stderr);
+                if (beforePortal is not null)
+                {
+                    Assert.Equal(beforePortal, await SnapshotAsync(db));
+                    Assert.False(await db.BookingCodeSequences.AnyAsync(ct));
+                    return;
+                }
                 if (workerExpiry is not null && workerNoShow is not null)
                 {
                     Assert.Equal(BookingStatus.Cancelled, await db.Bookings.Where(x => x.Id == workerExpiry.Id).Select(x => x.Status).SingleAsync(ct));

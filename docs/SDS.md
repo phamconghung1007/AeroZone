@@ -349,8 +349,8 @@ Draft phía server trong cache/session có TTL, khóa vào Customer + session, c
 | Endpoint | Method | Vai trò | Mục đích |
 |---|---|---|---|
 | `/api/schedule` | GET | Operations | Dữ liệu lưới (7.4) |
-| `/api/pricing/preview` | POST | Operations, Customer | Xem trước giá, **không ghi DB** |
-| `/api/availability` | GET | Operations, Customer | Sân trống theo khung giờ; Customer chọn lưới slot theo ngày. |
+| `/api/pricing/preview` (Operations), `/portal/pricing/preview` (Customer) | POST | Theo policy của từng route | Dùng chung bộ tính giá. Portal xác định khách từ phiên và không nhận CustomerId. |
+| `/api/availability` | GET | Customer | Lưới sân theo chi nhánh và ngày. Chỉ trả thông tin sân và trạng thái ô. Operations tiếp tục dùng `/api/schedule`. |
 | `/portal/booking/draft` | POST | Customer | Lưu draft và preview; chưa giữ sân. |
 | `/portal/booking/confirm` | GET/POST | Customer | Xem form và xác nhận bằng key idempotency; commit rồi PRG. |
 | `/account/login`, `/account/register`, `/account/recovery` | GET/POST | Guest | Form local theo R6; recovery trả kết quả khởi tạo đồng nhất. |

@@ -82,6 +82,8 @@ jobs:
         run: node --test tests/recurring-bookings.test.mjs
       - name: Schedule realtime JavaScript
         run: node --test tests/schedule-live.test.mjs
+      - name: Customer portal selection
+        run: node --test tests/portal-search.test.mjs
       - name: Pull and verify pinned SQL Server test image
         shell: bash
         run: |

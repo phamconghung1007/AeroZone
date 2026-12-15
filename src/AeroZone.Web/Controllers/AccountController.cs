@@ -65,9 +65,6 @@ public sealed class AccountController(
         return LocalRedirect("/");
     }
 
-    [Authorize(Policy = "Customer"), HttpGet("/portal/search")]
-    public IActionResult Portal() => View("SessionPage", "Khu vực khách hàng. Tìm sân sẽ có ở mốc triển khai sau.");
-
     [AllowAnonymous, HttpGet("/error/403")]
     public IActionResult Denied()
     {

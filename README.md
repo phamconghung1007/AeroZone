@@ -455,3 +455,46 @@ SQL development đã có `StartedAt` là `2026-12-05T02:07:36.285579898Z` ở l�
 Final review đạt 308 ca Offline và 419 ca Full, gồm 111 ca SQL Server, với 0 fail, 0 skip và coverage Application 96,14% (622/647). TRX giữ đủ 393 tên AZ-016 và 418 tên AZ-017 trước review. Node đạt 59 ca. Chrome HTTPS đạt 1280, 820 và 390 px, kể cả tình huống phản hồi đến muộn khi yêu cầu tiếp theo đang chờ đối chiếu. Năm lượt cập nhật preview trên Chrome có max 467,30 ms gồm debounce 250 ms.
 
 Trong Full cuối, preview p95 đạt 143,40 ms với 8 lệnh SQL và schedule p95 đạt 121,72 ms với 5 lệnh SQL. Hai ca tranh slot nhận đủ 50 và 1.000 yêu cầu, mỗi ca ghi một đơn và 0 overlap. Create đạt 200/200 ở tải chào 50 request/giây trong cả hai fixture, với p95 463,32 ms trên lịch có dữ liệu và 450,93 ms trên lịch trống. Lượt Full đạt ngưỡng preview tại thời điểm đo. Ba cặp độc lập phía trên vẫn ghi nhận biến động vượt ngưỡng tại máy local.
+
+## Tìm sân cho khách hàng · AZ-021
+
+Đăng nhập bằng tài khoản Customer rồi mở `/portal/search`. Chọn chi nhánh và ngày chơi theo giờ Việt Nam. Mỗi sân đang hoạt động có 36 ô từ 06:00 đến 24:00. Ô hiện trạng thái trống, đã đặt hoặc quá hạn đặt trước. Chọn ô đầu rồi ô cuối trên cùng sân bằng chuột, chạm hoặc bàn phím. Đổi sân hay ngày sẽ bỏ lựa chọn cũ.
+
+`GET /api/availability` chỉ trả tên, mã sân, loại sân và trạng thái các ô. `POST /portal/pricing/preview` kiểm tra khoảng giờ, thời lượng, overlap và Gap Rule bằng service Online. Sau 250 ms, giao diện hiển thị giá gốc, ưu đãi thành viên, tổng và cọc VND. Khi bấm **Tiếp theo**, `POST /portal/booking/draft` kiểm tra lại quyền, lịch và giá. Nếu báo giá đã đổi, khách phải xem lại trước khi tiếp tục.
+
+`GET /portal/booking/confirm?draft=…` hiển thị tóm tắt chỉ đọc. Đường quay lại tìm sân đọc lại lịch và giá. Bản nháp được lưu trong bộ nhớ của Web, gắn với hồ sơ khách, phiên đăng nhập và SecurityStamp. Mỗi phiên giữ một nháp mới nhất. Giới hạn toàn tiến trình là 1.024 nháp. TTL tuyệt đối mặc định 20 phút, cấu hình qua `BookingDraft:LifetimeMinutes` (1–120 phút). Đăng xuất thu hồi nháp của phiên. Khởi động lại Web làm mất các nháp. ID lạ, hết hạn hoặc của phiên khác trả 404 cho Customer đã xác thực.
+
+Nháp không giữ sân. Bước này không cấp BookingCode, PayRef hay ghi Booking, lịch sử giá, điểm hoặc khoản thu. AZ-022 phải kiểm tra lại lịch, giá và quyền lúc xác nhận đơn thật.
+
+Benchmark local AZ-021 dùng MVC TestServer có xác thực và SQL Server Testcontainers với 155 booking. Mỗi endpoint chạy 5 lượt warm-up và 35 lượt tuần tự. Lịch trống trả 1.942 byte và Preview trả 314 byte. Gộp kiểm tra User và Customer vào một truy vấn giảm một lệnh SQL ở cả hai endpoint.
+
+| Lượt local | Lịch trống p50 / p95 / max (ms) | Lệnh SQL | Preview p50 / p95 / max (ms) | Lệnh SQL |
+|---|---:|---:|---:|---:|
+| Trước khi gộp truy vấn | 172,19 / 273,82 / 274,06 | 7 | 95,91 / 249,01 / 295,68 | 9 |
+| Sau khi gộp, lượt 1 | 87,16 / 149,29 / 185,47 | 6 | 53,99 / 162,78 / 340,70 | 8 |
+| Sau khi gộp, lượt 2 | 161,88 / 225,97 / 264,87 | 6 | 89,11 / 183,14 / 188,03 | 8 |
+| Full 15/12/2026 | 349,07 / 593,57 / 844,96 | 6 | 178,11 / 211,25 / 223,08 | 8 |
+| Đối chứng trước tối ưu bổ sung | 344,53 / 508,16 / 534,49 | 6 | 170,98 / 186,93 / 198,70 | 8 |
+| Bản thử gộp truy vấn sân | 293,53 / 603,86 / 1.615,04 | 6 | 78,11 / 213,65 / 315,75 | 7 |
+| Đo lại sau khi rút thay đổi khóa | 79,54 / 155,35 / 180,81 | 6 | 57,91 / 99,07 / 115,34 | 7 |
+| Full sau điều tra | 129,51 / 183,27 / 212,23 | 6 | 76,39 / 105,38 / 128,72 | 7 |
+
+Preview vượt mục tiêu p95 150 ms của NFR-PERF-04 trong các lượt ban đầu. Lượt 2 ghi p95 34,20 ms cho tổng thời gian từ khi driver gửi lệnh đến lúc nhận reader. Full ghi 49,13 ms theo cùng phép đo, Counter Preview p95 246,58 ms và Schedule p95 167,19 ms. Phép đo driver chỉ bao phủ một phần thời gian của request và chưa xác định nguyên nhân độ trễ đầu cuối. Hai fixture tải tạo đơn đều ghi 200/200 booking tại tải chào 50 yêu cầu/giây, không overlap. p95 đạt 1.403,81 ms với lịch có dữ liệu và 2.724,03 ms với lịch trống, đều vượt ngưỡng 700 ms.
+
+Full ngày 15/12/2026 đạt 514/514 ca, gồm 174 ca SQL Server, và giữ đủ 511 tên test của AZ-020. Coverage Application đạt 96,17% (753/783); Node đạt 73/73.
+
+Chrome với Kestrel HTTPS và SQL fixture đo 407, 473, 440 và 848 ms, gồm debounce 250 ms, khi đồng hồ bắt đầu trước lệnh gửi phím của DevTools. Lượt đo từ sự kiện chọn ô trong trang đến khi nút Tiếp theo cập nhật mất 676 ms. Chrome xác minh luồng chức năng ở 1280, 820, 390 và 360 px, gồm thao tác chạm và bàn phím, mở lại nháp và loại bỏ phản hồi giá đến muộn. Cả hai lượt 848 và 676 ms vượt ngưỡng 500 ms và được giữ trong TRX.
+
+Lượt đối chứng bổ sung giữ nguyên fixture, ngưỡng và tải. Counter Preview p95 149,51 ms. Tạo đơn p95 3.245,59 ms với lịch có dữ liệu và 4.714,82 ms với lịch trống. Cả hai ghi 200/200 booking, không overlap và không retry. Chrome mất 1.856 ms từ khi chọn ô đến khi cập nhật, gồm 258 ms trước fetch, 1.531 ms trong fetch và 68 ms sau fetch (các phần được làm tròn).
+
+Bản thử giảm Customer Preview từ 8 xuống 7 lệnh SQL bằng cách đọc sân cùng truy vấn User và Customer. p50 giảm trong lượt đo, còn p95 tăng và vẫn vượt 150 ms. Counter Preview p95 là 204,01 ms. Chrome ghi 631 ms, gồm 253 ms trước fetch, 333 ms trong fetch và 45 ms sau fetch.
+
+Bản thử gộp lệnh lấy khóa tạo đơn cho p95 2.961,17 ms với lịch có dữ liệu và 5.405,50 ms với lịch trống. Cả hai ghi 200/200 booking, không overlap. Lịch trống có 12 lượt retry sau lỗi chờ khóa 51020. Thay đổi gộp khóa đã được rút lại.
+
+Đối chứng AZ-020 từ commit `9455541b8bbf094f77d9b07f73fd3d9bebf7b4cc`, build Release và đo trên cùng máy, đạt p95 100,33 ms cho Counter Preview, 575,80 ms cho tạo đơn có dữ liệu và 1.322,61 ms cho tạo đơn lịch trống. Cả hai fixture tải ghi 200/200 booking, không overlap và không retry. Lịch trống vượt ngưỡng ngay ở bản đối chứng. Kết quả này chưa xác định nguyên nhân độ trễ của Customer Preview.
+
+Lượt đo sau khi rút thay đổi khóa đạt Counter Preview p95 74,23 ms, Operations Schedule p95 91,44 ms và Customer Preview p95 99,07 ms. Tạo đơn có dữ liệu đạt p95 164,86 ms và lịch trống đạt 154,52 ms, mỗi fixture ghi đủ 200 booking, không overlap và không retry.
+
+Chrome cùng lượt đo ghi 516 ms, gồm 261 ms trước fetch, 228 ms trong fetch và 27 ms sau fetch. Sau khi giao diện tái sử dụng bộ định dạng VND và chỉ cập nhật thuộc tính `aria-pressed` của những ô đổi trạng thái, Chrome đạt 474 ms với ngưỡng dưới 500 ms. Lượt này gồm 259 ms trước fetch, 210 ms trong fetch và 5 ms sau fetch.
+
+Full sau điều tra đạt 514/514 ca với 174 ca SQL Server, giữ đủ 511 tên test AZ-020 và coverage 96,17% (753/783). Counter Preview p95 69,58 ms, Operations Schedule p95 64,85 ms và tạo đơn có dữ liệu p95 396,65 ms. Ca tạo đơn trên lịch trống đạt 154,52 ms. Cả hai fixture tải chạy 200/200 ở tải chào 50 yêu cầu/giây, không overlap và không retry. Hai ca tranh cùng khung giờ với 50 và 1.000 yêu cầu đều đạt. Các lượt đo trước vẫn cho thấy độ trễ local biến động, kể cả ở bản đối chứng AZ-020.

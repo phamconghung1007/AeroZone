@@ -54,14 +54,15 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
             return Result<BookingPreview>.Fail(Concurrency);
         }
         var now = clock.Now;
-        var actor = await ActorAsync(store, db, channel, LocalSecond(now), ct);
+        var online = channel == BookingChannel.Online ? await store.ReadOnlineOwnerAsync(db, LocalSecond(now), ct, slot.CourtId) : null;
+        var actor = channel == BookingChannel.Online ? online?.Actor : await ActorAsync(store, db, channel, LocalSecond(now), ct);
         if (actor is null)
             return Result<BookingPreview>.Fail(Forbidden);
-        var court = await Courts(db, actor, null, slot.CourtId).SingleOrDefaultAsync(ct);
+        var court = channel == BookingChannel.Online ? online?.Court : await Courts(db, actor, null, slot.CourtId).SingleOrDefaultAsync(ct);
         if (court is null)
             return Result<BookingPreview>.Fail(channel == BookingChannel.Counter
                 ? await MissingCounterCourtAsync(db, actor, slot.CourtId, ct) : Unavailable);
-        var customer = await ReadCustomerAsync(db, actor, selection, channel, now, ct, walkIn);
+        var customer = online?.Customer ?? await ReadCustomerAsync(db, actor, selection, channel, now, ct, walkIn);
         if (customer is null)
             return Result<BookingPreview>.Fail(Forbidden);
         var settings = await SettingsAsync(db, ct);

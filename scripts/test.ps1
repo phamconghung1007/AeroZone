@@ -4,6 +4,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $requiredSqlTests = @(
+    'ScheduleSqlTests.CustomerDraftIsPrivateAndDoesNotReserveOrWriteBooking'
+    'ScheduleSqlTests.CustomerGridAndQuoteMeasureCommittedReads'
+    'ScheduleSqlTests.CustomerDraftExpiresAndRequiresFreshPriceAndActiveSession'
     'InitialDatabaseTests.InitialCreateAndRepeatedSeedPreserveFixturesAndUserEdits'
     'InitialDatabaseTests.ConflictingFixtureContactRollsBackTheEntireSeed'
     'InitialDatabaseTests.ContractChecksAndFilteredUniquenessAreEnforcedBySqlServer'

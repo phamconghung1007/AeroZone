@@ -1,0 +1,15 @@
+@model AeroZone.Web.Controllers.PortalDraft
+@using System.Globalization
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["ShowManagementNotice"] = false;
+    ViewData["Title"] = "Bản nháp đặt sân";
+    var q = Model.Quote;
+    var vi = CultureInfo.GetCultureInfo("vi-VN");
+}
+<h2>@q.Court · @q.Branch</h2>
+<p>@q.Start.ToString("dd/MM/yyyy HH:mm") – @(q.End.Date > q.Start.Date ? "24:00" : q.End.ToString("HH:mm"))</p>
+<p>Tổng dự kiến @q.Final.ToString("C0", vi) · Cọc dự kiến @q.Deposit.ToString("C0", vi)</p>
+<p>Bản nháp có hiệu lực tới @Model.Expires.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm dd/MM/yyyy") (giờ Việt Nam).
+Sân chưa được giữ chỗ. Giá và lịch trống sẽ được kiểm tra lại.</p>
+<a href="/portal/search?draft=@Model.Id">Quay lại chọn sân</a>

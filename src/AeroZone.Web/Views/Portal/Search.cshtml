@@ -1,0 +1,23 @@
+@model AeroZone.Web.Controllers.PortalSearch
+@{
+    Layout = "~/Views/Management/_Layout.cshtml";
+    ViewData["ShowManagementNotice"] = false;
+    ViewData["Title"] = "Tìm sân trống";
+    var q = Model.Previous?.Quote;
+    var date = q is null ? Model.Today : DateOnly.FromDateTime(q.Start);
+}
+@section PageAssets {
+    <link rel="stylesheet" href="/css/portal.css">
+    <script type="module" src="/js/portal-search.mjs"></script>
+}
+<section id="search" data-court="@q?.CourtId" data-first="@(q is null ? null : (int?)(q.Start.TimeOfDay.TotalMinutes - 360) / 30)"
+ data-last="@(q is null ? null : (int?)(q.End - q.Start.Date.AddHours(6)).TotalMinutes / 30 - 1)">
+<label>Chi nhánh <select id="branch">
+@foreach (var branch in Model.Branches) { <option value="@branch.Id" selected="@(branch.Id == q?.BranchId)">@branch.Name</option> }
+</select></label>
+<label>Ngày chơi <input type="date" id="date" value="@date.ToString("yyyy-MM-dd")"></label>
+<p>Chọn giờ bắt đầu, sau đó chọn ô cuối của khung giờ trên cùng sân.</p>
+<div id="courts"></div><button id="retry" type="button" hidden>Thử lại</button>
+<section aria-label="Khung giờ đã chọn"><h2 id="selection">Chưa chọn sân</h2><p id="status" role="status"></p>
+<p id="price" aria-live="polite"></p><p>Báo giá và bản nháp không giữ chỗ.</p>
+<button id="next" disabled>Tiếp theo</button></section></section>

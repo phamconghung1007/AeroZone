@@ -67,7 +67,7 @@
         <main id="main">
             <p class="breadcrumb"><a href="@home">@(customer ? "Tài khoản" : "Vận hành")</a> <span aria-hidden="true">/</span> @title</p>
             <h1>@title</h1>
-            @if (TempData["ManagementNotice"] is string notice)
+            @if (ViewData["ShowManagementNotice"] is not false && TempData["ManagementNotice"] is string notice)
             {
                 <p class="notice" role="status">@notice</p>
             }
