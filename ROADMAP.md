@@ -104,7 +104,7 @@ Implementation CI run `47370887692`, verify job `145173164424`, passed all 393 t
 | 18 AZ-018 **Completed 2026-12-05** | Cancellation, refund accounting, A5 and 80 mm internal invoices | UC-19/20, FR-LIF-05, FR-POR-05, FR-INV, BR-14 and R1–R4. Local and corrective CI passed 461 Full tests including 126 real SQL tests, 0 failed or skipped, and 66 Node cases. CI Application coverage was 95.91% (704/734). Staff request limits approved 2026-12-05. See SQL Server CI recovery evidence below. Physical printer verification remains pending. |
 | 19 AZ-019 **Completed 2026-12-06** | Walk-in, fixed 4 weeks, cancel fixed | UC-13/14/15, FR-BKG-06, FR-FIX-01–04, BR-18/19. Local and reference CI passed 487 Full tests, including 149 real SQL Server tests, with 0 failures or skips. Application coverage 96.07% (734/764), 69 Node tests. See AZ-019 acceptance evidence below. |
 | 20 AZ-020 **Completed 2026-12-06** | SignalR, booking workers, Admin audit UI, OTP maintenance | BR-22/23, FR-SYS-01/02/03, FR-AUTH-10. Reference CI passed 511 cases, including 171 on SQL Server. See acceptance evidence below. |
-| 21 AZ-021 **Local gates passed** | Customer mobile availability grid, contiguous slots, price preview and Next | FR-POR-01, BR-28. Next validates current availability and price, then stores a session-bound draft. Final local Full passed 514 tests with 96.17% Application coverage. Customer Preview p95 105.38 ms, Chrome 474 ms, and Counter create p95 396.65 ms populated / 154.52 ms empty. Earlier exceedances and the AZ-020 control are recorded in [README.md](README.md#tìm-sân-cho-khách-hàng--az-021). |
+| 21 AZ-021 **Completed 2026-12-15** | Customer mobile availability grid, contiguous slots, price preview and Next | FR-POR-01, BR-28. Next validates current availability and price, then stores a session-bound draft. Owner accepted `04af5bb`. Local and [CI run 49550203281](https://github.com/phamconghung1007/AeroZone/actions/runs/49550203281) passed 514 tests. See [acceptance evidence](#az-021-acceptance-evidence). |
 | 22 AZ-022 | Full online form, phone autofill/required, update checkbox, SMS OTP, draft and server confirmation | UC-24/40, FR-POR-11/12, BR-28/29; atomic booking/profile/stamp/consume, scope/deadline |
 | 23 AZ-023 | PayRef/VietQR or counter confirmation and booking result; fake bank provider/config | FR-BNK-01..03/14, FR-POR-13; QR vectors and payment-state continuity |
 | 24 AZ-024 | Webhook inbox, reconcile service, adapter if verified | FR-BNK-04..10, replay 20 times, crash/retry, webhook vs worker |
@@ -168,6 +168,24 @@ Reference p95 was 23.48 ms for Preview (8 SQL commands), 22.95 ms for Schedule (
 The worker cancelled 70 bookings past a malformed row in 2.24 seconds in implementation CI and 6.87 seconds in local Full. The focused test verified cursor continuity across the four-batch limit. SQL verifies separate transactions, concurrent state transitions, refunds, rollbacks, uncertain commits and restart. Trusted local Chrome measured 352.10 ms for quote, 226–294 ms across two authenticated grids, and 15.02 s to the first fallback poll. The real timer released the slot after 30.39 s. Audit list/detail use 4/3 SQL commands and redact unapproved values. OTP delayed callback, retention and quota tests passed using the dedicated principal, with unrelated operations denied and OTP deletion denied to ordinary Web.
 
 Development SQL CU28 16.0.4325.4 retained its existing container, `StartedAt=2026-12-06T03:18:53.338144601Z`, volume, migration, grants, fingerprints and 61 audit rows. Web retained its certificate, key ring and ports. Workers remain disabled by default in development. Physical printer verification is pending, and the webhook/worker race belongs to AZ-024. .NET 8 remains restricted to isolated PRN212/demo use.
+
+### AZ-021 acceptance evidence
+
+The owner accepted implementation commit `04af5bbf252ea74f7a00af2a5f0779fce8beac80` on 2026-12-15. [CI run 49550203281, job 152562083012](https://github.com/phamconghung1007/AeroZone/actions/runs/49550203281/job/152562083012) succeeded. Downloaded [artifact 16884792455](https://github.com/phamconghung1007/AeroZone/actions/runs/49550203281/artifacts/16884792455) matched SHA-256 `d398b5241daa1ae1de7e82ad33f994de257b3db6f73093b86358fe56b00e00e6`.
+
+Local and CI passed 236 unit, 104 offline integration and 174 real SQL Server tests, for 514 total with zero failures or skips. Both retained all 511 accepted AZ-020 test names and reported 96.17% Application line coverage (753/783). Node passed 73 cases and Release built with zero warnings or errors.
+
+| Measurement | Local (ms) | CI (ms) |
+|---|---:|---:|
+| Customer availability p95, 6 SQL commands | 183.27 | 36.37 |
+| Customer Preview p95, 7 SQL commands | 105.38 | 23.68 |
+| Counter Preview p95, 8 SQL commands | 69.58 | 16.57 |
+| Operations Schedule p95, 5 SQL commands | 64.85 | 15.98 |
+| Counter Create p95, populated calendar | 396.65 | 14.68 |
+| Counter Create p95, empty calendar | 154.52 | 27.77 |
+| Chrome quote update including debounce | 474 | Local browser check |
+
+In both environments, each Create fixture persisted 200/200 bookings at an offered load of 50 requests per second with zero overlaps or retries. Both same-slot cases admitted all 50 and 1,000 requests, with one booking and zero overlaps per case. The [README](README.md#tìm-sân-cho-khách-hàng--az-021) records earlier local latency exceedances and the AZ-020 control.
 
 ## Daily operating procedure
 Issue -> FR/BR/UC -> owner-selected checkout -> Codex plan/implement -> tests -> review diff -> owner approval -> commit -> push or fast-forward main -> verify clean/sync -> update progress. PR optional for solo; no force push. Do not mark work complete from code generation alone. Track actual dates, commit SHA/PR link if any, test evidence, blockers in GitHub Issues; roadmap stays the plan.
