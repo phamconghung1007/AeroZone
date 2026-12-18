@@ -105,7 +105,7 @@ Implementation CI run `47370887692`, verify job `145173164424`, passed all 393 t
 | 19 AZ-019 **Completed 2026-12-06** | Walk-in, fixed 4 weeks, cancel fixed | UC-13/14/15, FR-BKG-06, FR-FIX-01–04, BR-18/19. Local and reference CI passed 487 Full tests, including 149 real SQL Server tests, with 0 failures or skips. Application coverage 96.07% (734/764), 69 Node tests. See AZ-019 acceptance evidence below. |
 | 20 AZ-020 **Completed 2026-12-06** | SignalR, booking workers, Admin audit UI, OTP maintenance | BR-22/23, FR-SYS-01/02/03, FR-AUTH-10. Reference CI passed 511 cases, including 171 on SQL Server. See acceptance evidence below. |
 | 21 AZ-021 **Completed 2026-12-15** | Customer mobile availability grid, contiguous slots, price preview and Next | FR-POR-01, BR-28. Next validates current availability and price, then stores a session-bound draft. Owner accepted `04af5bb`. Local and [CI run 49550203281](https://github.com/phamconghung1007/AeroZone/actions/runs/49550203281) passed 514 tests. See [acceptance evidence](#az-021-acceptance-evidence). |
-| 22 AZ-022 | Full online form, phone autofill/required, update checkbox, SMS OTP, draft and server confirmation | UC-24/40, FR-POR-11/12, BR-28/29; atomic booking/profile/stamp/consume, scope/deadline |
+| 22 AZ-022 **Completed 2026-12-18** | Full online form, phone autofill/required, update checkbox, SMS OTP, draft and server confirmation | UC-24/40, FR-POR-11/12, BR-28/29. Atomic booking, contact and OTP update verified on real SQL Server. See [acceptance evidence](#az-022-acceptance-evidence). |
 | 23 AZ-023 | PayRef/VietQR or counter confirmation and booking result; fake bank provider/config | FR-BNK-01..03/14, FR-POR-13; QR vectors and payment-state continuity |
 | 24 AZ-024 | Webhook inbox, reconcile service, adapter if verified | FR-BNK-04..10, replay 20 times, crash/retry, webhook vs worker |
 | 25 AZ-025 | Reconciliation UI, polling, partial/excess/late | FR-BNK-11..16, scope, fake end-to-end; v0.5.0 |
@@ -186,6 +186,31 @@ Local and CI passed 236 unit, 104 offline integration and 174 real SQL Server te
 | Chrome quote update including debounce | 474 | Local browser check |
 
 In both environments, each Create fixture persisted 200/200 bookings at an offered load of 50 requests per second with zero overlaps or retries. Both same-slot cases admitted all 50 and 1,000 requests, with one booking and zero overlaps per case. The [README](README.md#tìm-sân-cho-khách-hàng--az-021) records earlier local latency exceedances and the AZ-020 control.
+
+### AZ-022 acceptance evidence
+
+Accepted on 2026-12-18 under the owner-approved D-18/R5 workflow. Implementation commit `ad421b64ba2310629515c54265147438b9fac035` passed [CI run 49566000099, job 152618267105](https://github.com/phamconghung1007/AeroZone/actions/runs/49566000099/job/152618267105). Downloaded [artifact 16894016144](https://github.com/phamconghung1007/AeroZone/actions/runs/49566000099/artifacts/16894016144) matched SHA-256 `b67d8f21a65fdedd530bf09e22d8fa735cacbd27293262294fc59b3220815a79`.
+
+Local and CI each passed 236 unit, 104 offline integration and 179 real SQL Server tests, for 519 total with zero failures or skips. The TRX case names match between environments and retain all 514 accepted AZ-021 cases. Both passed 74 Node tests and reported 96.00% Application line coverage (769/801). Locked restore and Release build passed with zero warnings or errors. The NuGet audit reported zero known direct or transitive vulnerabilities across seven projects. Runtime gates verified the loaded ASP.NET Core and .NET runtime pair at 8.0.34 and rejected the old 8.0.30 pair.
+
+| Measurement | Local (ms) | CI (ms) |
+|---|---:|---:|
+| Customer availability p95, 6 SQL commands | 175.62 | 37.29 |
+| Customer Preview p95, 7 SQL commands | 106.41 | 22.35 |
+| Counter Preview p95, 8 SQL commands | 94.07 | 17.85 |
+| Operations Schedule p95, 5 SQL commands | 63.94 | 16.27 |
+| Counter Create p95, populated calendar | 96.66 | 16.04 |
+| Counter Create p95, empty calendar | 306.49 | 33.54 |
+| Chrome quote update including debounce | 481 | Local browser check |
+| Snapshot confirmation, one sample, 25 SQL commands | 288.69 | 67.79 |
+| Verified phone update and confirmation, one sample, 35 SQL commands | 480.06 | 78.57 |
+| Phone update recovered after lost acknowledgment, one sample, 43 SQL commands | 493.05 | 90.60 |
+
+Each populated and empty Counter Create fixture persisted all 200 offered bookings at 50 requests per second with zero overlaps or retries in both environments. The 50- and 1,000-request same-slot contention gates each produced one booking and zero overlaps. Chrome on trusted local HTTPS exercised all three contact scenarios, an incorrect OTP with form state retained, and receipt recovery after the committed response was discarded and the customer signed in again.
+
+Real SQL and integration tests verified booking, overlap blocks, optional contact and SecurityStamp updates, ChangePhone consumption, audit and receipt commit atomically. They exercised rollback, stale or conflicting input, competing confirmation, and durable receipt recovery after a lost SQL commit acknowledgment. Review fixed a late Google callback that could have been accepted after a newer challenge, scoped recovery after stamp rotation to the stamp issued by the committing attempt, and rejected changed payloads when replaying a cleared draft. The Full verifier was corrected to require both exact parameterized proof test names.
+
+The SQL Server development container, volume, schema, permissions and data were preserved. AZ-022 covers PayAtCounter confirmation and uses fake SMS and a simulated Google provider for automated evidence. Online payment is outside this milestone. The AZ-028 follow-up for Customer Preview remains open.
 
 ## Daily operating procedure
 Starting with AZ-022, use one workflow for implementation, independent self-review, fixes and verification within the owner-approved work package. Commit and push fast-forward to main after the mandatory local gates pass. Verify CI and its artifacts for the implementation SHA before recording acceptance in a ROADMAP-only commit. Push that commit and verify its CI, repository synchronization and working tree. Use the approved requirements and scope in D-18/R5. PRs remain optional for solo work.
