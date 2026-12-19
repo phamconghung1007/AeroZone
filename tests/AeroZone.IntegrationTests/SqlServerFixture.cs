@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using AeroZone.Infrastructure.Persistence;
+using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Networks;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Testcontainers.MsSql;
@@ -20,25 +22,35 @@ public sealed class SqlServerFixture : IAsyncLifetime
     private readonly string runtimePassword = NewPassword();
     private readonly string maintenancePassword = NewPassword();
     private MsSqlContainer? container;
+    private INetwork? vietQrNetwork;
 
     public string EngineEvidence { get; private set; } = string.Empty;
-    internal string ContainerId => container?.Id ?? throw new InvalidOperationException("Isolated SQL container has not started.");
+    internal const string VietQrImageVariable = "AEROZONE_VIETQR_LINUX_IMAGE";
+    internal const string VietQrSqlAlias = "fixture-sql";
+    internal string VietQrNetworkName => vietQrNetwork?.Name ?? throw new InvalidOperationException("VietQR fixture network has not started.");
 
     public async Task InitializeAsync()
     {
-        container = new MsSqlBuilder(Image)
+        var builder = new MsSqlBuilder(Image)
             .WithDockerEndpoint(OperatingSystem.IsWindows()
                 ? "npipe://./pipe/docker_engine"
                 : "unix:///var/run/docker.sock")
             .WithHostname(hostname)
             .WithEnvironment("MSSQL_PID", "Developer")
             .WithPassword(NewPassword())
-            .WithCreateParameterModifier(parameters => parameters.HostConfig!.PortBindings["1433/tcp"][0].HostIP = "127.0.0.1")
-            .Build();
+            .WithCreateParameterModifier(parameters => parameters.HostConfig!.PortBindings["1433/tcp"][0].HostIP = "127.0.0.1");
 
         try
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+            if (Environment.GetEnvironmentVariable(VietQrImageVariable) is { Length: > 0 })
+            {
+                // Attach at creation so Docker publishes the host SQL port on this bridge.
+                vietQrNetwork = new NetworkBuilder().WithName($"aerozone-az023-qr-{Guid.NewGuid():N}").Build();
+                await vietQrNetwork.CreateAsync(deadline.Token);
+                builder = builder.WithNetwork(vietQrNetwork).WithNetworkAliases(VietQrSqlAlias);
+            }
+            container = builder.Build();
             await container.StartAsync(deadline.Token);
             Assert.NotEqual(14330, container.GetMappedPublicPort(1433));
 
@@ -130,11 +142,22 @@ public sealed class SqlServerFixture : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if (container is null)
-            return;
-
-        await container.DisposeAsync();
-        container = null;
+        try
+        {
+            if (container is not null)
+            {
+                await container.DisposeAsync();
+                container = null;
+            }
+        }
+        finally
+        {
+            if (vietQrNetwork is not null)
+            {
+                await vietQrNetwork.DisposeAsync();
+                vietQrNetwork = null;
+            }
+        }
     }
 
     private SqlConnectionStringBuilder Target(string database) => new(container!.GetConnectionString())
