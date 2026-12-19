@@ -106,7 +106,7 @@ Implementation CI run `47370887692`, verify job `145173164424`, passed all 393 t
 | 20 AZ-020 **Completed 2026-12-06** | SignalR, booking workers, Admin audit UI, OTP maintenance | BR-22/23, FR-SYS-01/02/03, FR-AUTH-10. Reference CI passed 511 cases, including 171 on SQL Server. See acceptance evidence below. |
 | 21 AZ-021 **Completed 2026-12-15** | Customer mobile availability grid, contiguous slots, price preview and Next | FR-POR-01, BR-28. Next validates current availability and price, then stores a session-bound draft. Owner accepted `04af5bb`. Local and [CI run 49550203281](https://github.com/phamconghung1007/AeroZone/actions/runs/49550203281) passed 514 tests. See [acceptance evidence](#az-021-acceptance-evidence). |
 | 22 AZ-022 **Completed 2026-12-18** | Full online form, phone autofill/required, update checkbox, SMS OTP, draft and server confirmation | UC-24/40, FR-POR-11/12, BR-28/29. Atomic booking, contact and OTP update verified on real SQL Server. See [acceptance evidence](#az-022-acceptance-evidence). |
-| 23 AZ-023 **Pending CI acceptance** | PayRef/VietQR or counter confirmation and booking result; fake bank provider/config | FR-BNK-01..03/14, FR-POR-13. Customer Preview local Full p95 159.71 ms exceeded 150 ms. The owner approved a one-time local pre-push exception under D-18/R5. The unchanged threshold applies to implementation and acceptance CI. |
+| 23 AZ-023 **Completed 2026-12-19** | PayRef/VietQR or counter confirmation and booking result; fake bank provider/config | FR-BNK-01..03/14, FR-POR-13. Customer Preview local Full p95 159.71 ms exceeded 150 ms. The owner approved a one-time local pre-push exception under D-18/R5. The unchanged threshold applies to both CI runs. See [acceptance evidence](#az-023-acceptance-evidence). |
 | 24 AZ-024 | Webhook inbox, reconcile service, adapter if verified | FR-BNK-04..10, replay 20 times, crash/retry, webhook vs worker |
 | 25 AZ-025 | Reconciliation UI, polling, partial/excess/late | FR-BNK-11..16, scope, fake end-to-end; v0.5.0 |
 | 26 AZ-026 | Reports/KPI/top customers | FR-RPT-01..07/09, independent SQL reconciliation |
@@ -211,6 +211,27 @@ Each populated and empty Counter Create fixture persisted all 200 offered bookin
 Real SQL and integration tests verified booking, overlap blocks, optional contact and SecurityStamp updates, ChangePhone consumption, audit and receipt commit atomically. They exercised rollback, stale or conflicting input, competing confirmation, and durable receipt recovery after a lost SQL commit acknowledgment. Review fixed a late Google callback that could have been accepted after a newer challenge, scoped recovery after stamp rotation to the stamp issued by the committing attempt, and rejected changed payloads when replaying a cleared draft. The Full verifier was corrected to require both exact parameterized proof test names.
 
 The SQL Server development container, volume, schema, permissions and data were preserved. AZ-022 covers PayAtCounter confirmation and uses fake SMS and a simulated Google provider for automated evidence. Online payment is outside this milestone. The AZ-028 follow-up for Customer Preview remains open.
+
+### AZ-023 acceptance evidence
+
+Acceptance entry dated 2026-12-19. Final implementation SHA `26c511d6f3c7ef2495e88cd7ce58adf969b11dda` passed [CI run 50478130520, job 155754058535](https://github.com/phamconghung1007/AeroZone/actions/runs/50478130520/job/155754058535). [Artifact 17305733653](https://github.com/phamconghung1007/AeroZone/actions/runs/50478130520/artifacts/17305733653) matched SHA-256 `c6cd5c49d8487bc0c5f5c13085d30fbf2f0dcac38e3212502c42337a6b4ef4f1`. Final acceptance requires successful CI and artifact verification for the ROADMAP-only commit as well.
+
+Local and implementation CI each passed 526 .NET tests, including 236 unit, 107 offline integration and 183 real SQL Server tests, with zero failures or skips. The three TRX test-name sets match and retain all 519 AZ-022 cases. Both passed 74 Node tests. Application line coverage was 95.82% (779/813). Locked restore, Release build, runtime 8.0.34, EF, NuGet, SignalR integrity, Docker and startup guards passed. Both 50/1,000-request contention cases produced one booking with zero overlaps, and both Create load fixtures persisted 200/200 bookings at 50 offered requests per second without retry or overlap.
+
+| Measurement | Local (ms) | Implementation CI (ms) | Limit (ms) |
+|---|---:|---:|---:|
+| Customer Preview p95, 5 SQL commands | 159.71 | 27.38 | 150 |
+| Counter Preview p95, 5 SQL commands | 106.06 | 18.87 | 150 |
+| Operations Schedule p95, 5 SQL commands | 78.40 | 17.22 | 300 |
+| Counter Create p95, populated calendar | 197.11 | 17.14 | 700 |
+| Counter Create p95, empty calendar | 197.72 | 36.95 | 700 |
+| Chrome quote update with 250 ms debounce | 386 | Local HTTPS | <500 |
+
+The local Customer Preview exceeded the limit. The owner approved a one-time D-18/R5 pre-push exception for AZ-023. The [decision](docs/DECISIONS.md#ngoại-lệ-một-lần-cho-bước-trước-push-az-023-d-18r5), paired measurements and historical failures remain recorded. EF projection and interception corrections reduced actual SQL commands from eight to five. Session-read and connection/transaction latency variability remain unresolved and assigned to AZ-028 for representative testing and dependency reassessment.
+
+VietQR passed vectors with CRC `651C` and `02B1`, owner-only access, D/H, committed-cash deposit continuity, PayRef collision and replay checks, and atomic OTP/profile/booking recovery. Docker Web Linux generated PNGs offline for independent ZXing.Net decoding. The first two CI runs exposed fixture networking failures. The final correction creates the SQL fixture directly on a dedicated bridge while preserving the runner loopback port and TLS verification. [Initial run 50474329701](https://github.com/phamconghung1007/AeroZone/actions/runs/50474329701) · [Corrective run 50476340674](https://github.com/phamconghung1007/AeroZone/actions/runs/50476340674)
+
+The SQL development snapshot was preserved throughout this acceptance workflow. VietQR remains a simulated PRN212/demo flow. Provider verification, webhooks and reconciliation remain later milestones.
 
 ## Daily operating procedure
 Starting with AZ-022, use one workflow for implementation, independent self-review, fixes and verification within the owner-approved work package. Commit and push fast-forward to main after the mandatory local gates pass. Verify CI and its artifacts for the implementation SHA before recording acceptance in a ROADMAP-only commit. Push that commit and verify its CI, repository synchronization and working tree. Use the approved requirements and scope in D-18/R5. PRs remain optional for solo work.
