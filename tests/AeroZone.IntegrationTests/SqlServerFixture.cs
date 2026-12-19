@@ -22,6 +22,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
     private MsSqlContainer? container;
 
     public string EngineEvidence { get; private set; } = string.Empty;
+    internal string ContainerId => container?.Id ?? throw new InvalidOperationException("Isolated SQL container has not started.");
 
     public async Task InitializeAsync()
     {

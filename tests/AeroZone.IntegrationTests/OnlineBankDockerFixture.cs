@@ -22,6 +22,8 @@ public sealed partial class ScheduleSqlTests
             return;
         Assert.Equal("linux", await DockerAsync(["image", "inspect", "--format", "{{.Os}}", image]));
         var name = $"aerozone-az023-qr-{Guid.NewGuid():N}";
+        var network = name + "-bridge";
+        var sqlContainer = fixture.ContainerId;
         var path = Directory.CreateTempSubdirectory("aerozone-az023-qr-");
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -41,7 +43,11 @@ public sealed partial class ScheduleSqlTests
             Assert.StartsWith("AeroZoneDb_Test_", sql.InitialCatalog);
             var port = sql.DataSource.Split(',')[^1];
             Assert.True(int.TryParse(port, out var dbPort) && dbPort != 14330);
-            sql.DataSource = $"host.docker.internal,{dbPort}";
+            // SQL is published on the Docker host loopback for the test process.
+            // Web uses a separate fixture bridge to reach SQL without exposing that port.
+            await DockerAsync(["network", "create", network]);
+            await DockerAsync(["network", "connect", "--alias", "fixture-sql", network, sqlContainer]);
+            sql.DataSource = "fixture-sql,1433";
             var settings = new Dictionary<string, string>
             {
                 ["ASPNETCORE_ENVIRONMENT"] = "Development",
@@ -54,7 +60,7 @@ public sealed partial class ScheduleSqlTests
                 ["OnlineBankPayments__Mode"] = "Fake",
                 [$"OnlineBankPayments__Accounts__{seed.BranchId}"] = DemoAccount
             };
-            await DockerAsync(["run", "-d", "--name", name, "--add-host", "host.docker.internal:host-gateway",
+            await DockerAsync(["run", "-d", "--name", name, "--network", network,
                 "-p", "127.0.0.1::8443", "--mount", $"type=bind,source={pfx},target=/tls/localhost.pfx,readonly",
                 .. settings.Keys.SelectMany(setting => new[] { "--env", setting }), image], settings);
             var mapped = await DockerAsync(["port", name, "8443/tcp"]);
@@ -109,6 +115,8 @@ public sealed partial class ScheduleSqlTests
         finally
         {
             await DockerAsync(["rm", "-f", name], allowFailure: true);
+            await DockerAsync(["network", "disconnect", network, sqlContainer], allowFailure: true);
+            await DockerAsync(["network", "rm", network], allowFailure: true);
             path.Delete(recursive: true);
         }
     }
