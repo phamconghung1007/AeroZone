@@ -21,7 +21,6 @@
         <dt>Giảm thành viên</dt><dd>@q.DiscountPercent.ToString("0.##", vi)% · @q.Discount.ToString("C0", vi)</dd>
         <dt>Tổng</dt><dd>@q.Final.ToString("C0", vi)</dd>
         <dt>Cọc</dt><dd>@q.Deposit.ToString("C0", vi)</dd>
-        <dt>Phương thức</dt><dd>Thanh toán tại quầy</dd>
     </dl>
     @if (q.Deposit > 0)
     {
@@ -39,6 +38,37 @@
     <input type="hidden" name="draft" value="@Model.Draft.Id">
     <input type="hidden" name="terms" value="@(Model.Terms is { } currentTerms ? BookingRequest.Fingerprint(currentTerms) : null)">
     <input type="hidden" name="requestKey" value="@Model.Draft.RequestKey">
+    @if (Model.BankOffer is { } bank)
+    {
+        <input type="hidden" name="bankTerms" value="@bank.Terms">
+    }
+    <fieldset>
+        <legend>Phương thức thanh toán</legend>
+        <label class="checkbox">
+            <input type="radio" name="paymentMethod" value="PayAtCounter" required
+                   checked="@(Model.Contact.PaymentMethod != "BankTransfer")"> Thanh toán tại quầy
+        </label>
+        @if (Model.BankOffer is { } offer)
+        {
+            <label class="checkbox">
+                <input type="radio" name="paymentMethod" value="BankTransfer" required
+                       checked="@(Model.Contact.PaymentMethod == "BankTransfer")"> Chuyển khoản ngân hàng qua VietQR (mô phỏng)
+            </label>
+            <p>Chỉ dùng dữ liệu kiểm thử. Hệ thống chưa nhận hoặc xác nhận giao dịch ngân hàng.</p>
+            @if (offer.GraceMinutes > 0)
+            {
+                <p>Thời gian giữ sân có thể kéo dài thêm tối đa @offer.GraceMinutes phút sau hạn gửi cọc, đến trước giờ bắt đầu.</p>
+            }
+        }
+        else if (q.Deposit > 0)
+        {
+            <p>Chi nhánh hiện chỉ hỗ trợ đặt cọc tại quầy.</p>
+        }
+        else
+        {
+            <p>Đơn này không yêu cầu đặt cọc.</p>
+        }
+    </fieldset>
     <label>Người liên hệ <input name="name" required maxlength="100" value="@Model.Contact.Name" autocomplete="name"></label>
     <label>Số điện thoại liên hệ <input name="phone" type="tel" required maxlength="40" value="@Model.Contact.Phone" autocomplete="tel"></label>
     <label>Ghi chú <textarea name="notes" maxlength="500">@Model.Contact.Notes</textarea></label>

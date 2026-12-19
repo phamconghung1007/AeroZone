@@ -25,7 +25,7 @@ internal sealed partial class SqlBookingService
         Guid correlationId, CancellationToken ct)
     {
         if (confirmation.DraftId is not { Length: 64 } || confirmation.Terms is not { Length: 64 } ||
-            string.IsNullOrEmpty(current.SessionBinding))
+            !Enum.IsDefined(confirmation.PaymentMethod) || string.IsNullOrEmpty(current.SessionBinding))
             return Task.FromResult(Result<CreatedBooking>.Fail(Invalid));
         return CreateAsync(confirmation.Slot, null, confirmation.Contact, BookingChannel.Online, requestKey,
             correlationId, ct, confirmation: confirmation);
@@ -35,12 +35,13 @@ internal sealed partial class SqlBookingService
         ReadOnlineConfirmationAsync(requestKey, null, ct);
 
     public Task<Result<CreatedBooking>> ReplayOnlineConfirmationAsync(string draftId, BookingContact contact, bool updatePhone,
-        string requestKey, CancellationToken ct)
+        string requestKey, CancellationToken ct, OnlinePaymentMethod paymentMethod = OnlinePaymentMethod.PayAtCounter)
     {
         var normalized = ValidateContact(contact, BookingChannel.Online);
-        if (draftId is not { Length: 64 } || normalized.Data is not { } snapshot || current.Identity is not { } identity)
+        if (draftId is not { Length: 64 } || !Enum.IsDefined(paymentMethod) || normalized.Data is not { } snapshot ||
+            current.Identity is not { } identity)
             return Task.FromResult(Result<CreatedBooking>.Fail(ConfirmationMissing));
-        return ReadOnlineConfirmationAsync(requestKey, OnlineReceipt(identity.Id, requestKey, draftId, snapshot, updatePhone), ct);
+        return ReadOnlineConfirmationAsync(requestKey, OnlineReceipt(identity.Id, requestKey, draftId, snapshot, updatePhone, paymentMethod), ct);
     }
 
     private async Task<Result<CreatedBooking>> ReadOnlineConfirmationAsync(string requestKey, ReceiptScope? replay, CancellationToken ct)
@@ -67,10 +68,11 @@ internal sealed partial class SqlBookingService
     }
 
     // The server-issued draft ID identifies an immutable court and interval, even after the draft expires.
-    private static ReceiptScope OnlineReceipt(int actorId, string key, string draftId, BookingContact contact, bool updatePhone) =>
+    private static ReceiptScope OnlineReceipt(int actorId, string key, string draftId, BookingContact contact, bool updatePhone,
+        OnlinePaymentMethod paymentMethod) =>
         ReceiptScope.Create(actorId, key, HashPayload(new
         {
-            DraftId = draftId, contact.Name, contact.Phone, contact.Notes, UpdatePhone = updatePhone, Payment = "PayAtCounter"
+            DraftId = draftId, contact.Name, contact.Phone, contact.Notes, UpdatePhone = updatePhone, Payment = paymentMethod.ToString()
         }), OnlineConfirmationOperation);
 
     private BookingPhoneProof? BoundPhoneProof(OnlineBookingConfirmation? confirmation, int userId, int customerId, string? phone)

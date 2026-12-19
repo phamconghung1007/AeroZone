@@ -18,7 +18,8 @@ namespace AeroZone.Infrastructure.Bookings;
 
 internal sealed partial class SqlBookingService(ManagementStore store, ICurrentUser current, IClock clock,
     ExactPhoneSelectionProofs selectionProofs, ILogger<SqlBookingService>? logger = null, BookingNotifications? notifications = null,
-    SqlVerificationService? verification = null)
+    SqlVerificationService? verification = null, FakeOnlineBankAccounts? bankAccounts = null,
+    Func<string>? payRefGenerator = null)
     : IBookingService, IWalkInService
 {
     private const string Action = "Booking.Created";
@@ -56,18 +57,21 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
             return Result<BookingPreview>.Fail(Concurrency);
         }
         var now = clock.Now;
-        var online = channel == BookingChannel.Online ? await store.ReadOnlineOwnerAsync(db, LocalSecond(now), ct, slot.CourtId) : null;
-        var actor = channel == BookingChannel.Online ? online?.Actor : await ActorAsync(store, db, channel, LocalSecond(now), ct);
+        var online = channel == BookingChannel.Online
+            ? await store.ReadOnlineOwnerAsync(db, LocalSecond(now), ct, slot.CourtId, includeSettings: true) : null;
+        var counter = channel == BookingChannel.Counter
+            ? await store.ReadCounterPreviewAsync(db, slot.CourtId, LocalSecond(now), ct) : null;
+        var actor = online?.Actor ?? counter?.Actor;
         if (actor is null)
             return Result<BookingPreview>.Fail(Forbidden);
-        var court = channel == BookingChannel.Online ? online?.Court : await Courts(db, actor, null, slot.CourtId).SingleOrDefaultAsync(ct);
+        var court = online?.Court ?? counter?.Court;
         if (court is null)
             return Result<BookingPreview>.Fail(channel == BookingChannel.Counter
                 ? await MissingCounterCourtAsync(db, actor, slot.CourtId, ct) : Unavailable);
         var customer = online?.Customer ?? await ReadCustomerAsync(db, actor, selection, channel, now, ct, walkIn);
         if (customer is null)
             return Result<BookingPreview>.Fail(Forbidden);
-        var settings = await SettingsAsync(db, ct);
+        var settings = online?.Settings ?? counter?.Settings;
         return settings is null
             ? Result<BookingPreview>.Fail(InvalidSettings)
             : await QuoteAsync(db, slot, court, customer, settings, now, channel, ct, walkIn: walkIn);
@@ -78,6 +82,7 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
         OnlineBookingConfirmation? confirmation = null)
     {
         ct.ThrowIfCancellationRequested();
+        var bankSelected = confirmation?.PaymentMethod == OnlinePaymentMethod.BankTransfer;
         var validated = !ValidSlot(slot, selection, channel, walkIn) ? Result<BookingContact>.Fail(Invalid)
             : !BookingRequest.IsValidKey(requestKey) ? Result<BookingContact>.Fail(new Error("VAL_FORMAT",
                 "Khóa yêu cầu phải gồm 1–64 chữ cái thường ASCII hoặc chữ số.", nameof(requestKey)))
@@ -103,7 +108,7 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
         return result;
 
         ReceiptScope Scope(int actorId, int customerId, BookingContact data) => confirmation is not null
-            ? OnlineReceipt(actorId, requestKey, confirmation.DraftId, data, confirmation.UpdatePhone)
+            ? OnlineReceipt(actorId, requestKey, confirmation.DraftId, data, confirmation.UpdatePhone, confirmation.PaymentMethod)
             : walkIn ? ReceiptScope.Create(actorId, requestKey, HashPayload(new
             {
                 slot.CourtId, ConfirmedStart = slot.Times.Start.Ticks, End = slot.Times.End.Ticks,
@@ -144,7 +149,7 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
                 }
                 catch (Exception error) when (!ct.IsCancellationRequested && BookingSqlFailures.IsDatabaseFailure(error))
                 {
-                    if (!BookingSqlFailures.IsTransient(error))
+                    if (!BookingSqlFailures.IsTransient(error) && !(bankSelected && BookingSqlFailures.IsPayRefDuplicate(error)))
                         return Result<CreatedBooking>.Fail(WriteFailed);
                     if (retry == BookingSqlFailures.MaximumRetries)
                         return Result<CreatedBooking>.Fail(Concurrency);
@@ -176,7 +181,7 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
                 if (!string.Equals(expectedHash, hash, StringComparison.Ordinal))
                     return Result<CreatedBooking>.Fail(Forbidden);
                 await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-                await LockConfigurationAsync(db, ct);
+                await LockConfigurationAsync(db, ct, bankSelected);
                 await LockAsync(db, [scope.Resource], ct);
                 var phoneProof = BoundPhoneProof(confirmation, identity.Id, customerId.Value, data.Phone);
                 if (phoneProof is not null)
@@ -293,9 +298,22 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
             if (priced.Data is not { } preview)
                 return Result<CreatedBooking>.Fail(priced.Error!);
             var quote = preview.Quote;
-            if (confirmation is not null &&
-                !string.Equals(BookingRequest.Fingerprint(OnlineBookingTerms.From(quote, settings)), confirmation.Terms, StringComparison.Ordinal))
-                return Result<CreatedBooking>.Fail(new("BKG_STALE", "Giá hoặc chính sách đã thay đổi. Vui lòng xác nhận lại."));
+            OnlineBankRecipient? recipient = null;
+            if (confirmation is not null)
+            {
+                var terms = OnlineBookingTerms.From(quote, settings);
+                if (bankSelected)
+                {
+                    recipient = await ReadRecipientAsync(db, branchId, ct);
+                    if (recipient is null)
+                        return Result<CreatedBooking>.Fail(BankUnavailable);
+                }
+                var fingerprint = recipient is null
+                    ? BookingRequest.Fingerprint(terms)
+                    : BankTerms(terms, recipient, settings.BankTransferGraceMinutes);
+                if (!string.Equals(fingerprint, confirmation.Terms, StringComparison.Ordinal))
+                    return Result<CreatedBooking>.Fail(new("BKG_STALE", "Giá, chính sách hoặc tài khoản nhận đã thay đổi. Vui lòng xác nhận lại."));
+            }
             if (channel == BookingChannel.Online && quote.DepositAmount > 0 &&
                 await db.Bookings.CountAsync(b => b.CustomerId == customerId && b.Channel == BookingChannel.Online &&
                     b.Status == BookingStatus.Pending, ct) >= settings.MaxPendingPerCustomer)
@@ -322,6 +340,16 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
             var createdAt = LocalSecond(fresh);
             var booking = BuildBooking(slot, customer.Id, actor.Id, channel, snapshot, settings, quote,
                 codeValue, createdAt, walkIn ? BookingType.WalkIn : BookingType.Single);
+            if (recipient is not null && booking.DepositDeadlineAt is { } deadline)
+            {
+                booking.PayRef = payRefGenerator?.Invoke() ?? PayReference.Create();
+                booking.BankBinSnapshot = recipient.Bin;
+                booking.BankAccountNumberSnapshot = recipient.AccountNumber;
+                booking.BankAccountNameSnapshot = recipient.AccountName;
+                booking.BankNameSnapshot = recipient.BankName;
+                var grace = TimeSpan.FromMinutes(booking.BankTransferGraceMinutesSnapshot);
+                booking.HoldExpiresAt = booking.StartTime - deadline <= grace ? booking.StartTime : deadline.Add(grace);
+            }
             await InsertBookingAsync(db, booking, quote, ct);
             if (challenge is not null)
                 ApplyPhoneUpdate(db, actor, customer, challenge, snapshot.Phone!, createdAt, correlationId);
@@ -354,7 +382,7 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
         (channel == BookingChannel.Online || customer is { CustomerId: > 0 } || walkIn && customer is null);
 
     // Keep the same ordinal acquisition order, timeout and transaction ownership as LockAsync.
-    internal static Task LockConfigurationAsync(AppDbContext db, CancellationToken ct) =>
+    internal static Task LockConfigurationAsync(AppDbContext db, CancellationToken ct, bool receivingAccounts = false) =>
         db.Database.ExecuteSqlInterpolatedAsync($"""
             DECLARE @result int;
             EXEC @result = sys.sp_getapplock @Resource = {SystemConfigurationLocks.Tiers},
@@ -363,6 +391,12 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
             EXEC @result = sys.sp_getapplock @Resource = {SystemConfigurationLocks.Prices},
                 @LockMode = 'Shared', @LockOwner = 'Transaction', @LockTimeout = 3000;
             IF @result < 0 THROW 51020, 'Authentication lock unavailable.', 1;
+            IF {receivingAccounts} = 1
+            BEGIN
+                EXEC @result = sys.sp_getapplock @Resource = {BranchManagement.ReceivingAccounts},
+                    @LockMode = 'Shared', @LockOwner = 'Transaction', @LockTimeout = 3000;
+                IF @result < 0 THROW 51020, 'Receiving account lock unavailable.', 1;
+            END;
             EXEC @result = sys.sp_getapplock @Resource = {SystemConfigurationLocks.Settings},
                 @LockMode = 'Shared', @LockOwner = 'Transaction', @LockTimeout = 3000;
             IF @result < 0 THROW 51020, 'Authentication lock unavailable.', 1;
@@ -410,27 +444,51 @@ internal sealed partial class SqlBookingService(ManagementStore store, ICurrentU
         var checkedTime = ValidateTime(slot, channel, now, settings, walkIn);
         if (checkedTime.Data is not { } time)
             return Result<BookingPreview>.Fail(checkedTime.Error!);
-        var existing = await OccupancyAsync(db, time.OperatingDate, [court.Id], ct, courtWriteLockHeld);
-        var occupancy = BookingOccupancyRules.Validate(court.Id, time, existing);
-        if (!occupancy.IsSuccess)
-            return Result<BookingPreview>.Fail(occupancy.Error);
-        var configuration = await db.MembershipTiers.AsNoTracking().Where(x => x.Id == customer.MembershipTierId)
-            .Select(x => new
+        var tier = db.MembershipTiers.AsNoTracking().Where(x => x.Id == customer.MembershipTierId);
+
+        if (courtWriteLockHeld)
+        {
+            var existing = await OccupancyAsync(db, time.OperatingDate, [court.Id], ct, courtWriteLockHeld: true);
+            var occupancy = BookingOccupancyRules.Validate(court.Id, time, existing);
+            if (!occupancy.IsSuccess) return Result<BookingPreview>.Fail(occupancy.Error);
+            var configuration = await tier.Select(x => new
             {
                 x.DiscountPercent,
                 Prices = db.PriceRules.AsNoTracking().Where(price => price.IsActive)
                     .OrderBy(price => price.Id)
                     .Select(price => new PriceBand(price.DayType, price.StartMinute, price.EndMinute, price.PricePerHour)).ToArray()
             }).SingleOrDefaultAsync(ct);
-        if (configuration is null)
-            return Result<BookingPreview>.Fail(InvalidSettings);
-        var quote = PricingCalculator.Calculate(time, configuration.Prices,
-            new(walkIn ? BookingType.WalkIn : channel == BookingChannel.System ? BookingType.Fixed : BookingType.Single,
-                customer.IsWalkIn, configuration.DiscountPercent, settings.DepositPercent));
-        return quote.Data is { } priced
-            ? Result<BookingPreview>.Ok(new(court, priced)
-                { OnlineTerms = channel == BookingChannel.Online ? OnlineBookingTerms.From(priced, settings) : null })
-            : Result<BookingPreview>.Fail(quote.Error!);
+            return configuration is null ? Result<BookingPreview>.Fail(InvalidSettings)
+                : Price(configuration.DiscountPercent, configuration.Prices);
+        }
+
+        var dayStart = time.OperatingDate.ToDateTime(TimeOnly.MinValue);
+        var nextDay = dayStart.AddDays(1);
+        var preview = await tier.Select(x => new
+        {
+            x.DiscountPercent,
+            Prices = db.PriceRules.AsNoTracking().Where(price => price.IsActive)
+                .OrderBy(price => price.Id)
+                .Select(price => new PriceBand(price.DayType, price.StartMinute, price.EndMinute, price.PricePerHour)).ToArray(),
+            Existing = db.Bookings.AsNoTracking()
+                .Where(b => b.CourtId == court.Id && b.StartTime >= dayStart && b.StartTime < nextDay &&
+                    b.Status != BookingStatus.Cancelled && x.Id == customer.MembershipTierId)
+                .Select(b => new ExistingBookingInterval(b.Id, b.CourtId, b.StartTime, b.EndTime, b.Status)).ToArray()
+        }).SingleOrDefaultAsync(ct);
+        if (preview is null) return Result<BookingPreview>.Fail(InvalidSettings);
+        var valid = BookingOccupancyRules.Validate(court.Id, time, preview.Existing);
+        return valid.IsSuccess ? Price(preview.DiscountPercent, preview.Prices) : Result<BookingPreview>.Fail(valid.Error);
+
+        Result<BookingPreview> Price(decimal discountPercent, PriceBand[] rules)
+        {
+            var quote = PricingCalculator.Calculate(time, rules,
+                new(walkIn ? BookingType.WalkIn : channel == BookingChannel.System ? BookingType.Fixed : BookingType.Single,
+                    customer.IsWalkIn, discountPercent, settings.DepositPercent));
+            return quote.Data is { } priced
+                ? Result<BookingPreview>.Ok(new(court, priced)
+                    { OnlineTerms = channel == BookingChannel.Online ? OnlineBookingTerms.From(priced, settings) : null })
+                : Result<BookingPreview>.Fail(quote.Error!);
+        }
     }
 
     internal static Booking BuildBooking(BookingSlot slot, int customer, int actor, BookingChannel channel,

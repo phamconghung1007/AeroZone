@@ -6,6 +6,37 @@ export function onlineReceiptUrl(key) {
 }
 
 if (typeof document !== "undefined") {
+    const invitation = document.querySelector("[data-payment-invitation]");
+    if (invitation) {
+        const duration = Number(invitation.dataset.paymentInvitation);
+        const started = Date.now() - performance.now();
+        function hideEndedInvitation() {
+            const remaining = duration - (Date.now() - started);
+            if (remaining > 0) return;
+            invitation.hidden = true;
+            document.querySelector("[data-payment-invitation-ended]").hidden = false;
+        }
+        hideEndedInvitation();
+        window.setTimeout(hideEndedInvitation, Math.max(0, duration - (Date.now() - started)));
+        window.addEventListener("pageshow", hideEndedInvitation);
+        document.addEventListener("visibilitychange", hideEndedInvitation);
+    }
+    const reference = document.querySelector("[data-payment-reference]");
+    const copy = document.querySelector("[data-copy-payment-reference]");
+    const feedback = document.querySelector("[data-copy-payment-feedback]");
+    if (reference && copy && feedback && navigator.clipboard) {
+        copy.hidden = false;
+        copy.addEventListener("click", async () => {
+            try {
+                await navigator.clipboard.writeText(reference.value);
+                feedback.textContent = "Đã sao chép mã.";
+            } catch {
+                reference.focus();
+                reference.select();
+                feedback.textContent = "Hãy sao chép mã đã chọn.";
+            }
+        });
+    }
     const recover = document.querySelector("[data-online-recovery]");
     try {
         if (document.querySelector("[data-online-receipt]")) sessionStorage.removeItem(receiptStorageKey);

@@ -114,18 +114,21 @@ export async function verifyCustomerPortal({ login, navigate, evaluate, waitFor,
     assert.ok(await evaluate("document.body.textContent.includes('hết hạn')"));
     const sink = process.env.AEROZONE_BROWSER_SMS_SINK;
     if (sink) {
-        async function open(date, width) {
+        async function open(date, width, branchChoice = branch, phone = "0900000001") {
             await viewport(width);
             await navigate("/portal/search");
-            await fieldPortal("#branch", String(branch));
+            await fieldPortal("#branch", String(branchChoice));
             await fieldPortal("#date", date);
-            await waitFor(`${slotNode(21)} && !${slotNode(21)}.disabled`);
-            await evaluate(`${slotNode(21)}.click(); ${slotNode(22)}.click()`);
+            const first = branchChoice === branch ? slotNode(21)
+                : "document.querySelector('button[data-court][data-index=\"21\"]:not(:disabled)')";
+            await waitFor(`${first} && !${first}.disabled`);
+            await evaluate(`(() => {const first = ${first}; first.click();
+                document.querySelector('button[data-court="' + first.dataset.court + '"][data-index="22"]').click();})()`);
             await waitFor("!document.querySelector('#next').disabled");
             await evaluate("document.querySelector('#next').click()");
             await waitFor("location.pathname === '/portal/booking/confirm' && document.querySelector('[data-portal-confirm]')");
             assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth && !document.querySelector('[name=updatePhone]').checked"));
-            assert.equal(await evaluate("document.querySelector('[name=phone]').value"), "0900000001");
+            assert.equal(await evaluate("document.querySelector('[name=phone]').value"), phone);
         }
         const fill = (name, value) => evaluate(`document.querySelector('[data-portal-confirm] [name=${name}]').value = ${JSON.stringify(value)}`);
         const submit = () => evaluate("document.querySelector('[data-confirm-booking]').click()");
@@ -168,6 +171,66 @@ export async function verifyCustomerPortal({ login, navigate, evaluate, waitFor,
         await navigate(receipt, "/portal/booking/receipt");
         await committed();
         console.log("AZ-022 Chrome passed 1280/820/390 px, snapshot, verified phone, SMS retry and authorized recovery.");
+        const expired = process.env.AEROZONE_BROWSER_EXPIRED_QR_ID;
+        if (expired) {
+            const zero = process.env.AEROZONE_BROWSER_NO_DEPOSIT_ID;
+            await navigate("/portal/bookings/" + expired);
+            assert.ok(await evaluate("document.body.textContent.includes('Đã hết hạn giữ sân') && !document.querySelector('.portal-payment-qr')"));
+            assert.equal(await evaluate(`fetch("/portal/bookings/${expired}/qr.png").then(r => r.status)`), 404);
+            await navigate("/portal/bookings/" + zero);
+            assert.ok(await evaluate("document.body.textContent.includes('không yêu cầu đặt cọc') && !document.querySelector('.portal-payment-qr')"));
+
+            const foreign = Number(process.env.AEROZONE_BROWSER_FOREIGN_BRANCH);
+            await open(later(42), 820, foreign, "0987654987");
+            assert.ok(await evaluate("!document.querySelector('[value=BankTransfer]') && document.querySelector('[value=PayAtCounter]').checked"));
+            await open(later(43), 1280, branch, "0987654987");
+            const counter = "document.querySelector('[value=PayAtCounter]')";
+            await evaluate(`${counter}.focus()`);
+            await key("ArrowRight", 39);
+            await waitFor("document.activeElement.value === 'BankTransfer' && document.activeElement.checked");
+            const bankKey = await evaluate("document.querySelector('[name=requestKey]').value");
+            await evaluate(`(async () => {
+                const form = document.querySelector('[data-portal-confirm]');
+                await fetch(form.action, {method:'POST', body:new URLSearchParams(new FormData(form)), redirect:'manual'});
+                return true;
+            })()`);
+            const bankReceipt = "/portal/booking/receipt?key=" + bankKey;
+            await navigate(bankReceipt, "/portal/booking/receipt");
+            await waitFor("document.querySelector('.portal-payment-qr')?.naturalWidth > 0");
+            const target = await evaluate("new URL(document.querySelector('.portal-payment-qr').src).pathname");
+            for (const width of [1280, 820, 390]) {
+                await viewport(width);
+                assert.ok(await evaluate(`(() => {
+                    const img = document.querySelector('.portal-payment-qr');
+                    const rect = img.getBoundingClientRect();
+                    return rect.width >= 230 && rect.right <= innerWidth &&
+                        document.documentElement.scrollWidth <= innerWidth &&
+                        /^AZ[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{8}$/.test(document.querySelector('[data-payment-reference]').value) &&
+                        document.body.textContent.includes('AeroZone Fixture') && document.body.textContent.includes('Chờ cọc') &&
+                        !document.body.textContent.includes('Đã nhận cọc');
+                })()`));
+            }
+            await command("Browser.grantPermissions", { origin: await evaluate("location.origin"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+            const expected = await evaluate(`(() => {
+                const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+                navigator.clipboard.writeText = async text => {
+                    await write(text);
+                    window.copiedPayRef = text;
+                };
+                return document.querySelector('[data-payment-reference]').value;
+            })()`);
+            await evaluate("document.querySelector('[data-copy-payment-reference]').focus()");
+            await key("Enter", 13);
+            await waitFor("document.querySelector('[data-copy-payment-feedback]').textContent.includes('Đã sao chép')");
+            assert.equal(await evaluate("window.copiedPayRef"), expected);
+            await screenshot("portal-vietqr-390.png");
+            await command("Page.reload");
+            await waitFor("document.querySelector('.portal-payment-qr')?.naturalWidth > 0");
+            await login("customer2");
+            assert.equal(await evaluate(`fetch(${JSON.stringify(target)}).then(r => r.status)`), 404);
+            assert.equal(await evaluate(`fetch(${JSON.stringify(target.replace("/qr.png", ""))}).then(r => r.status)`), 404);
+            console.log("AZ-023 Chrome passed 1280/820/390 px, method keyboard selection, fallback, QR, copy, expiry, recovery and ownership.");
+        }
     }
     await viewport(1280);
     assert.ok(portalMs < 500, `Customer quote took ${portalMs} ms`);

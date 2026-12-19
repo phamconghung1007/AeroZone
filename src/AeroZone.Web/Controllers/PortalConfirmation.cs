@@ -10,11 +10,15 @@ namespace AeroZone.Web.Controllers;
 
 public sealed record PortalContactInput(string? Name, string? Phone, string? Notes, bool UpdatePhone)
 {
+    public string? PaymentMethod { get; init; }
     public override string ToString() => nameof(PortalContactInput);
 }
 
 public sealed record PortalConfirmationPage(PortalDraft Draft, PortalQuote Quote, OnlineBookingTerms? Terms, PortalContactInput Contact,
-    VerificationDelivery? Delivery, bool GoogleOnly, bool GoogleEnabled, string? Error);
+    VerificationDelivery? Delivery, bool GoogleOnly, bool GoogleEnabled, string? Error)
+{
+    public OnlineBankOffer? BankOffer { get; init; }
+}
 
 internal sealed record PortalContactState(DraftOwner Owner, string DraftId, PortalContactInput Input, BookingPhoneProof? Proof,
     VerificationDelivery? Delivery)
@@ -29,7 +33,7 @@ public sealed partial class PortalController
     internal const string GoogleBookingAttempt = "aerozone:booking-contact-attempt";
     private const string ConfirmationPath = "/portal/booking/confirm";
     internal const string ContactState = "booking-contact";
-    private static readonly string[] ContactFields = ["draft", "name", "phone", "notes", "updatePhone", "terms", "requestKey", "password", "code"];
+    private static readonly string[] ContactFields = ["draft", "name", "phone", "notes", "updatePhone", "paymentMethod", "terms", "bankTerms", "requestKey", "password", "code"];
 
     [HttpGet(ConfirmationPath)]
     public async Task<IActionResult> Confirm(string? draft, CancellationToken ct)
@@ -41,15 +45,18 @@ public sealed partial class PortalController
 
     [HttpPost(ConfirmationPath), EnableRateLimiting("booking-create")]
     public async Task<IActionResult> Submit([FromForm] string? draft, [FromForm] PortalContactInput input,
-        [FromForm] string? terms, [FromForm] string? requestKey, [FromForm] string? code, CancellationToken ct)
+        [FromForm] string? terms, [FromForm] string? bankTerms, [FromForm] string? requestKey, [FromForm] string? code, CancellationToken ct)
     {
-        if (!OnlyFields(ContactFields) || !BookingRequest.IsValidKey(requestKey))
+        if (!OnlyFields(ContactFields) || !BookingRequest.IsValidKey(requestKey) ||
+            input.PaymentMethod is not (null or nameof(OnlinePaymentMethod.PayAtCounter) or nameof(OnlinePaymentMethod.BankTransfer)))
             return BadRequest("Thông tin xác nhận không hợp lệ.");
+        var payment = input.PaymentMethod == nameof(OnlinePaymentMethod.BankTransfer)
+            ? OnlinePaymentMethod.BankTransfer : OnlinePaymentMethod.PayAtCounter;
         if (await Owner(ct) is not { } owner) return Forbid();
         if (drafts.Read(draft, owner) is not { } value)
         {
             var committed = await booking.ReplayOnlineConfirmationAsync(draft ?? "", new(input.Name, input.Phone, input.Notes),
-                input.UpdatePhone, requestKey!, ct);
+                input.UpdatePhone, requestKey!, ct, payment);
             if (committed.IsSuccess) return ReceiptRedirect(requestKey!);
             return committed.Error!.Code switch
             {
@@ -58,13 +65,14 @@ public sealed partial class PortalController
                 _ => Missing()
             };
         }
-        if (requestKey != value.RequestKey || terms is not { Length: 64 })
+        var acceptedTerms = payment == OnlinePaymentMethod.BankTransfer ? bankTerms : terms;
+        if (requestKey != value.RequestKey || acceptedTerms is not { Length: 64 })
             return BadRequest("Thông tin xác nhận không hợp lệ.");
         var proof = MatchingProof(State(value, owner), input, time.GetUtcNow());
         if (proof is not null && code is not null && !flows.Allow("verify", flows.Browser(HttpContext), AuthenticationSetup.Owner(HttpContext)))
             return await Show(value, owner, input, "Đã hết lượt thử. Vui lòng thử lại sau.", ct);
         var result = await booking.ConfirmOnlineAsync(new(value.Slot, new(input.Name, input.Phone, input.Notes), value.Id,
-            value.Expires, input.UpdatePhone, terms, proof, code), requestKey, Correlation, ct);
+            value.Expires, input.UpdatePhone, acceptedTerms, proof, code) { PaymentMethod = payment }, requestKey, Correlation, ct);
         if (result.IsSuccess)
         {
             drafts.Complete(value.Id, owner);
@@ -89,7 +97,7 @@ public sealed partial class PortalController
     {
         if (!BookingRequest.IsValidKey(key)) return Missing();
         var result = await booking.ReadOnlineConfirmationAsync(key!, ct);
-        if (result.IsSuccess) return View(result.Data);
+        if (result.Data is { } created) return await RenderBookingResult(created.Id, ct);
         Response.StatusCode = result.Error!.Code == "BKG_COMMIT_UNKNOWN" ? 503 : 404;
         return View("ReceiptPending");
     }
@@ -177,10 +185,12 @@ public sealed partial class PortalController
         var methods = await accounts.MethodsAsync(AuthenticationSetup.Owner(HttpContext)!, ct);
         if (MatchingProof(State(draft, owner), contact, time.GetUtcNow()) is not null)
             delivery ??= State(draft, owner)?.Delivery;
+        var bankOffer = result.Data?.OnlineTerms is { Deposit: > 0 } terms
+            ? await booking.ReadOnlineBankOfferAsync(draft.Slot.CourtId, terms, ct) : null;
         return View("Confirm", new PortalConfirmationPage(draft,
             result.Data is { } quote ? PortalQuote.From(quote) : draft.Quote, result.Data?.OnlineTerms, contact,
             delivery, methods is { LocalPassword: false }, configuration.GetValue<bool>("Authentication:Google:Enabled"),
-            error ?? result.Error?.Message));
+            error ?? result.Error?.Message) { BankOffer = bankOffer });
     }
 }
 

@@ -11,7 +11,7 @@ namespace AeroZone.Infrastructure;
 public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration, bool maintenance = false,
-        bool otpMaintenance = false)
+        bool otpMaintenance = false, bool allowFakeBankPayments = false)
     {
         // The provider can build the model even when no database is configured.
         var connectionName = otpMaintenance ? "OtpMaintenance" : maintenance ? "Maintenance" : "Default";
@@ -52,6 +52,7 @@ public static class DependencyInjection
         services.AddScoped<IPriceRuleAdministration>(provider => provider.GetRequiredService<Management.PriceRuleAdministration>());
         services.AddScoped<ICurrentPrices>(provider => provider.GetRequiredService<Management.PriceRuleAdministration>());
         services.AddScoped<IAvailabilityService, Bookings.SqlAvailabilityService>();
+        services.AddSingleton(new Bookings.FakeOnlineBankAccounts(configuration, allowFakeBankPayments));
         services.AddScoped<Bookings.SqlBookingService>();
         services.AddScoped<IBookingService>(provider => provider.GetRequiredService<Bookings.SqlBookingService>());
         services.AddSingleton<IBookingNotifier, Bookings.NoBookingNotifier>();

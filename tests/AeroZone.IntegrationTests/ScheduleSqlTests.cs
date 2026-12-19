@@ -355,15 +355,50 @@ public sealed partial class ScheduleSqlTests(SqlServerFixture fixture, ITestOutp
     private sealed class CommandProbe : DbCommandInterceptor
     {
         private int commands;
+        private int synchronousCommands;
         private long commandTicks;
         private TaskCompletionSource<int>? observer;
+        private TaskCompletionSource<int>? bankLockObserver;
         internal ReaderCommitGate ReadGate { get; } = new();
         internal int Commands => Volatile.Read(ref commands);
+        internal int SynchronousCommands => Volatile.Read(ref synchronousCommands);
         internal double CommandMilliseconds => TimeSpan.FromTicks(Interlocked.Read(ref commandTicks)).TotalMilliseconds;
         internal void Reset()
         {
             Interlocked.Exchange(ref commands, 0);
+            Interlocked.Exchange(ref synchronousCommands, 0);
             Interlocked.Exchange(ref commandTicks, 0);
+        }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result) => CountSynchronous(result);
+
+        public override InterceptionResult<int> NonQueryExecuting(DbCommand command, CommandEventData eventData,
+            InterceptionResult<int> result) => CountSynchronous(result);
+
+        public override InterceptionResult<object> ScalarExecuting(DbCommand command, CommandEventData eventData,
+            InterceptionResult<object> result) => CountSynchronous(result);
+
+        public override DbDataReader ReaderExecuted(DbCommand command, CommandExecutedEventData eventData,
+            DbDataReader result) => TimeSynchronous(eventData, result);
+
+        public override int NonQueryExecuted(DbCommand command, CommandExecutedEventData eventData,
+            int result) => TimeSynchronous(eventData, result);
+
+        public override object? ScalarExecuted(DbCommand command, CommandExecutedEventData eventData,
+            object? result) => TimeSynchronous(eventData, result);
+
+        private InterceptionResult<T> CountSynchronous<T>(InterceptionResult<T> result)
+        {
+            Interlocked.Increment(ref commands);
+            Interlocked.Increment(ref synchronousCommands);
+            return result;
+        }
+
+        private T TimeSynchronous<T>(CommandExecutedEventData eventData, T result)
+        {
+            Interlocked.Add(ref commandTicks, eventData.Duration.Ticks);
+            return result;
         }
 
         public override ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
@@ -387,6 +422,12 @@ public sealed partial class ScheduleSqlTests(SqlServerFixture fixture, ITestOutp
             return ValueTask.FromResult(result);
         }
 
+        internal Task<int> ObserveReceivingAccountLock()
+        {
+            bankLockObserver = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            return bankLockObserver.Task;
+        }
+
         internal Task<int> ObserveBookings()
         {
             observer = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -406,6 +447,9 @@ public sealed partial class ScheduleSqlTests(SqlServerFixture fixture, ITestOutp
             InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref commands);
+            if (bankLockObserver is not null && command.Connection is SqlConnection sql &&
+                command.Parameters.Cast<DbParameter>().Any(p => Equals(p.Value, "AeroZone:Configuration:ReceivingAccounts")))
+                bankLockObserver.TrySetResult(sql.ServerProcessId);
             return ValueTask.FromResult(result);
         }
 

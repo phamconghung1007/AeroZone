@@ -62,6 +62,7 @@ public sealed record BookingPhoneProof(AccountOwner Owner, int CustomerId, strin
 public sealed record OnlineBookingConfirmation(BookingSlot Slot, BookingContact Contact, string DraftId, DateTimeOffset DraftExpiresAt,
     bool UpdatePhone, string Terms, BookingPhoneProof? Proof, string? Code)
 {
+    public OnlinePaymentMethod PaymentMethod { get; init; }
     public override string ToString() => nameof(OnlineBookingConfirmation);
 }
 public sealed record BookingBlockSnapshot(DateTime Start, DateTime End, decimal PricePerHour, decimal Amount);
@@ -76,7 +77,7 @@ public sealed record CreatedBooking(int Id, string Code, BookingStatus Status, B
     public bool PhoneChanged { get; init; }
 }
 
-/// <summary>Internal service contract. Online creation supports payment at the counter only.</summary>
+/// <summary>Internal booking service contract.</summary>
 public interface IBookingService
 {
     Task<Result<BookingPreview>> PreviewCounterAsync(BookingSlot slot, CounterCustomerSelection customer, CancellationToken ct);
@@ -89,5 +90,7 @@ public interface IBookingService
         Guid correlationId, CancellationToken ct);
     Task<Result<CreatedBooking>> ReadOnlineConfirmationAsync(string requestKey, CancellationToken ct);
     Task<Result<CreatedBooking>> ReplayOnlineConfirmationAsync(string draftId, BookingContact contact, bool updatePhone,
-        string requestKey, CancellationToken ct);
+        string requestKey, CancellationToken ct, OnlinePaymentMethod paymentMethod = OnlinePaymentMethod.PayAtCounter);
+    Task<OnlineBankOffer?> ReadOnlineBankOfferAsync(int courtId, OnlineBookingTerms terms, CancellationToken ct);
+    Task<Result<OnlineBookingResult>> ReadOnlineBookingResultAsync(int id, CancellationToken ct);
 }

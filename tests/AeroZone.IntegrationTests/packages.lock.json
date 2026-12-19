@@ -64,6 +64,12 @@
         "resolved": "2.8.2",
         "contentHash": "vm1tbfXhFmjFMUmS4M0J0ASXz3/U5XvXBa6DOQUL3fEz4Vt6YPhv+ESCarx6M6D+9kJkJYZKCNvJMas1+nVfmQ=="
       },
+      "ZXing.Net": {
+        "type": "Direct",
+        "requested": "[0.16.11, 0.16.11]",
+        "resolved": "0.16.11",
+        "contentHash": "OZfAVu88hl87BffQ+rlWCj/vLvAhhCK4QnFaoveeF/MY8SjHNSYBQ3qyUEWlPKNgBQGh1syXhCDg10vUnCsqkg=="
+      },
       "Azure.Core": {
         "type": "Transitive",
         "resolved": "1.41.0",
@@ -910,7 +916,8 @@
           "AeroZone.Application": "[1.0.0, )",
           "AeroZone.Domain": "[1.0.0, )",
           "AeroZone.Infrastructure": "[1.0.0, )",
-          "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[8.0.30, )"
+          "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[8.0.30, )",
+          "QRCoder": "[1.9.0, 1.9.0]"
         }
       },
       "BCrypt.Net-Next": {
@@ -947,6 +954,15 @@
           "Microsoft.Data.SqlClient": "5.1.9",
           "Microsoft.EntityFrameworkCore.Relational": "8.0.30",
           "System.Formats.Asn1": "8.0.2"
+        }
+      },
+      "QRCoder": {
+        "type": "CentralTransitive",
+        "requested": "[1.9.0, 1.9.0]",
+        "resolved": "1.9.0",
+        "contentHash": "5hLj/PNkFnIcSk9VOJzhBgspByhSkBtF0tAJpWyLOXqZ0c2WE2H8YTWEEOArLkjwXZh5LHfpoqjDwomrJq0mGA==",
+        "dependencies": {
+          "System.Drawing.Common": "6.0.0"
         }
       },
       "System.Security.Cryptography.Pkcs": {

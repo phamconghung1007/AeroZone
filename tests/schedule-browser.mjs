@@ -129,7 +129,7 @@ async function verify() {
             login.form.requestSubmit();
             return true;
         })()`);
-        const expected = user === "customer1" ? "/portal/search" : "/ops/schedule";
+        const expected = user.startsWith("customer") ? "/portal/search" : "/ops/schedule";
         await until(path, result => result === expected, `Login did not open ${expected}`);
     }
 

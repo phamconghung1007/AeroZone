@@ -499,6 +499,38 @@ Chrome cùng lượt đo ghi 516 ms, gồm 261 ms trước fetch, 228 ms trong f
 
 Full sau điều tra đạt 514/514 ca với 174 ca SQL Server, giữ đủ 511 tên test AZ-020 và coverage 96,17% (753/783). Counter Preview p95 69,58 ms, Operations Schedule p95 64,85 ms và tạo đơn có dữ liệu p95 396,65 ms. Ca tạo đơn trên lịch trống đạt 154,52 ms. Cả hai fixture tải chạy 200/200 ở tải chào 50 yêu cầu/giây, không overlap và không retry. Hai ca tranh cùng khung giờ với 50 và 1.000 yêu cầu đều đạt. Các lượt đo trước vẫn cho thấy độ trễ local biến động, kể cả ở bản đối chứng AZ-020.
 
+## PayRef, VietQR và kết quả đặt sân · AZ-023
+
+Luồng xác nhận hỗ trợ thanh toán tại quầy và VietQR mô phỏng. Chuyển khoản tắt mặc định. Với fixture SQL cô lập ở môi trường Development, cấu hình `OnlineBankPayments__Mode=Fake` và `OnlineBankPayments__Accounts__<branchId>` bằng đúng số tài khoản fixture đã chuẩn hóa. Chi nhánh phải active, có đủ bộ BIN giả lập `000000`, số tài khoản, tên chủ tài khoản và ngân hàng, đồng thời vượt kiểm tra quyền sở hữu hiện tại và lịch sử. Các phép thử có ghi dữ liệu dùng SQL Testcontainers.
+
+Đơn online chọn chuyển khoản và có cọc tạo PayRef từ CSPRNG (AZ + 8 ký tự, 40 bit ngẫu nhiên). Filtered unique index bảo vệ toàn bảng. Va chạm chính xác trên index đó được thử lại trong transaction mới với số lần giới hạn. PayRef, bốn trường snapshot nhận tiền, booking, giá, audit, receipt và thay đổi số điện thoại qua OTP nếu có cùng commit. Đơn không cọc vào Confirmed ngay và không có PayRef, QR hoặc Payment.
+
+Đơn chuyển khoản Pending giữ `D=min(CreatedAt+DepositDeadlineHours,Start)` và `H=min(D+BankTransferGraceMinutes,Start)`. Quầy dùng H=D. `/portal/booking/receipt?key=...` phục hồi biên nhận sau khi mất phản hồi. `/portal/bookings/{id}` và `/portal/bookings/{id}/qr.png` kiểm tra Customer sở hữu đơn và phiên hiện tại, trả 404 với đơn của khách khác và đặt no-store. Kết quả đọc tiền đã ghi nhận, số cọc còn lại và trạng thái đã commit. QR chỉ phát hành khi còn cọc và `now <= D && now < H`. Sau D dừng lời mời thanh toán, sau H hiển thị hết hạn giữ sân.
+
+VietQR được render bằng QRCoder `PngByteQRCode`. Payload dùng NAPAS 247, VND, cọc thực tế còn thiếu, PayRef ở 62/08 và CRC16-CCITT. Vector độc lập đã kiểm tra có CRC `651C` và `02B1`. ZXing.Net chỉ dùng trong project test, gồm giải mã PNG nhận qua HTTPS từ Docker Web Linux. Xem quyết định ngoại lệ dependency ở DECISIONS.md và cổng đánh giá lại ở AZ-028. Chrome local dùng chứng chỉ tin cậy và SQL fixture riêng.
+
+Phạm vi hiện tại là PRN212/demo cô lập. Không chuyển tiền thật. AZ-024 xử lý webhook, xác minh provider và ghi có tự động. AZ-025 xử lý đối soát và cập nhật định kỳ. AZ-028 tiếp tục theo dõi Customer Preview. Số đo và bằng chứng nghiệm thu được ghi trong ROADMAP.md.
+
+### Kết quả kiểm tra AZ-023 trước nghiệm thu
+
+Full trên bản cuối có 526 test đạt, gồm 183 SQL Server thật, với 0 fail và 0 skip. Coverage Application đạt 95,82% (779/813). Node có 74 test đạt. QR đã được giải mã độc lập từ Docker Web Linux, qua HTTPS. Chrome riêng đạt 411 ms gồm debounce 250 ms. Hai lượt đã ghi nhận 517 ms và 512 ms khi kiểm cùng luồng khác.
+
+Preview được tối ưu số lượt đọc SQL và giữ nguyên kiểm quyền, fixture, debounce và ngưỡng. Full trước tối ưu cuối có Counter Preview p95 180,66 ms với 8 lệnh SQL. Một lượt tập trung sau đó có Customer Preview p95 150,35 ms với 6 lệnh. Với bản cuối, lượt tập trung cho Customer/Counter Preview p95 118,21/133,89 ms, mỗi endpoint dùng 5 lệnh. Full bản cuối đo Customer/Counter Preview p95 167,54/94,41 ms, cũng với 5 lệnh. Customer Preview vẫn vượt ngưỡng 150 ms ở Full, nên AZ-023 chưa được nghiệm thu. Các lượt vượt ngưỡng được giữ trong TRX local. Điều tra độ trễ tương đối của Preview vẫn thuộc AZ-028.
+
+### Đối chứng độ trễ Customer Preview
+
+Đã chạy AZ-022 tại commit `a83c851` và AZ-023 theo thứ tự A/B, B/A, A/B. Cùng SDK, runtime, SQL image, TestServer, dữ liệu 155 booking, đăng nhập, cấu hình pooling tắt, 5 warmup và 35 request tuần tự mỗi lượt. Cả sáu lượt đầu hoàn tất không lỗi. Các cặp p95 A/B lần lượt là 162,62/220,35 ms, 182,83/121,24 ms và 209,58/187,64 ms.
+
+Diagnostic phát hiện ba lệnh đọc được EF đánh giá đồng bộ ngoài projection của AZ-023. Cả 40 request diagnostic sinh 8 lệnh trong SQL log, trong khi bộ đếm cũ chỉ ghi 5 lệnh async. Đã đưa các phép đọc sân, giá và occupancy vào projection tương quan, khôi phục hình dạng truy vấn của đường ghi, và cập nhật interceptor đếm cả sync lẫn async. Test Preview xác nhận không có lệnh đồng bộ trong các request đo. Điều kiện actor, Customer active, scope sân, Shared app lock, giá/cấu hình hiện hành và kiểm overlap/Gap Rule giữ nguyên.
+
+Sau sửa, ba cặp theo cùng thứ tự cho p95 A/B là 240,91/197,51 ms, 220,00/229,55 ms và 203,87/169,63 ms. AZ-022 thực chạy 8 lệnh, AZ-023 chạy 5. p95 driver ở cả ba cặp thấp hơn trên AZ-023. Sáu lượt đều có 35 request thành công. CPU, RAM khả dụng và tiến trình cạnh tranh ghi theo từng lượt trong báo cáo đo cục bộ.
+
+Ở mẫu diagnostic chậm 222,10 ms trước sửa, đọc phiên mất 105,83 ms và mở kết nối/bắt đầu transaction Preview mất 56,74 ms, trong khi tổng thời gian driver ghi được của cùng request là 24,69 ms. Không thấy GC pause hoặc backlog ThreadPool ở mẫu này. Chi phí mở kết nối là phần cần theo dõi, với pooling tắt theo protocol hiện hành. Chưa đủ bằng chứng quy biến thiên cho một tiến trình hoặc cho môi trường. Sau sửa, plan thật trả 11 dòng ở truy vấn actor/Customer/sân/settings và 6 dòng ở truy vấn tier/giá/occupancy trên fixture. Plan dùng index seek trên phạm vi sân/ngày khi đọc occupancy. Mẫu chậm nhất của lượt diagnostic sau sửa là 403,25 ms, với khoảng 116,65 ms đọc phiên và 226,65 ms mở kết nối/bắt đầu transaction. Cùng mẫu, cấu hình dưới khóa mất 3,54 ms, materialization quote mất 3,08 ms và không thấy GC pause hay ThreadPool backlog tại mốc đo. Đây là thời gian từng pha trong cùng request. Không quy phần chênh giữa hai p95 riêng biệt cho một nguyên nhân. Theo dõi tương đối tiếp tục tại AZ-028.
+
+Chu kỳ cuối sau sửa giữ đủ 526 test .NET, gồm 183 SQL Server và 343 Offline, với 0 fail/skip. Node đạt 74 test và coverage Application đạt 95,82% (779/813). Chrome HTTPS đạt 386 ms, gồm debounce 250 ms. Counter Preview p95 106,06 ms, Operations Schedule 78,40 ms, Create có dữ liệu 197,11 ms và Create lịch trống 197,72 ms. Hai lượt Create lưu 200/200, không trùng lịch hoặc retry. Hai ca tranh cùng lịch 50/1.000 yêu cầu mỗi ca chỉ tạo một booking.
+
+**Customer Preview p95 trong Full là 159,71 ms với 5 lệnh SQL và vẫn vượt ngưỡng 150 ms.** Chủ dự án cho phép commit triển khai và push theo ngoại lệ local một lần dành riêng AZ-023. Cả CI triển khai và CI nghiệm thu phải đạt p95 ≤150 ms theo cùng phương pháp đo. Xem quyết định D-18/R5 trong DECISIONS.md. SQL development và các annotated tag giữ nguyên. Docker Web Linux tạo PNG và qua giải mã độc lập. Các cổng build, runtime, NuGet, Docker, EF và quyền SQL đạt.
+
 ## Xác nhận đặt sân trực tuyến · AZ-022
 
 Từ lưới sân khách hàng, **Tiếp theo** mở `/portal/booking/confirm` với bản nháp của phiên hiện tại. Form điền sẵn tên và số hồ sơ, cho sửa liên hệ và ghi chú, rồi hiển thị giá, cọc, hạn cọc và chính sách hủy/hoàn hiện hành. Server yêu cầu xác nhận lại khi giá hoặc chính sách thay đổi. Phương thức tại mốc này là thanh toán tại quầy. Cọc dương tạo đơn Pending với D = H và hạn tối đa là giờ bắt đầu. Cọc 0 tạo đơn Confirmed. QR và kết quả thanh toán thuộc AZ-023.

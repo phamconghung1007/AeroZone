@@ -44,6 +44,7 @@ th { background: #eaf3ee; white-space: nowrap; }
 .state.active, .notice { background: #dcf4e8; color: #154e39; }
 .notice { padding: .65rem .8rem; border-radius: .4rem; }
 .notice.error { background: #fdeeed; color: #8b2e32; }
+.portal-payment-qr { display: block; width: min(280px, 100%); height: auto; }
 .credential { display: inline-block; font-family: ui-monospace, monospace; padding: .65rem; background: #eef6f1; overflow-wrap: anywhere; }
 dialog { max-width: min(26rem, calc(100vw - 2rem)); border: 1px solid var(--line); border-radius: .65rem; padding: 1.4rem; }
 dialog::backdrop { background: #17362e80; }

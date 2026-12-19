@@ -1,25 +1,84 @@
-@model AeroZone.Application.Abstractions.CreatedBooking
+@model AeroZone.Application.Abstractions.OnlineBookingResult
+@using AeroZone.Application.Abstractions
+@using AeroZone.Domain
 @using System.Globalization
 @{
     Layout = "~/Views/Management/_Layout.cshtml";
     ViewData["ShowManagementNotice"] = false;
-    ViewData["Title"] = "Đã ghi nhận đặt sân";
+    ViewData["Title"] = "Kết quả đặt sân";
     var vi = CultureInfo.GetCultureInfo("vi-VN");
-    var q = Model.Snapshot.Quote;
+    var status = Model.Status switch
+    {
+        BookingStatus.Pending => "Chờ cọc",
+        BookingStatus.Confirmed => "Đã xác nhận",
+        BookingStatus.CheckedIn => "Đã nhận sân",
+        BookingStatus.Completed => "Đã hoàn tất",
+        BookingStatus.Cancelled => "Đã hủy",
+        BookingStatus.NoShow => "Vắng mặt",
+        _ => Model.Status.ToString()
+    };
 }
 @section PageAssets {
     <script type="module" src="/js/portal-confirm.mjs"></script>
 }
 <p data-online-receipt>Mã đơn <strong>@Model.Code</strong></p>
-<p>@Model.Snapshot.Court.Name · @Model.Snapshot.Court.BranchName</p>
-<p>@q.Times.Start.ToString("dd/MM/yyyy HH:mm") – @(q.Times.End.Date > q.Times.Start.Date ? "24:00" : q.Times.End.ToString("HH:mm"))</p>
-<p>Tổng @q.FinalAmount.ToString("C0", vi)</p>
-@if (Model.DepositDeadlineAt is { } deadline)
+<h2>@Model.Court · @Model.Branch</h2>
+<p>@Model.Start.ToString("dd/MM/yyyy HH:mm") – @(Model.End.Date > Model.Start.Date ? "24:00" : Model.End.ToString("HH:mm"))</p>
+<dl>
+    <dt>Trạng thái đơn</dt><dd>@status</dd>
+    <dt>Người liên hệ</dt><dd>@Model.ContactName</dd>
+    <dt>Số điện thoại liên hệ</dt><dd>@Model.ContactPhone</dd>
+    <dt>Giá gốc</dt><dd>@Model.Original.ToString("C0", vi)</dd>
+    <dt>Tổng tiền</dt><dd>@Model.Final.ToString("C0", vi)</dd>
+    <dt>Cọc yêu cầu</dt><dd>@Model.Deposit.ToString("C0", vi)</dd>
+    <dt>Tiền đã ghi nhận</dt><dd>@Model.Paid.ToString("C0", vi)</dd>
+    <dt>Cọc còn thiếu</dt><dd>@Model.RemainingDeposit.ToString("C0", vi)</dd>
+    <dt>Phương thức</dt><dd>@(Model.IsBankTransfer ? "Chuyển khoản ngân hàng" : "Thanh toán tại quầy")</dd>
+    @if (Model.Deadline is { } deadline)
+    {
+        <dt>Hạn gửi cọc (giờ Việt Nam)</dt><dd>@deadline.ToString("dd/MM/yyyy HH:mm:ss")</dd>
+    }
+    @if (Model.IsBankTransfer && Model.HoldExpires is { } hold)
+    {
+        <dt>Giữ sân tối đa đến (giờ Việt Nam)</dt><dd>@hold.ToString("dd/MM/yyyy HH:mm:ss")</dd>
+    }
+</dl>
+@if (Model.Deposit > 0 && Model.Paid > 0 && Model.RemainingDeposit > 0 && Model.Status == BookingStatus.Pending)
 {
-    <p>Đơn đang chờ cọc @q.DepositAmount.ToString("C0", vi) tại quầy. Hạn cọc @deadline.ToString("dd/MM/yyyy HH:mm") (giờ Việt Nam).</p>
+    <p>Đã ghi nhận một phần tiền cọc.</p>
 }
-else
+@if (Model.CanShowQr && Model.Recipient is { } recipient)
 {
-    <p>Đơn đã xác nhận.</p>
+    <section aria-labelledby="payment-title" data-payment-invitation="@((long)(Model.InvitationRemaining?.TotalMilliseconds ?? 0))">
+        <h2 id="payment-title">VietQR mô phỏng</h2>
+        <p>Chỉ dùng để kiểm thử. Không chuyển tiền thật. Việc gửi tiền không tự xác nhận đơn.</p>
+        <p>@recipient.BankName · @recipient.AccountName · @recipient.AccountNumber (BIN @recipient.Bin)</p>
+        <img class="portal-payment-qr" src="/portal/bookings/@Model.Id/qr.png" width="280" height="280" alt="Mã VietQR mô phỏng cho khoản cọc còn thiếu">
+        <label>Nội dung chuyển khoản <input readonly value="@Model.PayRef" data-payment-reference></label>
+        <button type="button" hidden data-copy-payment-reference>Sao chép mã</button>
+        <span role="status" data-copy-payment-feedback></span>
+    </section>
+    <p hidden data-payment-invitation-ended>Hãy cập nhật trang để kiểm tra trạng thái cọc.</p>
 }
-<a href="/portal/search">Tìm sân</a>
+else if (Model.PaymentWindow == OnlinePaymentWindow.Reconciling)
+{
+    <p>Đã hết hạn gửi cọc. Khoản đã gửi trước hạn có thể chờ đối soát đến hết thời gian giữ sân.</p>
+}
+else if (Model.PaymentWindow == OnlinePaymentWindow.Expired)
+{
+    <p>Đã hết hạn giữ sân. Vui lòng không gửi thêm tiền cho đơn này.</p>
+}
+else if (Model.PaymentWindow == OnlinePaymentWindow.Invited && !Model.IsBankTransfer)
+{
+    <p>Vui lòng mang mã đơn đến quầy chi nhánh và đóng phần cọc còn thiếu trước hạn.</p>
+}
+else if (Model.PaymentWindow == OnlinePaymentWindow.Invited)
+{
+    <p>VietQR hiện không khả dụng cho đơn này.</p>
+}
+else if (Model.Deposit == 0)
+{
+    <p>Đơn này không yêu cầu đặt cọc. Quý khách thanh toán phần phải trả tại quầy.</p>
+}
+<p>Hủy trước giờ chơi ít nhất @Model.FreeCancelHours giờ để được hoàn tiền đã thu theo chính sách. Hủy muộn hoặc vắng mặt có thể mất cọc.</p>
+<p><a href="/portal/bookings/@Model.Id">Cập nhật trạng thái</a> · <a href="/portal/search">Tìm sân</a></p>

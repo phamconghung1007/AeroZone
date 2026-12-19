@@ -121,6 +121,14 @@ jobs:
         run: docker build --platform linux/amd64 --tag aerozone-web:ci .
       - name: Verify ASP.NET Core loaded by Docker Web
         run: docker run --rm --network none aerozone-web:ci --verify-aspnet-runtime
+      - name: Decode VietQR served by Docker Web Linux
+        env:
+          AEROZONE_VIETQR_LINUX_IMAGE: aerozone-web:ci
+        run: >-
+          dotnet test tests/AeroZone.IntegrationTests --configuration Release --no-build --no-restore
+          --filter FullyQualifiedName~OnlineBankResultReadsLedgerAndEnforcesOwnershipAndDeadlines
+          --results-directory artifacts/test-results/benchmarks
+          --logger "trx;LogFileName=vietqr-docker.trx"
       - name: Verify Production startup rejects fake delivery
         shell: bash
         run: |

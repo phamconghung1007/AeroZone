@@ -19,7 +19,8 @@ var builder = WebApplication.CreateBuilder(maintenance ? [] : args);
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 
 builder.Services.AddControllersWithViews(options => options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute()));
-builder.Services.AddInfrastructure(builder.Configuration, maintenance, otpMaintenance);
+builder.Services.AddInfrastructure(builder.Configuration, maintenance, otpMaintenance,
+    allowFakeBankPayments: builder.Environment.IsDevelopment());
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IClock, VietnamClock>();
 builder.Services.AddHttpContextAccessor();

@@ -24,5 +24,9 @@ internal static class BookingSqlFailures
         SqlError(error)?.Errors.Cast<SqlError>().Any(x => x.Number is 2601 or 2627 &&
             x.Message.Contains($"'{BookingReceipts.UniqueIndex}'", StringComparison.Ordinal)) == true;
 
+    internal static bool IsPayRefDuplicate(Exception error) =>
+        SqlError(error)?.Errors.Cast<SqlError>().Any(x => x.Number is 2601 or 2627 &&
+            x.Message.Contains("'UX_Bookings_PayRef'", StringComparison.Ordinal)) == true;
+
     private static SqlException? SqlError(Exception error) => error as SqlException ?? (error as DbUpdateException)?.InnerException as SqlException;
 }

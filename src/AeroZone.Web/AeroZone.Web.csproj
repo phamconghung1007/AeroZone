@@ -5,11 +5,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="QRCoder" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="AeroZone.IntegrationTests" />
     <ProjectReference Include="../AeroZone.Application/AeroZone.Application.csproj" />
     <ProjectReference Include="../AeroZone.Domain/AeroZone.Domain.csproj" />
     <ProjectReference Include="../AeroZone.Infrastructure/AeroZone.Infrastructure.csproj" />

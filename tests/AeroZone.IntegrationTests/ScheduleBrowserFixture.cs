@@ -19,7 +19,8 @@ public sealed partial class ScheduleSqlTests
     private async Task VerifyBrowserWhenRequestedAsync(AppDbContext db, ScheduleSeed seed, WebApplicationFactory<Program> app)
     {
         var workerBrowser = Environment.GetEnvironmentVariable("AEROZONE_WORKER_BROWSER") == "1";
-        var confirmationBrowser = Environment.GetEnvironmentVariable("AEROZONE_CONFIRMATION_BROWSER") == "1";
+        var paymentBrowser = Environment.GetEnvironmentVariable("AEROZONE_PAYMENT_BROWSER") == "1";
+        var confirmationBrowser = paymentBrowser || Environment.GetEnvironmentVariable("AEROZONE_CONFIRMATION_BROWSER") == "1";
         var portalBrowser = confirmationBrowser || Environment.GetEnvironmentVariable("AEROZONE_PORTAL_BROWSER") == "1";
         if (!workerBrowser && !portalBrowser && Environment.GetEnvironmentVariable("AEROZONE_SCHEDULE_BROWSER") != "1")
             return;
@@ -93,6 +94,31 @@ public sealed partial class ScheduleSqlTests
         var completedBeforeCorrection = correction.CompletedAt;
         var historicalRefund = await AddBrowserRefundHistoryAsync(db, correction, customer);
         await db.SaveChangesAsync();
+        Booking? expiredBank = null;
+        Booking? noDeposit = null;
+        if (paymentBrowser)
+        {
+            await ConfigureReceivingAccount(db, seed.BranchId);
+            expiredBank = NewBooking(seed.Opening.CourtId, customer.Id, seed.Opening.CreatedByUserId!.Value,
+                today.AddDays(2).AddHours(15), today.AddDays(2).AddHours(16), BookingStatus.Pending);
+            expiredBank.Channel = BookingChannel.Online;
+            expiredBank.CreatedAt = now.AddHours(-2);
+            expiredBank.ContactPhone = customer.PhoneNumber;
+            expiredBank.DepositDeadlineAt = now.AddMinutes(-10);
+            expiredBank.HoldExpiresAt = now;
+            expiredBank.PayRef = "AZZZZ99999";
+            expiredBank.BankBinSnapshot = "000000";
+            expiredBank.BankAccountNumberSnapshot = DemoAccount;
+            expiredBank.BankAccountNameSnapshot = DemoAccountHolder;
+            expiredBank.BankNameSnapshot = "Mock bank";
+            noDeposit = NewBooking(seed.Opening.CourtId, customer.Id, seed.Opening.CreatedByUserId.Value,
+                today.AddDays(2).AddHours(17), today.AddDays(2).AddHours(18), BookingStatus.Confirmed);
+            noDeposit.Channel = BookingChannel.Online;
+            noDeposit.ContactPhone = customer.PhoneNumber;
+            noDeposit.DepositAmount = 0;
+            db.Bookings.AddRange(expiredBank, noDeposit);
+            await db.SaveChangesAsync();
+        }
         var earlyStart = day.AddDays(2).AddHours(16);
         var lateStart = today.AddDays(1).AddHours(6);
         var early = await AddBrowserCancellationAsync(db, seed, earlyStart, now, 24);
@@ -172,6 +198,11 @@ public sealed partial class ScheduleSqlTests
         // The Development key directory keeps fixture keys away from both developer and test-host keys.
         web.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
         web.Environment["DOTNET_ENVIRONMENT"] = "Development";
+        if (paymentBrowser)
+        {
+            web.Environment["OnlineBankPayments__Mode"] = "Fake";
+            web.Environment[$"OnlineBankPayments__Accounts__{seed.BranchId}"] = DemoAccount;
+        }
         web.Environment["Workers__Enabled"] = workerBrowser ? "true" : "false";
         web.Environment["Authentication__DevelopmentKeyDirectory"] = keyPath;
         web.Environment["DOTNET_STARTUP_HOOKS"] = typeof(StartupHook).Assembly.Location;
@@ -207,6 +238,11 @@ public sealed partial class ScheduleSqlTests
             browser.ArgumentList.Add(Path.Combine(root, "tests", workerBrowser ? "schedule-worker-browser.mjs" : "schedule-browser.mjs"));
             if (portalBrowser) browser.ArgumentList.Add("--portal");
             if (smsSink is not null) browser.Environment["AEROZONE_BROWSER_SMS_SINK"] = smsSink;
+            if (paymentBrowser)
+            {
+                browser.Environment["AEROZONE_BROWSER_EXPIRED_QR_ID"] = expiredBank!.Id.ToString(CultureInfo.InvariantCulture);
+                browser.Environment["AEROZONE_BROWSER_NO_DEPOSIT_ID"] = noDeposit!.Id.ToString(CultureInfo.InvariantCulture);
+            }
             browser.Environment["AEROZONE_BROWSER_ORIGIN"] = origin;
             browser.Environment["AEROZONE_BROWSER_WORKSPACE"] = outputPath;
             browser.Environment["AEROZONE_BROWSER_FIXTURE_PASSWORD"] = FixturePassword;
@@ -249,7 +285,7 @@ public sealed partial class ScheduleSqlTests
                 {
                     if (confirmationBrowser)
                     {
-                        Assert.Equal(beforePortal.Length + 3, await db.Bookings.CountAsync(ct));
+                        Assert.Equal(beforePortal.Length + (paymentBrowser ? 4 : 3), await db.Bookings.CountAsync(ct));
                         Assert.Equal("0987654987", await db.Customers.Where(x => x.Id == seed.Opening.CustomerId)
                             .Select(x => x.PhoneNumber).SingleAsync(ct));
                         Assert.Equal(1, await db.VerificationChallenges.CountAsync(x => x.ConsumedAt != null, ct));

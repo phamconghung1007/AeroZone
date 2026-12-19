@@ -835,7 +835,8 @@ Quy tắc chung: Manager không tạo/sửa/khóa Admin hoặc Manager khác; kh
 | Lịch sử điểm ở cổng khách | FR-POR-07 | SDS 6.7 | Dự kiến AZ-027. Phần ghi sổ booking được truy vết tại dòng AZ-017. Booking kèm xác minh điện thoại thuộc AZ-022. |
 | Báo cáo | FR-RPT-01…09 | SDS 11 | `ReportServiceTests` (đối soát SQL) |
 | Hệ thống | FR-SYS-01…06 | SDS 10, 13, 14 | Worker tests, chạy `--verify` trong CI |
-| Chuyển khoản tự động | FR-BNK-01…18, BR-24 | SDS 18 | `BankReconciliationTests`, `BankWebhookSecurityTests`, UAT-15…21 |
+| Chọn thanh toán, PayRef, VietQR và kết quả | FR-BNK-01/02/03/14, FR-POR-03/13, UC-24/32 (trình bày) | SDS 18.1–18.5/18.8, DB §5 | `ScheduleSqlTests.OnlineBankResultReadsLedgerAndEnforcesOwnershipAndDeadlines`, `OnlineBankSelectionRechecksConfigurationAndRecoversCollisionsAndLostCommit`, `OnlineBankPhoneProofRollsBackAndRecoversWithFreshSession`, `OnlineBankCapsHoldAtStartAndZeroDepositRequiresNoTransfer`, `VietQrTests.MatchesIndependentPayloadVectors`, `VietQrTests.RejectsAmbiguousFieldsAndAmounts`. QR giả lập giải mã qua ZXing.Net. |
+| Đối soát và ghi nhận chuyển khoản | FR-BNK-04…18, BR-24 | SDS 18 | `BankReconciliationTests`, `BankWebhookSecurityTests`, UAT-15…21 thuộc AZ-024/025 và real gate. |
 | Phân quyền | NFR-SEC-01, mục 10 | SDS 8.4 | `AuthorizationMatrixTests` |
 | Kiến trúc, chất lượng mã | NFR-MNT-03, NFR-PERF-06 | SDS 3.3, 15 | `ArchitectureTests`, `QueryCountTests` |
 

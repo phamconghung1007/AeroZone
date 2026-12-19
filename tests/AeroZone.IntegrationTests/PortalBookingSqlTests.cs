@@ -146,6 +146,7 @@ public sealed partial class ScheduleSqlTests
                     new("first", "21"), new("last", "24")]) : await customer.GetAsync($"/api/availability?branchId={seed.BranchId}&date=2026-12-04");
                 response.EnsureSuccessStatusCode();
                 bytes = (await response.Content.ReadAsByteArrayAsync()).Length;
+                if (preview) Assert.Equal(0, probe.SynchronousCommands);
                 if (i >= 0)
                 {
                     elapsed.Add(timer.Elapsed.TotalMilliseconds);

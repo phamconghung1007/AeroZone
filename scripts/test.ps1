@@ -4,6 +4,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $requiredSqlTests = @(
+    'ScheduleSqlTests.OnlineBankResultReadsLedgerAndEnforcesOwnershipAndDeadlines'
+    'ScheduleSqlTests.OnlineBankSelectionRechecksConfigurationAndRecoversCollisionsAndLostCommit'
+    'ScheduleSqlTests.OnlineBankPhoneProofRollsBackAndRecoversWithFreshSession'
+    'ScheduleSqlTests.OnlineBankCapsHoldAtStartAndZeroDepositRequiresNoTransfer'
     'ScheduleSqlTests.OnlineConfirmationSnapshotAndUnchangedVerifiedPhoneKeepProfileAndLedger'
     'ScheduleSqlTests.OnlineConfirmationPhoneProofRollsBackAndRecoversLostCommit(missingPhone: False)'
     'ScheduleSqlTests.OnlineConfirmationPhoneProofRollsBackAndRecoversLostCommit(missingPhone: True)'

@@ -1,6 +1,7 @@
 using System.Data;
 using System.Globalization;
 using System.Text.Json;
+using AeroZone.Application;
 using AeroZone.Application.Abstractions;
 using AeroZone.Application.Common;
 using AeroZone.Domain;
@@ -28,10 +29,10 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
     internal DateTimeOffset Instant => clock.Now;
     internal Task<AppDbContext> OpenAsync(CancellationToken ct) => contexts.CreateDbContextAsync(ct);
 
-    internal sealed record OnlineOwner(User Actor, Customer Customer, BookingCourt? Court);
+    internal sealed record OnlineOwner(User Actor, Customer Customer, BookingCourt? Court, SettingsSnapshot? Settings);
 
     internal async Task<OnlineOwner?> ReadOnlineOwnerAsync(AppDbContext db, DateTime now, CancellationToken ct,
-        int? courtId = null)
+        int? courtId = null, bool includeSettings = false)
     {
         if (current.Identity is not { Role: Role.Customer } identity) return null;
         var owners = from actor in db.Users.AsNoTracking()
@@ -39,10 +40,51 @@ internal sealed class ManagementStore(IDbContextFactory<AppDbContext> contexts, 
             where actor.Id == identity.Id
             select new { actor, customer };
         var court = BookingReads.Courts(db, null, courtId);
+        if (includeSettings)
+        {
+            var quote = await owners.Select(x => new
+            {
+                x.actor, x.customer,
+                Court = (from c in db.Courts.AsNoTracking()
+                         join b in db.Branches.AsNoTracking() on c.BranchId equals b.Id
+                         where c.IsActive && b.IsActive && (courtId == null || c.Id == courtId) && x.actor.Id == identity.Id
+                         orderby c.Name, c.Id
+                         select new BookingCourt(c.Id, c.Name, c.CourtType, b.Id, b.Name)).FirstOrDefault(),
+                Settings = db.SystemSettings.AsNoTracking().OrderBy(s => s.Key).Select(s => new { s.Key, s.Value }).ToArray()
+            }).SingleOrDefaultAsync(ct);
+            return quote is not null && IsAllowed(quote.actor, false, Role.Customer, now)
+                ? new(quote.actor, quote.customer, quote.Court,
+                    SystemSettingRules.Parse(quote.Settings.ToDictionary(s => s.Key, s => s.Value, StringComparer.Ordinal)))
+                : null;
+        }
         var owner = courtId.HasValue
-            ? await owners.Select(x => new OnlineOwner(x.actor, x.customer, court.FirstOrDefault())).SingleOrDefaultAsync(ct)
-            : await owners.Select(x => new OnlineOwner(x.actor, x.customer, null)).SingleOrDefaultAsync(ct);
+            ? await owners.Select(x => new OnlineOwner(x.actor, x.customer, court.FirstOrDefault(), null)).SingleOrDefaultAsync(ct)
+            : await owners.Select(x => new OnlineOwner(x.actor, x.customer, null, null)).SingleOrDefaultAsync(ct);
         return owner is not null && IsAllowed(owner.Actor, false, Role.Customer, now) ? owner : null;
+    }
+
+    internal sealed record CounterPreviewOwner(User Actor, BookingCourt? Court, SettingsSnapshot? Settings);
+
+    internal async Task<CounterPreviewOwner?> ReadCounterPreviewAsync(AppDbContext db, int courtId, DateTime now,
+        CancellationToken ct)
+    {
+        if (current.Identity is not { Role: Role.Admin or Role.Manager or Role.Staff } identity) return null;
+
+        var row = await db.Users.AsNoTracking().Where(actor => actor.Id == identity.Id)
+            .Select(actor => new
+            {
+                Actor = actor,
+                Court = (from court in db.Courts.AsNoTracking()
+                         join branch in db.Branches.AsNoTracking() on court.BranchId equals branch.Id
+                         where court.Id == courtId && court.IsActive && branch.IsActive &&
+                             (actor.Role == Role.Admin || court.BranchId == actor.BranchId)
+                         select new BookingCourt(court.Id, court.Name, court.CourtType, branch.Id, branch.Name)).FirstOrDefault(),
+                Settings = db.SystemSettings.AsNoTracking().OrderBy(s => s.Key).Select(s => new { s.Key, s.Value }).ToArray()
+            }).SingleOrDefaultAsync(ct);
+        return row is not null && IsAllowed(row.Actor, false, Role.Staff, now)
+            ? new(row.Actor, row.Court,
+                SystemSettingRules.Parse(row.Settings.ToDictionary(s => s.Key, s => s.Value, StringComparer.Ordinal)))
+            : null;
     }
 
     internal async Task<User?> ReadActorAsync(AppDbContext db, bool adminOnly, CancellationToken ct, Role? additionalRole = null,

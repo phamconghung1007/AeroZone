@@ -24,6 +24,15 @@
           "Mono.TextTemplating": "2.2.1"
         }
       },
+      "QRCoder": {
+        "type": "Direct",
+        "requested": "[1.9.0, 1.9.0]",
+        "resolved": "1.9.0",
+        "contentHash": "5hLj/PNkFnIcSk9VOJzhBgspByhSkBtF0tAJpWyLOXqZ0c2WE2H8YTWEEOArLkjwXZh5LHfpoqjDwomrJq0mGA==",
+        "dependencies": {
+          "System.Drawing.Common": "6.0.0"
+        }
+      },
       "Azure.Core": {
         "type": "Transitive",
         "resolved": "1.41.0",
